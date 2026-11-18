@@ -41,6 +41,7 @@ import {
   exportAnnotatedPdf,
   exportDocxFromHtml,
   exportPptxFromSlides,
+  extractHtmlPlainText,
 } from '../lib/documentRenderers';
 import {
   createDefaultNotePage,
@@ -130,6 +131,11 @@ export function ViewerPage() {
   const [editSaveState, setEditSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [loadedDocxHtml, setLoadedDocxHtml] = useState<string | null>(null);
   const [loadedPptxSlides, setLoadedPptxSlides] = useState<EditablePptxSlide[]>([]);
+  const [extractedMaterialText, setExtractedMaterialText] = useState<string>('');
+  const [extractedMaterialImage, setExtractedMaterialImage] = useState<{
+    base64: string;
+    mimeType: string;
+  } | null>(null);
 
   // Export & Binary Tracking
   const [loadedPdfBuffer, setLoadedPdfBuffer] = useState<ArrayBuffer | null>(null);
@@ -168,6 +174,8 @@ export function ViewerPage() {
       setEditSaveState('idle');
       setLoadedDocxHtml(null);
       setLoadedPptxSlides([]);
+      setExtractedMaterialText('');
+      setExtractedMaterialImage(null);
 
       let active = true;
       loadWorkspacePages(file.id, uid, localBackendAvailable).then((pages) => {
@@ -759,17 +767,40 @@ export function ViewerPage() {
   const materialExcerptForAi = useMemo(() => {
     if (file.fileType === 'MD') return notes || file.contentText || '';
     if (materialEdit?.plainText) return materialEdit.plainText;
-    if (loadedPptxSlides.length > 0) {
+    if (loadedPptxSlides.length > 0 && materialEdit?.kind === 'pptx') {
       return loadedPptxSlides
-        .map((s) => `Slide ${s.slideNumber}: ${s.title}\n${s.paragraphs.join('\n')}`)
+        .map(
+          (s) =>
+            `[Slide ${s.slideNumber}${s.title ? `: ${s.title}` : ''}]\n${s.paragraphs.join('\n')}${
+              s.notes ? `\nCatatan: ${s.notes}` : ''
+            }`
+        )
         .join('\n\n');
     }
-    if (materialEdit?.docxHtml || loadedDocxHtml) {
-      const html = materialEdit?.docxHtml || loadedDocxHtml || '';
-      return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (materialEdit?.docxHtml) {
+      return extractHtmlPlainText(materialEdit.docxHtml);
+    }
+    if (extractedMaterialText.trim()) {
+      return extractedMaterialText;
+    }
+    if (loadedPptxSlides.length > 0) {
+      return loadedPptxSlides
+        .map((s) => `[Slide ${s.slideNumber}: ${s.title}]\n${s.paragraphs.join('\n')}`)
+        .join('\n\n');
+    }
+    if (loadedDocxHtml) {
+      return extractHtmlPlainText(loadedDocxHtml);
     }
     return file.contentText || '';
-  }, [file.fileType, file.contentText, notes, materialEdit, loadedPptxSlides, loadedDocxHtml]);
+  }, [
+    file.fileType,
+    file.contentText,
+    notes,
+    materialEdit,
+    extractedMaterialText,
+    loadedPptxSlides,
+    loadedDocxHtml,
+  ]);
 
   const activeHintForAi = isEditingMaterial
     ? `Sedang mengedit langsung materi ${file.fileType}`
@@ -1373,6 +1404,14 @@ export function ViewerPage() {
               setLoadedPdfBuffer(buf);
               setPdfPageCount(count);
             }}
+            onExtractedMaterialReady={({ text, image }) => {
+              if (typeof text === 'string' && text.trim()) {
+                setExtractedMaterialText(text);
+              }
+              if (image !== undefined) {
+                setExtractedMaterialImage(image || null);
+              }
+            }}
             onReuploadBinary={handleReuploadBinary}
           />
         </section>
@@ -1385,6 +1424,7 @@ export function ViewerPage() {
         fileType={file.fileType}
         materialExcerpt={materialExcerptForAi}
         notesExcerpt={notes}
+        materialImage={extractedMaterialImage}
         isCompleted={isCompleted}
         userName={user?.name}
         streakCount={user?.streakCount}

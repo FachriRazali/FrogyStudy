@@ -14,6 +14,10 @@ export interface FrogyContextPayload {
   fileType?: string;
   materialExcerpt?: string;
   notesExcerpt?: string;
+  materialImage?: {
+    base64: string;
+    mimeType: string;
+  } | null;
   isCompleted?: boolean;
   activityHint?: string;
 }
@@ -51,8 +55,9 @@ function buildSystemInstruction(ctx: FrogyContextPayload): string {
   const streak = typeof ctx.streakCount === 'number' ? ctx.streakCount : 0;
   const title = ctx.fileTitle?.trim() || 'Materi Belajar';
   const fileType = ctx.fileType?.trim() || 'Dokumen';
-  const materialExcerpt = (ctx.materialExcerpt || '').trim().slice(0, 4500);
-  const notesExcerpt = (ctx.notesExcerpt || '').trim().slice(0, 1500);
+  const materialExcerpt = (ctx.materialExcerpt || '').trim().slice(0, 12000);
+  const notesExcerpt = (ctx.notesExcerpt || '').trim().slice(0, 2500);
+  const hasImage = Boolean(ctx.materialImage?.base64 && ctx.materialImage?.mimeType);
 
   return [
     'Kamu adalah Frogy, maskot katak kecil yang ceria, hangat, suportif, dan cerdas di aplikasi belajar FrogyStudy.',
@@ -62,7 +67,8 @@ function buildSystemInstruction(ctx: FrogyContextPayload): string {
     '- Gunakan Bahasa Indonesia yang natural, ramah, ringkas, dan menyemangati (sesekali sisipkan ekspresi khas ringan seperti "Ribbit!" atau "Kwak!", jangan berlebihan).',
     '- Berikan tips belajar praktis (active recall, Feynman, chunking, buat coretan/mindmap, cek pemahaman) serta "frogy-encouragements" yang tulus sesuai progres pengguna.',
     '- Jawaban terstruktur rapi dengan paragraf pendek atau poin-poin singkat agar nyaman dibaca di panel chat samping.',
-    '- Jika pengguna bertanya tentang isi materi, bantu jelaskan dengan analogi sederhana berdasarkan kutipan materi yang tersedia. Jika informasi spesifik tidak ada di kutipan materi, katakan dengan jujur bagian mana yang belum terlihat di kutipan dan tawarkan bantuan konsep umumnya.',
+    '- Kamu BISA membaca isi file materi yang dilampirkan di bawah (atau gambar halaman materi jika ada). Gunakan informasi spesifik dari file materi tersebut untuk merangkum, menjelaskan konsep, memberi contoh, atau membuat soal latihan.',
+    '- Jika bagian tertentu tidak terlihat di kutipan materi, sampaikan dengan jujur bagian mana yang sudah terbaca dan bagian mana yang belum terlihat.',
     '',
     'Konteks Sesi Belajar Saat Ini:',
     `- Nama pelajar: ${studentName}`,
@@ -71,8 +77,10 @@ function buildSystemInstruction(ctx: FrogyContextPayload): string {
     `- Status materi: ${ctx.isCompleted ? 'Sudah ditandai tuntas' : 'Sedang aktif dipelajari'}`,
     ctx.activityHint ? `- Aktivitas saat ini: ${ctx.activityHint}` : '',
     materialExcerpt
-      ? `\nKutipan isi materi:\n"""\n${materialExcerpt}\n"""`
-      : '\n(Kutipan teks materi tidak tersedia — mungkin berupa file visual/PDF scan atau catatan kanvas.)',
+      ? `\nIsi / Kutipan File Materi "${title}":\n"""\n${materialExcerpt}\n"""`
+      : hasImage
+        ? '\n(File materi dilampirkan sebagai gambar visual — baca teks/diagram di gambar tersebut.)'
+        : '\n(Kutipan teks materi tidak tersedia — mungkin file belum selesai dimuat atau berupa dokumen kosong.)',
     notesExcerpt
       ? `\nCatatan pribadi pelajar saat ini:\n"""\n${notesExcerpt}\n"""`
       : '',
@@ -91,7 +99,6 @@ function extractErrorMessage(err: any): { statusCode: number; message: string; i
 
   let rawMsg = typeof err?.message === 'string' ? err.message : 'Gagal menghubungi layanan Gemini AI.';
 
-  // Gemini SDK sometimes puts a JSON string inside err.message
   if (rawMsg.trim().startsWith('{')) {
     try {
       const parsed = JSON.parse(rawMsg);
@@ -122,7 +129,7 @@ function extractErrorMessage(err: any): { statusCode: number; message: string; i
   if (lower.includes('api key') || lower.includes('permission') || statusCode === 401 || statusCode === 403) {
     return {
       statusCode: 500,
-      message: 'GEMINI_API_KEY tidak valid atau belum memiliki akses. Periksa pengaturan Secrets di server.',
+      message: 'GEMINI_API_KEY tidak valid atau belum memiliki akses. Periksa pengaturan Secrets / Environment Variables.',
       isTransientCapacity: false,
     };
   }
@@ -145,7 +152,8 @@ export async function runFrogyChat(params: {
 
   const ai = getGeminiClient();
   const requestedModel = resolveModel(params.model);
-  const systemInstruction = buildSystemInstruction(params.context || {});
+  const ctx = params.context || {};
+  const systemInstruction = buildSystemInstruction(ctx);
 
   const safeHistory = (Array.isArray(params.history) ? params.history : [])
     .filter(
@@ -161,6 +169,19 @@ export async function runFrogyChat(params: {
       parts: [{ text: turn.text.trim() }],
     }));
 
+  const userMessageParts =
+    ctx.materialImage?.base64 && ctx.materialImage?.mimeType
+      ? [
+          {
+            inlineData: {
+              mimeType: ctx.materialImage.mimeType,
+              data: ctx.materialImage.base64,
+            },
+          },
+          { text: trimmedMessage },
+        ]
+      : trimmedMessage;
+
   const callModel = async (modelId: FrogyModelId) => {
     const chat = ai.chats.create({
       model: modelId,
@@ -169,7 +190,7 @@ export async function runFrogyChat(params: {
         systemInstruction,
       },
     });
-    const response = await chat.sendMessage({ message: trimmedMessage });
+    const response = await chat.sendMessage({ message: userMessageParts });
     const reply = response.text?.trim();
     if (!reply) {
       const err = new Error('Frogy tidak menerima balasan teks dari Gemini.') as Error & {
@@ -185,7 +206,6 @@ export async function runFrogyChat(params: {
     return await callModel(requestedModel);
   } catch (primaryErr: any) {
     const info = extractErrorMessage(primaryErr);
-    // If gemini-4-hydrogen hits a transient 503/high-demand spike, seamlessly retry with gemini-3.1-flash-lite
     if (requestedModel !== 'gemini-3.1-flash-lite' && info.isTransientCapacity) {
       try {
         return await callModel('gemini-3.1-flash-lite');
@@ -215,15 +235,28 @@ export async function generateFrogyTip(params: {
     params.kind === 'encouragement'
       ? `Berikan 1 kalimat singkat "frogy-encouragement" (maksimal 24 kata) yang manis dan menyemangati untuk ${
           ctx.userName || 'pelajar'
-        } yang sedang mempelajari "${ctx.fileTitle || 'materi ini'}". Langsung ke ucapannya tanpa pembuka meta.`
-      : `Berikan 1 tips belajar singkat yang relevan & langsung bisa dipraktikkan (maksimal 28 kata) untuk mempelajari "${
+        } yang sedang mempelajari "${ctx.fileTitle || 'materi ini'}". Jika isi materi tersedia, sebutkan topik spesifiknya secara singkat. Langsung ke ucapannya tanpa pembuka meta.`
+      : `Berikan 1 tips belajar singkat yang relevan & langsung bisa dipraktikkan (maksimal 28 kata) berdasarkan isi materi "${
           ctx.fileTitle || 'materi ini'
         }" (${ctx.fileType || 'dokumen'}). Langsung ke ucapannya dari sudut pandang Frogy tanpa pembuka meta.`;
+
+  const contents =
+    ctx.materialImage?.base64 && ctx.materialImage?.mimeType
+      ? [
+          {
+            inlineData: {
+              mimeType: ctx.materialImage.mimeType,
+              data: ctx.materialImage.base64,
+            },
+          },
+          { text: prompt },
+        ]
+      : prompt;
 
   try {
     const response = await ai.models.generateContent({
       model,
-      contents: prompt,
+      contents,
       config: {
         systemInstruction,
       },

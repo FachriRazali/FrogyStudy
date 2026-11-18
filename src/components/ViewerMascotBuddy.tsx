@@ -37,7 +37,10 @@ async function parseApiJson<T>(res: Response): Promise<T> {
         'Server mengembalikan halaman HTML alih-alih API JSON. Pastikan endpoint /api/frogy aktif.'
       );
     }
-    throw new Error(`Respons server tidak valid (${res.status}).`);
+    const preview = trimmed.replace(/\s+/g, ' ').slice(0, 120);
+    throw new Error(
+      `Respons server tidak valid (${res.status})${preview ? `: ${preview}` : '.'}`
+    );
   }
 
   if (!res.ok) {
@@ -62,6 +65,10 @@ interface ViewerMascotBuddyProps {
   fileType: string;
   materialExcerpt?: string;
   notesExcerpt?: string;
+  materialImage?: {
+    base64: string;
+    mimeType: string;
+  } | null;
   isCompleted: boolean;
   userName?: string;
   streakCount?: number;
@@ -141,6 +148,7 @@ export function ViewerMascotBuddy({
   fileType,
   materialExcerpt = '',
   notesExcerpt = '',
+  materialImage = null,
   isCompleted,
   userName,
   streakCount,
@@ -260,8 +268,9 @@ export function ViewerMascotBuddy({
     streakCount,
     fileTitle,
     fileType,
-    materialExcerpt: materialExcerpt.slice(0, 4500),
-    notesExcerpt: notesExcerpt.slice(0, 1500),
+    materialExcerpt: materialExcerpt.slice(0, 12000),
+    notesExcerpt: notesExcerpt.slice(0, 2500),
+    materialImage: materialImage || undefined,
     isCompleted,
     activityHint,
   });
@@ -417,6 +426,11 @@ export function ViewerMascotBuddy({
                   </div>
                   <p className="text-[11px] text-[#6B655D] dark:text-[#9E968C] truncate">
                     {fileTitle}
+                    {materialExcerpt.trim().length > 0
+                      ? ' · Isi file terbaca'
+                      : materialImage?.base64
+                        ? ' · Gambar materi terbaca'
+                        : ''}
                   </p>
                 </div>
               </div>

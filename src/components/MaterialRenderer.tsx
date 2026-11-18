@@ -22,11 +22,15 @@ import {
   X,
 } from 'lucide-react';
 import {
+  compressImageBufferForAi,
+  extractHtmlPlainText,
+  extractPdfTextSummary,
   loadPdfDocument,
   ParsedPptxSlide,
   parsePptxBuffer,
   renderDocxToHtml,
   renderDocxVisualPreview,
+  renderPdfFirstPageSnapshot,
   renderPdfPageToCanvas,
   VisualSlideElement,
   VisualTextParagraph,
@@ -66,6 +70,10 @@ interface MaterialRendererProps {
   onDocxReady?: (initialHtml: string) => void;
   onPptxReady?: (initialSlides: EditablePptxSlide[]) => void;
   onBinaryLoaded?: (buffer: ArrayBuffer | null, pdfPageCount: number) => void;
+  onExtractedMaterialReady?: (payload: {
+    text?: string;
+    image?: { base64: string; mimeType: string } | null;
+  }) => void;
   onReuploadBinary?: (newFile: File) => void;
 }
 
@@ -1017,6 +1025,7 @@ export function MaterialRenderer({
   onDocxReady,
   onPptxReady,
   onBinaryLoaded,
+  onExtractedMaterialReady,
   onReuploadBinary,
 }: MaterialRendererProps) {
   const [loading, setLoading] = useState(false);
@@ -1078,12 +1087,32 @@ export function MaterialRenderer({
           setPdfDoc(doc);
           setPdfPageCount(doc.numPages);
           onBinaryLoaded?.(bin.buffer, doc.numPages);
+
+          // Extract PDF text (or page 1 snapshot if scanned/image-only PDF) for Frogy AI
+          extractPdfTextSummary(doc)
+            .then(async (pdfText) => {
+              if (!active) return;
+              if (pdfText.trim().length >= 30) {
+                onExtractedMaterialReady?.({ text: pdfText, image: null });
+              } else {
+                const snap = await renderPdfFirstPageSnapshot(doc, 1);
+                if (!active) return;
+                onExtractedMaterialReady?.({ text: pdfText, image: snap });
+              }
+            })
+            .catch(() => {
+              // Non-fatal if extraction fails
+            });
         } else if (file.fileType === 'DOCX') {
           setDocxBuffer(bin.buffer);
           const html = await renderDocxToHtml(bin.buffer);
           if (!active) return;
           setDocxHtml(html);
           onDocxReady?.(html);
+          onExtractedMaterialReady?.({
+            text: extractHtmlPlainText(html),
+            image: null,
+          });
         } else if (file.fileType === 'PPTX') {
           const slides = await parsePptxBuffer(bin.buffer);
           if (!active) return;
@@ -1102,13 +1131,58 @@ export function MaterialRenderer({
               images: s.images,
             }))
           );
+          const pptxText = slides
+            .map((s) => {
+              const elementLines: string[] = [];
+              for (const el of s.elements || []) {
+                if (el.paragraphs) {
+                  for (const p of el.paragraphs) {
+                    const line = p.runs.map((r) => r.text).join('').trim();
+                    if (line) elementLines.push(line);
+                  }
+                }
+                if (el.tableRows) {
+                  for (const row of el.tableRows) {
+                    const cells = row
+                      .map((cell) =>
+                        cell.paragraphs
+                          .map((p) => p.runs.map((r) => r.text).join('').trim())
+                          .filter(Boolean)
+                          .join(' ')
+                      )
+                      .filter(Boolean);
+                    if (cells.length) elementLines.push(cells.join(' | '));
+                  }
+                }
+              }
+              const bodyLines = Array.from(
+                new Set([...(s.paragraphs || []), ...elementLines].map((t) => t.trim()).filter(Boolean))
+              );
+              return [
+                `[Slide ${s.slideNumber}${s.title ? `: ${s.title}` : ''}]`,
+                bodyLines.join('\n'),
+                s.notes ? `Catatan Presenter: ${s.notes}` : '',
+              ]
+                .filter(Boolean)
+                .join('\n');
+            })
+            .join('\n\n');
+          onExtractedMaterialReady?.({ text: pptxText, image: null });
         } else if (file.fileType === 'IMAGE') {
           const url = URL.createObjectURL(new Blob([bin.buffer], { type: bin.mimeType }));
           createdObjectUrl = url;
           setImageUrl(url);
+          compressImageBufferForAi(bin.buffer, bin.mimeType)
+            .then((snap) => {
+              if (active && snap) {
+                onExtractedMaterialReady?.({ text: file.contentText || '', image: snap });
+              }
+            })
+            .catch(() => {});
         } else {
           const txt = new TextDecoder('utf-8').decode(bin.buffer).slice(0, 50000);
           setRawTextFallback(txt);
+          onExtractedMaterialReady?.({ text: txt, image: null });
         }
       } catch (err: any) {
         if (active) {

@@ -1109,6 +1109,7 @@ async function startServer() {
         fileType: context?.fileType,
         materialExcerpt: context?.materialExcerpt,
         notesExcerpt: context?.notesExcerpt,
+        materialImage: context?.materialImage,
         isCompleted: context?.isCompleted,
         activityHint: context?.activityHint,
       };
@@ -1152,6 +1153,7 @@ async function startServer() {
         fileType: context?.fileType,
         materialExcerpt: context?.materialExcerpt,
         notesExcerpt: context?.notesExcerpt,
+        materialImage: context?.materialImage,
         isCompleted: context?.isCompleted,
         activityHint: context?.activityHint,
       };

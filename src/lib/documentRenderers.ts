@@ -1503,3 +1503,140 @@ export async function exportPptxFromSlides(
   triggerBlobDownload(blob, filename);
   return filename;
 }
+
+export async function extractPdfTextSummary(
+  pdfDoc: pdfjsLib.PDFDocumentProxy,
+  maxPages = 25,
+  maxChars = 14000
+): Promise<string> {
+  const total = Math.min(pdfDoc.numPages || 0, maxPages);
+  const chunks: string[] = [];
+  let charCount = 0;
+
+  for (let p = 1; p <= total; p++) {
+    try {
+      const page = await pdfDoc.getPage(p);
+      const textContent = await page.getTextContent();
+      const pageLines: string[] = [];
+      let currentLine = '';
+
+      for (const item of textContent.items as Array<{ str?: string; hasEOL?: boolean }>) {
+        if (typeof item?.str !== 'string') continue;
+        currentLine += item.str;
+        if (item.hasEOL) {
+          if (currentLine.trim()) pageLines.push(currentLine.trim());
+          currentLine = '';
+        } else if (!currentLine.endsWith(' ')) {
+          currentLine += ' ';
+        }
+      }
+      if (currentLine.trim()) pageLines.push(currentLine.trim());
+
+      const pageText = pageLines.join('\n').trim();
+      if (pageText) {
+        const block = `[Halaman ${p}]\n${pageText}`;
+        chunks.push(block);
+        charCount += block.length;
+        if (charCount >= maxChars) break;
+      }
+    } catch {
+      // Skip unreadable page without breaking other pages
+    }
+  }
+
+  return chunks.join('\n\n').slice(0, maxChars).trim();
+}
+
+export async function renderPdfFirstPageSnapshot(
+  pdfDoc: pdfjsLib.PDFDocumentProxy,
+  pageNumber = 1
+): Promise<{ base64: string; mimeType: string } | null> {
+  try {
+    if (!pdfDoc.numPages || pageNumber > pdfDoc.numPages) return null;
+    const page = await pdfDoc.getPage(pageNumber);
+    const unscaled = page.getViewport({ scale: 1 });
+    const scale = Math.min(1.5, Math.max(0.7, 920 / Math.max(1, unscaled.width)));
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({ canvasContext: ctx, canvas, viewport }).promise;
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+    const base64 = dataUrl.split(',')[1];
+    return base64 ? { base64, mimeType: 'image/jpeg' } : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function compressImageBufferForAi(
+  buffer: ArrayBuffer,
+  mimeType: string
+): Promise<{ base64: string; mimeType: string } | null> {
+  const blobUrl = URL.createObjectURL(new Blob([buffer], { type: mimeType || 'image/png' }));
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image load failed'));
+      el.src = blobUrl;
+    });
+
+    const maxDim = 1080;
+    const ratio = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(1, Math.round((img.naturalWidth || 1) * ratio));
+    const h = Math.max(1, Math.round((img.naturalHeight || 1) * ratio));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    const base64 = dataUrl.split(',')[1];
+    return base64 ? { base64, mimeType: 'image/jpeg' } : null;
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+}
+
+export function extractHtmlPlainText(html: string): string {
+  if (!html) return '';
+  if (typeof DOMParser !== 'undefined') {
+    try {
+      const normalized = html
+        .replace(/<\/(p|div|h1|h2|h3|h4|h5|h6|li|tr|blockquote)>/gi, '</$1>\n')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(td|th)>/gi, ' | ');
+      const doc = new DOMParser().parseFromString(normalized, 'text/html');
+      return (doc.body.textContent || '')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    } catch {
+      // Fallback below
+    }
+  }
+  return html
+    .replace(/<\/(p|div|h1|h2|h3|h4|h5|h6|li|tr)>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
