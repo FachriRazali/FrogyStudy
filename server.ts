@@ -17,6 +17,12 @@ import {
   getTodayDateStr,
   calculateLevel,
 } from './server/db';
+import {
+  FrogyChatTurn,
+  FrogyContextPayload,
+  generateFrogyTip,
+  runFrogyChat,
+} from './server/frogyAi';
 
 initDatabase();
 
@@ -1080,6 +1086,93 @@ async function startServer() {
     }));
 
     res.json({ entries });
+  });
+
+  // --- FROGY STUDY BUDDY (GEMINI AI CHAT & ENCOURAGEMENTS) ---
+  app.post('/api/frogy/chat', attachUser, async (req: AuthedRequest, res) => {
+    try {
+      const { message, history, model, context } = req.body as {
+        message?: string;
+        history?: FrogyChatTurn[];
+        model?: string;
+        context?: FrogyContextPayload;
+      };
+
+      const profile = req.userId ? getUserProfile(req.userId) : null;
+      const mergedContext: FrogyContextPayload = {
+        userName: context?.userName || profile?.name,
+        streakCount:
+          typeof context?.streakCount === 'number'
+            ? context.streakCount
+            : profile?.streakCount,
+        fileTitle: context?.fileTitle,
+        fileType: context?.fileType,
+        materialExcerpt: context?.materialExcerpt,
+        notesExcerpt: context?.notesExcerpt,
+        isCompleted: context?.isCompleted,
+        activityHint: context?.activityHint,
+      };
+
+      const result = await runFrogyChat({
+        message: message || '',
+        history,
+        model,
+        context: mergedContext,
+      });
+
+      res.json(result);
+    } catch (error: any) {
+      const status =
+        typeof error?.statusCode === 'number'
+          ? error.statusCode
+          : typeof error?.status === 'number'
+            ? error.status
+            : 500;
+      res.status(status).json({
+        error: error?.message || 'Gagal menghubungi Frogy AI. Coba lagi sebentar lagi.',
+      });
+    }
+  });
+
+  app.post('/api/frogy/tip', attachUser, async (req: AuthedRequest, res) => {
+    try {
+      const { kind, context } = req.body as {
+        kind?: 'tip' | 'encouragement';
+        context?: FrogyContextPayload;
+      };
+
+      const profile = req.userId ? getUserProfile(req.userId) : null;
+      const mergedContext: FrogyContextPayload = {
+        userName: context?.userName || profile?.name,
+        streakCount:
+          typeof context?.streakCount === 'number'
+            ? context.streakCount
+            : profile?.streakCount,
+        fileTitle: context?.fileTitle,
+        fileType: context?.fileType,
+        materialExcerpt: context?.materialExcerpt,
+        notesExcerpt: context?.notesExcerpt,
+        isCompleted: context?.isCompleted,
+        activityHint: context?.activityHint,
+      };
+
+      const result = await generateFrogyTip({
+        kind,
+        context: mergedContext,
+      });
+
+      res.json(result);
+    } catch (error: any) {
+      const status =
+        typeof error?.statusCode === 'number'
+          ? error.statusCode
+          : typeof error?.status === 'number'
+            ? error.status
+            : 500;
+      res.status(status).json({
+        error: error?.message || 'Gagal memuat tips Frogy dari Gemini.',
+      });
+    }
   });
 
   // --- FRONTEND SERVING (Vite dev middleware or built dist) ---

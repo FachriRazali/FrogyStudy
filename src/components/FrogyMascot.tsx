@@ -443,3 +443,279 @@ export function ShopItemPreview({ slug, category }: { slug: string; category: st
     />
   );
 }
+
+interface FrogyHalfBodyProps {
+  mood?: FrogyMood;
+  equippedHat?: string | null;
+  equippedGlasses?: string | null;
+  isWaving?: boolean;
+  width?: number;
+  className?: string;
+}
+
+/**
+ * Half-body Frogy mascot peeking upward from a bottom screen edge / corner,
+ * with tiny paws gripping the edge and full support for hats, glasses, and tap animations.
+ */
+export function FrogyHalfBody({
+  mood = 'happy',
+  equippedHat = null,
+  equippedGlasses = null,
+  isWaving = false,
+  width = 112,
+  className = '',
+}: FrogyHalfBodyProps) {
+  const height = Math.round(width * 0.66);
+
+  return (
+    <svg
+      viewBox="0 10 200 130"
+      width={width}
+      height={height}
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={`overflow-visible select-none ${className}`}
+      aria-hidden="true"
+    >
+      <defs>
+        <clipPath id="frogy-halfbody-bottom-clip">
+          <rect x="-10" y="-20" width="220" height="156" />
+        </clipPath>
+      </defs>
+
+      <g clipPath="url(#frogy-halfbody-bottom-clip)">
+        <motion.g
+          animate={
+            isWaving
+              ? { y: [0, -9, -2, -6, 0], rotate: [0, -3, 3, -2, 0] }
+              : mood === 'celebrating'
+                ? { y: [0, -5, 0], rotate: [0, -1.5, 1.5, 0] }
+                : { y: [0, -2.5, 0] }
+          }
+          transition={
+            isWaving
+              ? { duration: 0.65, ease: 'easeOut' }
+              : { duration: 3.2, repeat: Infinity, ease: 'easeInOut' }
+          }
+        >
+          {/* Upper chest & shoulders (half-body cropped cleanly at bottom edge) */}
+          <ellipse cx="100" cy="134" rx="54" ry="38" fill="#839174" />
+          <ellipse cx="100" cy="140" rx="35" ry="24" fill="#F4F1EA" />
+
+          {/* Head */}
+          <ellipse cx="100" cy="94" rx="56" ry="42" fill="#8D9C7E" />
+
+          {/* Iconic eye bumps */}
+          <circle cx="67" cy="62" r="22" fill="#8D9C7E" />
+          <circle cx="133" cy="62" r="22" fill="#8D9C7E" />
+
+          {/* Eye whites */}
+          <circle cx="67" cy="62" r="15" fill="#FFFFFF" />
+          <circle cx="133" cy="62" r="15" fill="#FFFFFF" />
+
+          {/* Eyes */}
+          {mood === 'celebrating' || isWaving ? (
+            <>
+              <path
+                d="M58 64 Q67 53 76 64"
+                stroke="#1F1D1A"
+                strokeWidth="4.2"
+                strokeLinecap="round"
+                fill="none"
+              />
+              <path
+                d="M124 64 Q133 53 142 64"
+                stroke="#1F1D1A"
+                strokeWidth="4.2"
+                strokeLinecap="round"
+                fill="none"
+              />
+            </>
+          ) : mood === 'reminder' ? (
+            <>
+              <circle cx="68" cy="64" r="8.2" fill="#1F1D1A" />
+              <circle cx="132" cy="64" r="8.2" fill="#1F1D1A" />
+              <circle cx="64" cy="60" r="3.1" fill="#FFFFFF" />
+              <circle cx="128" cy="60" r="3.1" fill="#FFFFFF" />
+            </>
+          ) : (
+            <>
+              <circle cx={mood === 'studying' ? 68 : 67} cy={mood === 'studying' ? 65 : 62} r="8" fill="#1F1D1A" />
+              <circle cx={mood === 'studying' ? 132 : 133} cy={mood === 'studying' ? 65 : 62} r="8" fill="#1F1D1A" />
+              <circle cx={mood === 'studying' ? 65 : 64} cy={mood === 'studying' ? 62 : 59} r="2.8" fill="#FFFFFF" />
+              <circle cx={mood === 'studying' ? 129 : 130} cy={mood === 'studying' ? 62 : 59} r="2.8" fill="#FFFFFF" />
+            </>
+          )}
+
+          {/* Hot pink cheeks */}
+          <ellipse cx="56" cy="94" rx="11" ry="6.5" fill="#FF4081" opacity="0.58" />
+          <ellipse cx="144" cy="94" rx="11" ry="6.5" fill="#FF4081" opacity="0.58" />
+
+          {/* Nostrils */}
+          <circle cx="94" cy="84" r="1.8" fill="#4B593F" />
+          <circle cx="106" cy="84" r="1.8" fill="#4B593F" />
+
+          {/* Mouth */}
+          {mood === 'celebrating' || isWaving ? (
+            <>
+              <path
+                d="M79 95 Q100 116 121 95 Z"
+                fill="#FF4081"
+                stroke="#3A4531"
+                strokeWidth="3"
+                strokeLinejoin="round"
+              />
+              <path d="M89 103 Q100 110 111 103" fill="#FF8AB3" />
+            </>
+          ) : (
+            <path
+              d="M80 96 Q100 111 120 96"
+              stroke="#3A4531"
+              strokeWidth="3.5"
+              strokeLinecap="round"
+              fill="none"
+            />
+          )}
+
+          {/* Equipped Glasses */}
+          {equippedGlasses === 'kacamata-bulat' && (
+            <g stroke="#2C2623" strokeWidth="3.2" fill="rgba(255,255,255,0.18)">
+              <circle cx="67" cy="64" r="16" />
+              <circle cx="133" cy="64" r="16" />
+              <path d="M83 64 Q100 59 117 64" fill="none" />
+            </g>
+          )}
+
+          {equippedGlasses === 'kacamata-bintang' && (
+            <g>
+              <polygon
+                points="67,44 72,56 85,57 75,66 78,79 67,72 56,79 59,66 49,57 62,56"
+                fill="rgba(255, 64, 129, 0.25)"
+                stroke="#FF4081"
+                strokeWidth="3"
+                strokeLinejoin="round"
+              />
+              <polygon
+                points="133,44 138,56 151,57 141,66 144,79 133,72 122,79 125,66 115,57 128,56"
+                fill="rgba(255, 64, 129, 0.25)"
+                stroke="#FF4081"
+                strokeWidth="3"
+                strokeLinejoin="round"
+              />
+              <line x1="83" y1="62" x2="117" y2="62" stroke="#FF4081" strokeWidth="3" />
+            </g>
+          )}
+
+          {equippedGlasses === 'kacamata-pixel' && (
+            <g>
+              <rect x="49" y="55" width="36" height="16" fill="#1A1715" />
+              <rect x="115" y="55" width="36" height="16" fill="#1A1715" />
+              <rect x="85" y="59" width="30" height="6" fill="#1A1715" />
+              <rect x="55" y="59" width="6" height="4" fill="#FFFFFF" />
+              <rect x="63" y="63" width="6" height="4" fill="#FFFFFF" />
+              <rect x="121" y="59" width="6" height="4" fill="#FFFFFF" />
+              <rect x="129" y="63" width="6" height="4" fill="#FFFFFF" />
+            </g>
+          )}
+
+          {/* Equipped Hat */}
+          {equippedHat === 'pita-pink' && (
+            <g transform="translate(100, 50)">
+              <path d="M0 0 C-10 -14 -26 -14 -24 2 C-22 14 -6 10 0 2 Z" fill="#FF4081" />
+              <path d="M0 0 C10 -14 26 -14 24 2 C22 14 6 10 0 2 Z" fill="#FF4081" />
+              <circle cx="0" cy="1" r="6" fill="#D81B60" />
+            </g>
+          )}
+
+          {equippedHat === 'topi-wisuda' && (
+            <g transform="translate(100, 42)">
+              <polygon points="0,-18 46,-2 0,14 -46,-2" fill="#2A2624" stroke="#1A1715" strokeWidth="2" />
+              <path d="M-22 6 L-22 18 Q0 25 22 18 L22 6 Z" fill="#3B3532" />
+              <path d="M0 -2 L34 6 L34 22" stroke="#FF4081" strokeWidth="3" strokeLinecap="round" fill="none" />
+              <circle cx="34" cy="24" r="4" fill="#FF4081" />
+            </g>
+          )}
+
+          {equippedHat === 'mahkota-pink' && (
+            <g transform="translate(100, 44)">
+              <path
+                d="M-28 12 L-32 -14 L-12 0 L0 -20 L12 0 L32 -14 L28 12 Z"
+                fill="#F7C948"
+                stroke="#C9961A"
+                strokeWidth="2.5"
+                strokeLinejoin="round"
+              />
+              <circle cx="0" cy="-2" r="4.5" fill="#FF4081" />
+              <circle cx="-17" cy="4" r="3" fill="#FF4081" />
+              <circle cx="17" cy="4" r="3" fill="#FF4081" />
+            </g>
+          )}
+
+          {equippedHat === 'headphone-lofi' && (
+            <g>
+              <path
+                d="M42 82 C42 28 158 28 158 82"
+                stroke="#2C2623"
+                strokeWidth="8"
+                strokeLinecap="round"
+                fill="none"
+              />
+              <path
+                d="M52 48 C76 30 124 30 148 48"
+                stroke="#FF4081"
+                strokeWidth="4"
+                strokeLinecap="round"
+                fill="none"
+              />
+              <rect x="34" y="74" width="16" height="30" rx="8" fill="#FF4081" stroke="#2C2623" strokeWidth="2.5" />
+              <rect x="150" y="74" width="16" height="30" rx="8" fill="#FF4081" stroke="#2C2623" strokeWidth="2.5" />
+            </g>
+          )}
+
+          {equippedHat === 'baret-seni' && (
+            <g transform="translate(100, 44)">
+              <ellipse cx="-2" cy="2" rx="38" ry="15" transform="rotate(-10)" fill="#FF4081" stroke="#C2185B" strokeWidth="2" />
+              <path d="M-4 -14 Q0 -22 6 -18" stroke="#C2185B" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+            </g>
+          )}
+
+          {/* Tiny frog paws gripping the bottom edge, or waving right paw on tap! */}
+          <g>
+            {/* Left paw */}
+            <ellipse cx="58" cy="131" rx="14" ry="7.5" fill="#7A896B" stroke="#5E6B51" strokeWidth="2" />
+            <circle cx="51" cy="127" r="3" fill="#7A896B" />
+            <circle cx="58" cy="125.5" r="3" fill="#7A896B" />
+            <circle cx="65" cy="127" r="3" fill="#7A896B" />
+
+            {/* Right paw: raises & waves when tapped! */}
+            {isWaving ? (
+              <motion.g
+                animate={{ rotate: [0, 18, -14, 16, 0] }}
+                transition={{ duration: 0.65, ease: 'easeInOut' }}
+                style={{ transformOrigin: '146px 124px' }}
+              >
+                <path d="M138 130 Q158 112 162 96" stroke="#7A896B" strokeWidth="12" strokeLinecap="round" />
+                <circle cx="163" cy="94" r="7" fill="#7A896B" />
+              </motion.g>
+            ) : (
+              <>
+                <ellipse cx="142" cy="131" rx="14" ry="7.5" fill="#7A896B" stroke="#5E6B51" strokeWidth="2" />
+                <circle cx="135" cy="127" r="3" fill="#7A896B" />
+                <circle cx="142" cy="125.5" r="3" fill="#7A896B" />
+                <circle cx="149" cy="127" r="3" fill="#7A896B" />
+              </>
+            )}
+          </g>
+
+          {/* Tap / Celebration Sparkles */}
+          {(isWaving || mood === 'celebrating') && (
+            <g>
+              <path d="M28 48 L31 55 L38 58 L31 61 L28 68 L25 61 L18 58 L25 55 Z" fill="#FF4081" />
+              <path d="M170 40 L172 46 L178 48 L172 50 L170 56 L168 50 L162 48 L168 46 Z" fill="#F7C948" />
+            </g>
+          )}
+        </motion.g>
+      </g>
+    </svg>
+  );
+}

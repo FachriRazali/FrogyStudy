@@ -1,0 +1,173 @@
+import { GoogleGenAI } from '@google/genai';
+
+export type FrogyModelId = 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
+
+export interface FrogyChatTurn {
+  role: 'user' | 'model';
+  text: string;
+}
+
+export interface FrogyContextPayload {
+  userName?: string;
+  streakCount?: number;
+  fileTitle?: string;
+  fileType?: string;
+  materialExcerpt?: string;
+  notesExcerpt?: string;
+  isCompleted?: boolean;
+  activityHint?: string;
+}
+
+const ALLOWED_MODELS = new Set<FrogyModelId>([
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
+]);
+
+function getGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    const err = new Error(
+      'GEMINI_API_KEY belum dikonfigurasi di server. Tambahkan GEMINI_API_KEY di panel Secrets agar Frogy AI dapat menjawab.'
+    ) as Error & { statusCode?: number };
+    err.statusCode = 500;
+    throw err;
+  }
+
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
+function resolveModel(requested?: string): FrogyModelId {
+  if (requested && ALLOWED_MODELS.has(requested as FrogyModelId)) {
+    return requested as FrogyModelId;
+  }
+  return 'gemini-4-hydrogen';
+}
+
+function buildSystemInstruction(ctx: FrogyContextPayload): string {
+  const studentName = ctx.userName?.trim() || 'teman belajar';
+  const streak = typeof ctx.streakCount === 'number' ? ctx.streakCount : 0;
+  const title = ctx.fileTitle?.trim() || 'Materi Belajar';
+  const fileType = ctx.fileType?.trim() || 'Dokumen';
+  const materialExcerpt = (ctx.materialExcerpt || '').trim().slice(0, 4500);
+  const notesExcerpt = (ctx.notesExcerpt || '').trim().slice(0, 1500);
+
+  return [
+    'Kamu adalah Frogy, maskot katak kecil yang ceria, hangat, suportif, dan cerdas di aplikasi belajar FrogyStudy.',
+    'Peranmu adalah menjadi teman belajar interaktif yang sedang mengintip di pojok kiri layar saat pengguna membaca atau mencatat materi mereka.',
+    '',
+    'Gaya Komunikasi:',
+    '- Gunakan Bahasa Indonesia yang natural, ramah, ringkas, dan menyemangati (sesekali sisipkan ekspresi khas ringan seperti "Ribbit!" atau "Kwak!", jangan berlebihan).',
+    '- Berikan tips belajar praktis (active recall, Feynman, chunking, buat coretan/mindmap, cek pemahaman) serta "frogy-encouragements" yang tulus sesuai progres pengguna.',
+    '- Jawaban terstruktur rapi dengan paragraf pendek atau poin-poin singkat agar nyaman dibaca di panel chat samping.',
+    '- Jika pengguna bertanya tentang isi materi, bantu jelaskan dengan analogi sederhana berdasarkan kutipan materi yang tersedia. Jika informasi spesifik tidak ada di kutipan materi, katakan dengan jujur bagian mana yang belum terlihat di kutipan dan tawarkan bantuan konsep umumnya.',
+    '',
+    'Konteks Sesi Belajar Saat Ini:',
+    `- Nama pelajar: ${studentName}`,
+    `- Streak belajar: ${streak} hari`,
+    `- Judul materi: "${title}" (Format: ${fileType})`,
+    `- Status materi: ${ctx.isCompleted ? 'Sudah ditandai tuntas' : 'Sedang aktif dipelajari'}`,
+    ctx.activityHint ? `- Aktivitas saat ini: ${ctx.activityHint}` : '',
+    materialExcerpt
+      ? `\nKutipan isi materi:\n"""\n${materialExcerpt}\n"""`
+      : '\n(Kutipan teks materi tidak tersedia — mungkin berupa file visual/PDF scan atau catatan kanvas.)',
+    notesExcerpt
+      ? `\nCatatan pribadi pelajar saat ini:\n"""\n${notesExcerpt}\n"""`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export async function runFrogyChat(params: {
+  message: string;
+  history?: FrogyChatTurn[];
+  model?: string;
+  context?: FrogyContextPayload;
+}): Promise<{ reply: string; model: FrogyModelId }> {
+  const trimmedMessage = params.message?.trim();
+  if (!trimmedMessage) {
+    const err = new Error('Pesan tidak boleh kosong.') as Error & { statusCode?: number };
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const ai = getGeminiClient();
+  const model = resolveModel(params.model);
+  const systemInstruction = buildSystemInstruction(params.context || {});
+
+  const safeHistory = (Array.isArray(params.history) ? params.history : [])
+    .filter(
+      (turn): turn is FrogyChatTurn =>
+        Boolean(turn) &&
+        (turn.role === 'user' || turn.role === 'model') &&
+        typeof turn.text === 'string' &&
+        turn.text.trim().length > 0
+    )
+    .slice(-20)
+    .map((turn) => ({
+      role: turn.role,
+      parts: [{ text: turn.text.trim() }],
+    }));
+
+  const chat = ai.chats.create({
+    model,
+    history: safeHistory,
+    config: {
+      systemInstruction,
+    },
+  });
+
+  const response = await chat.sendMessage({ message: trimmedMessage });
+  const reply = response.text?.trim();
+
+  if (!reply) {
+    const err = new Error('Frogy tidak menerima balasan teks dari Gemini.') as Error & {
+      statusCode?: number;
+    };
+    err.statusCode = 502;
+    throw err;
+  }
+
+  return { reply, model };
+}
+
+export async function generateFrogyTip(params: {
+  kind?: 'tip' | 'encouragement';
+  context?: FrogyContextPayload;
+}): Promise<{ tip: string; model: FrogyModelId }> {
+  const ai = getGeminiClient();
+  const model: FrogyModelId = 'gemini-3.1-flash-lite';
+  const ctx = params.context || {};
+  const systemInstruction = buildSystemInstruction(ctx);
+
+  const prompt =
+    params.kind === 'encouragement'
+      ? `Berikan 1 kalimat singkat "frogy-encouragement" (maksimal 24 kata) yang manis dan menyemangati untuk ${
+          ctx.userName || 'pelajar'
+        } yang sedang mempelajari "${ctx.fileTitle || 'materi ini'}". Langsung ke ucapannya tanpa pembuka meta.`
+      : `Berikan 1 tips belajar singkat yang relevan & langsung bisa dipraktikkan (maksimal 28 kata) untuk mempelajari "${
+          ctx.fileTitle || 'materi ini'
+        }" (${ctx.fileType || 'dokumen'}). Langsung ke ucapannya dari sudut pandang Frogy tanpa pembuka meta.`;
+
+  const response = await ai.models.generateContent({
+    model,
+    contents: prompt,
+    config: {
+      systemInstruction,
+    },
+  });
+
+  const tip = response.text?.trim();
+  if (!tip) {
+    const err = new Error('Gagal membuat tips belajar dari Gemini.') as Error & {
+      statusCode?: number;
+    };
+    err.statusCode = 502;
+    throw err;
+  }
+
+  return { tip, model };
+}

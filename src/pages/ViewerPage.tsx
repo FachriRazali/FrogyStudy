@@ -7,7 +7,6 @@ import {
   Save,
   Eye,
   Edit3,
-  RefreshCw,
   PenTool,
   Highlighter,
   Eraser,
@@ -27,7 +26,7 @@ import {
 } from 'lucide-react';
 import { formatFileSize } from '../lib/api';
 import { useApp } from '../context/AppContext';
-import { FrogyMascot } from '../components/FrogyMascot';
+import { ViewerMascotBuddy } from '../components/ViewerMascotBuddy';
 import { InkCanvas } from '../components/InkCanvas';
 import { MaterialRenderer, renderMarkdownBlocks } from '../components/MaterialRenderer';
 import {
@@ -61,13 +60,6 @@ import {
   PdfTextBox,
   WorkspacePage,
 } from '../types';
-
-const MOTIVATIONS = [
-  'Sedikit demi sedikit menjadi bukit! Tulis atau coret 3 poin paling penting dari materi sebelah kanan.',
-  'Gunakan Mode iPad untuk menulis dengan Apple Pencil sambil tetap menggulir materi dengan satu jari.',
-  'Kamu juga bisa langsung mengedit isi materi DOCX, PPTX, MD, TXT, atau menambahkan teks ke PDF.',
-  'Jika materi berupa PDF, kamu bisa menyelipkan halaman kosong tambahan untuk mengerjakan latihan soal!',
-];
 
 const INK_COLORS = [
   { label: 'Hitam Tinta', value: '#1F1D1A' },
@@ -147,7 +139,6 @@ export function ViewerPage() {
   const [materialReloadTick, setMaterialReloadTick] = useState(0);
 
   const [completing, setCompleting] = useState(false);
-  const [quoteIdx, setQuoteIdx] = useState(0);
 
   const hydratedFileIdRef = useRef<string | null>(null);
   const lastSavedNotesRef = useRef<string>('');
@@ -765,8 +756,31 @@ export function ViewerPage() {
         ? 'lg:col-span-7'
         : 'lg:col-span-6';
 
+  const materialExcerptForAi = useMemo(() => {
+    if (file.fileType === 'MD') return notes || file.contentText || '';
+    if (materialEdit?.plainText) return materialEdit.plainText;
+    if (loadedPptxSlides.length > 0) {
+      return loadedPptxSlides
+        .map((s) => `Slide ${s.slideNumber}: ${s.title}\n${s.paragraphs.join('\n')}`)
+        .join('\n\n');
+    }
+    if (materialEdit?.docxHtml || loadedDocxHtml) {
+      const html = materialEdit?.docxHtml || loadedDocxHtml || '';
+      return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+    return file.contentText || '';
+  }, [file.fileType, file.contentText, notes, materialEdit, loadedPptxSlides, loadedDocxHtml]);
+
+  const activeHintForAi = isEditingMaterial
+    ? `Sedang mengedit langsung materi ${file.fileType}`
+    : pdfTextMode
+      ? 'Sedang menambahkan kotak teks pada PDF'
+      : tool !== 'cursor'
+        ? `Sedang mencoret dengan alat ${tool}${ipadMode ? ' (Mode iPad/Pencil)' : ''}`
+        : 'Sedang membaca dan mencatat materi';
+
   return (
-    <div className="space-y-4 min-w-0">
+    <div className="space-y-4 min-w-0 pb-24 sm:pb-28">
       {/* Studio Header Bar */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5 pb-3.5 border-b border-[#E6E2DA] dark:border-[#342F2A]">
         <div className="min-w-0">
@@ -1261,37 +1275,6 @@ export function ViewerPage() {
               )}
             </div>
           </div>
-
-          {/* Frogy Motivation Card */}
-          <div className="rounded-2xl border border-[#839174]/25 dark:border-[#839174]/30 bg-[#839174]/10 dark:bg-[#839174]/14 p-4 flex items-center gap-4">
-            <FrogyMascot
-              mood={isCompleted ? 'celebrating' : 'studying'}
-              equippedHat={user?.equippedHat}
-              equippedGlasses={user?.equippedGlasses}
-              equippedBackground={user?.equippedBackground}
-              size="sm"
-              interactive
-              onClick={() => setQuoteIdx((i) => (i + 1) % MOTIVATIONS.length)}
-            />
-            <div className="min-w-0 flex-1">
-              <p className="font-display text-sm font-bold text-[#1F1D1A] dark:text-[#F4F1EC]">
-                {isCompleted ? 'Frogy Bangga Padamu!' : 'Frogy Menemanimu Belajar'}
-              </p>
-              <p className="text-xs text-[#4C4740] dark:text-[#CFC8BF] mt-0.5 leading-relaxed">
-                {isCompleted
-                  ? 'Materi ini sudah tuntas dan poin XP sudah masuk ke profilmu!'
-                  : MOTIVATIONS[quoteIdx]}
-              </p>
-              <button
-                type="button"
-                onClick={() => setQuoteIdx((i) => (i + 1) % MOTIVATIONS.length)}
-                className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-[#FF4081] hover:underline cursor-pointer"
-              >
-                <RefreshCw className="w-3 h-3" />
-                <span>Semangat Lainnya</span>
-              </button>
-            </div>
-          </div>
         </section>
 
         {/* RIGHT PANE: Study Material Viewer & Editor (DOCX / PPTX / PDF + Text + Pages / MD / TXT / IMAGE) */}
@@ -1394,6 +1377,21 @@ export function ViewerPage() {
           />
         </section>
       </div>
+
+      {/* Left-Corner Half-Body Interactive Frogy Mascot + Gemini Study Buddy Chat */}
+      <ViewerMascotBuddy
+        fileId={file.id}
+        fileTitle={file.title}
+        fileType={file.fileType}
+        materialExcerpt={materialExcerptForAi}
+        notesExcerpt={notes}
+        isCompleted={isCompleted}
+        userName={user?.name}
+        streakCount={user?.streakCount}
+        equippedHat={user?.equippedHat}
+        equippedGlasses={user?.equippedGlasses}
+        activityHint={activeHintForAi}
+      />
     </div>
   );
 }
