@@ -1,0 +1,6 @@
+{
+  "name": "FrogyStudy",
+  "description": "Platform manajemen file tugas & materi belajar modern dengan sistem gamifikasi harian dan maskot katak interaktif Frogy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

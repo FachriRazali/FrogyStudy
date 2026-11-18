@@ -1,0 +1,120 @@
+// Prisma Schema for FrogyStudy (PostgreSQL)
+// Run `npx prisma migrate dev --name init` and `npx prisma db seed` when connecting to PostgreSQL / Supabase.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum FileStatus {
+  UNREAD
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum ShopCategory {
+  Hat
+  Glasses
+  Background
+}
+
+model User {
+  id                 String          @id @default(cuid())
+  name               String
+  email              String          @unique
+  password           String
+  xp                 Int             @default(0)
+  coins              Int             @default(100)
+  streakCount        Int             @default(0)
+  lastActiveDate     DateTime        @default(now())
+  equippedItem       String?
+  equippedHat        String?
+  equippedGlasses    String?
+  equippedBackground String?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  folders            Folder[]
+  files              FileItem[]
+  dailyQuests        DailyQuest[]
+  inventory          UserInventory[]
+}
+
+model Folder {
+  id        String     @id @default(cuid())
+  name      String
+  color     String     @default("#839174")
+  userId    String
+  createdAt DateTime   @default(now())
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  files     FileItem[]
+
+  @@index([userId])
+}
+
+model FileItem {
+  id          String     @id @default(cuid())
+  title       String
+  fileUrl     String
+  fileType    String     // PDF, DOCX, PPTX, IMAGE, MD, TXT
+  fileSize    Int        @default(0)
+  status      FileStatus @default(UNREAD)
+  notes       String     @default("")
+  contentText String     @default("")
+  folderId    String?
+  userId      String
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  folder      Folder?    @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([folderId])
+}
+
+model DailyQuest {
+  id           String   @id @default(cuid())
+  title        String
+  targetCount  Int
+  currentCount Int      @default(0)
+  xpReward     Int      @default(50)
+  coinReward   Int      @default(25)
+  isCompleted  Boolean  @default(false)
+  date         DateTime @default(now())
+  userId       String
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+}
+
+model ShopItem {
+  id          String          @id @default(cuid())
+  slug        String          @unique
+  name        String
+  description String          @default("")
+  category    ShopCategory
+  price       Int
+  imageUrl    String
+
+  inventories UserInventory[]
+}
+
+model UserInventory {
+  id          String   @id @default(cuid())
+  userId      String
+  shopItemId  String
+  purchasedAt DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shopItem    ShopItem @relation(fields: [shopItemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, shopItemId])
+  @@index([userId])
+}

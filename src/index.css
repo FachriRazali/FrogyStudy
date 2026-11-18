@@ -1,0 +1,62 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-canvas-light: #F9F8F6;
+  --color-canvas-dark: #1A1715;
+  --color-sage: #839174;
+  --color-sage-deep: #5F6E51;
+  --color-pink-frogy: #FF4081;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Niche botanical stationery dot-grid canvas */
+.pond-canvas-bg {
+  background-color: #F9F8F6;
+  background-image: radial-gradient(rgba(131, 145, 116, 0.16) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.dark .pond-canvas-bg {
+  background-color: #1A1715;
+  background-image: radial-gradient(rgba(131, 145, 116, 0.14) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(131, 145, 116, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(131, 145, 116, 0.6);
+}

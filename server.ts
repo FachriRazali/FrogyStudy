@@ -1,0 +1,1015 @@
+import express, { Request, Response, NextFunction } from 'express';
+import path from 'path';
+import fs from 'fs';
+import multer from 'multer';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { createServer as createViteServer } from 'vite';
+import {
+  db,
+  initDatabase,
+  UPLOADS_DIR,
+  createId,
+  getUserProfile,
+  ensureTodayQuests,
+  advanceDailyQuest,
+  touchUserStreak,
+  getTodayDateStr,
+  calculateLevel,
+} from './server/db';
+
+initDatabase();
+
+const JWT_SECRET = process.env.JWT_SECRET || 'frogystudy-local-dev-secret-2026';
+const DEFAULT_USER_ID = 'user_nadia_01';
+
+// Real-time Server-Sent Events clients registry
+const sseClients = new Set<Response>();
+function broadcastUpdate(type: string, payload: Record<string, unknown> = {}) {
+  const data = JSON.stringify({ type, timestamp: Date.now(), ...payload });
+  for (const res of sseClients) {
+    res.write(`event: sync\ndata: ${data}\n\n`);
+  }
+}
+
+interface AuthedRequest extends Request {
+  userId?: string;
+}
+
+function attachUser(req: AuthedRequest, _res: Response, next: NextFunction) {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7);
+    try {
+      const decoded = jwt.verify(token, JWT_SECRET) as { userId: string };
+      const exists = db.prepare('SELECT id FROM users WHERE id = ?').get(decoded.userId);
+      if (exists) {
+        req.userId = decoded.userId;
+        return next();
+      }
+    } catch {
+      // Fallback to default seeded student if token expired/invalid
+    }
+  }
+  req.userId = DEFAULT_USER_ID;
+  next();
+}
+
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    cb(null, UPLOADS_DIR);
+  },
+  filename: (_req, file, cb) => {
+    const safeExt = path.extname(file.originalname).toLowerCase() || '.bin';
+    const baseName = path
+      .basename(file.originalname, safeExt)
+      .replace(/[^a-zA-Z0-9-_]/g, '-')
+      .slice(0, 48);
+    cb(null, `${Date.now()}-${baseName}${safeExt}`);
+  },
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 20 * 1024 * 1024 },
+});
+
+function inferFileType(filename: string, mimetype: string): string {
+  const ext = path.extname(filename).toLowerCase();
+  if (ext === '.pdf' || mimetype === 'application/pdf') return 'PDF';
+  if (ext === '.docx' || ext === '.doc') return 'DOCX';
+  if (ext === '.pptx' || ext === '.ppt') return 'PPTX';
+  if (['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext) || mimetype.startsWith('image/')) {
+    return 'IMAGE';
+  }
+  if (ext === '.md') return 'MD';
+  if (ext === '.txt') return 'TXT';
+  return ext.replace('.', '').toUpperCase() || 'FILE';
+}
+
+function computeFrogyStatus(
+  completedToday: number,
+  targetToday: number,
+  inProgressCount: number,
+  streakCount: number
+) {
+  if (completedToday >= targetToday) {
+    return {
+      mood: 'celebrating' as const,
+      message: `Luar biasa! Target belajarmu hari ini tuntas (${completedToday}/${targetToday} materi). Streak ${streakCount} hari aman terkendali!`,
+    };
+  }
+  if (completedToday > 0) {
+    return {
+      mood: 'happy' as const,
+      message: `Mantap! Kamu sudah menuntaskan ${completedToday} dari ${targetToday} target harian. Satu langkah lagi menuju bonus misi harian!`,
+    };
+  }
+  if (inProgressCount > 0) {
+    return {
+      mood: 'studying' as const,
+      message: `Ada ${inProgressCount} materi yang sedang kamu pelajari. Yuk lanjutkan baca di Mode Viewer dan klaim +50 XP hari ini!`,
+    };
+  }
+  return {
+    mood: 'reminder' as const,
+    message: `Frogy merindukanmu! Selesaikan minimal 1 materi hari ini agar streak ${streakCount} harimu tidak terputus.`,
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '5mb' }));
+
+  // Serve uploaded files directly from /public/uploads
+  app.use('/uploads', express.static(UPLOADS_DIR));
+
+  // Real-time sync endpoint (SSE)
+  app.get('/api/events', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+    res.write(`event: connected\ndata: {"ok":true}\n\n`);
+    sseClients.add(res);
+    req.on('close', () => {
+      sseClients.delete(res);
+    });
+  });
+
+  // --- AUTH ROUTES ---
+  app.post('/api/auth/register', (req, res) => {
+    const { name, email, password } = req.body as {
+      name?: string;
+      email?: string;
+      password?: string;
+    };
+
+    if (!name?.trim() || !email?.trim() || !password || password.length < 6) {
+      return res.status(400).json({ error: 'Nama, email valid, dan kata sandi (min. 6 karakter) wajib diisi.' });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
+    if (existing) {
+      return res.status(409).json({ error: 'Email sudah terdaftar. Silakan masuk dengan akun tersebut.' });
+    }
+
+    const userId = createId('user');
+    const now = new Date().toISOString();
+    const today = getTodayDateStr();
+    const hashed = bcrypt.hashSync(password, 8);
+
+    db.prepare(`
+      INSERT INTO users (id, name, email, password, xp, coins, streak_count, last_active_date, created_at)
+      VALUES (?, ?, ?, ?, 0, 100, 0, ?, ?)
+    `).run(userId, name.trim(), normalizedEmail, hashed, today, now);
+
+    // Seed starter folders for new user
+    const insertFolder = db.prepare(
+      'INSERT INTO folders (id, name, color, user_id, created_at) VALUES (?, ?, ?, ?, ?)'
+    );
+    insertFolder.run(createId('folder'), 'Materi Kuliah Umum', '#839174', userId, now);
+    insertFolder.run(createId('folder'), 'Tugas & Latihan', '#FF4081', userId, now);
+    ensureTodayQuests(userId);
+
+    const token = jwt.sign({ userId }, JWT_SECRET, { expiresIn: '14d' });
+    const user = getUserProfile(userId);
+    broadcastUpdate('leaderboard_updated');
+    res.status(201).json({ token, user });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const { email, password } = req.body as { email?: string; password?: string };
+    if (!email?.trim() || !password) {
+      return res.status(400).json({ error: 'Email dan kata sandi wajib diisi.' });
+    }
+
+    const row = db
+      .prepare('SELECT id, password FROM users WHERE email = ?')
+      .get(email.trim().toLowerCase()) as { id: string; password: string } | undefined;
+
+    if (!row || !bcrypt.compareSync(password, row.password)) {
+      return res.status(401).json({ error: 'Email atau kata sandi tidak cocok.' });
+    }
+
+    ensureTodayQuests(row.id);
+    const token = jwt.sign({ userId: row.id }, JWT_SECRET, { expiresIn: '14d' });
+    const user = getUserProfile(row.id);
+    res.json({ token, user });
+  });
+
+  app.get('/api/auth/me', attachUser, (req: AuthedRequest, res) => {
+    const user = getUserProfile(req.userId!);
+    if (!user) return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+    res.json({ user });
+  });
+
+  // --- DASHBOARD ---
+  app.get('/api/dashboard', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    ensureTodayQuests(userId);
+    const today = getTodayDateStr();
+    const user = getUserProfile(userId);
+    if (!user) return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+
+    const quests = db
+      .prepare(
+        `SELECT id, title, quest_key as questKey, target_count as targetCount,
+                current_count as currentCount, xp_reward as xpReward,
+                coin_reward as coinReward, is_completed as isCompleted, date, user_id as userId
+         FROM daily_quests WHERE user_id = ? AND date = ? ORDER BY rowid ASC`
+      )
+      .all(userId, today)
+      .map((q: any) => ({ ...q, isCompleted: Boolean(q.isCompleted) }));
+
+    const completeQuest = quests.find((q) => q.questKey === 'complete_file');
+    const completedToday = completeQuest ? completeQuest.currentCount : 0;
+    const targetToday = completeQuest ? completeQuest.targetCount : 2;
+
+    const folders = db
+      .prepare(
+        `SELECT f.id, f.name, f.color, f.user_id as userId, f.created_at as createdAt,
+                COUNT(fi.id) as fileCount,
+                SUM(CASE WHEN fi.status = 'COMPLETED' THEN 1 ELSE 0 END) as completedCount
+         FROM folders f
+         LEFT JOIN file_items fi ON fi.folder_id = f.id
+         WHERE f.user_id = ?
+         GROUP BY f.id
+         ORDER BY f.created_at ASC`
+      )
+      .all(userId)
+      .map((f: any) => ({ ...f, completedCount: f.completedCount || 0 }));
+
+    const recentFiles = db
+      .prepare(
+        `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
+                fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
+                fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
+                fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
+         FROM file_items fi
+         LEFT JOIN folders f ON fi.folder_id = f.id
+         WHERE fi.user_id = ?
+         ORDER BY fi.updated_at DESC
+         LIMIT 5`
+      )
+      .all(userId);
+
+    const fileStats = db
+      .prepare(
+        `SELECT COUNT(*) as totalFiles,
+                SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) as completedFiles,
+                SUM(CASE WHEN status = 'IN_PROGRESS' THEN 1 ELSE 0 END) as inProgressFiles
+         FROM file_items WHERE user_id = ?`
+      )
+      .get(userId) as { totalFiles: number; completedFiles: number; inProgressFiles: number };
+
+    const frogy = computeFrogyStatus(
+      completedToday,
+      targetToday,
+      fileStats.inProgressFiles || 0,
+      user.streakCount
+    );
+
+    res.json({
+      user,
+      frogyMood: frogy.mood,
+      frogyMessage: frogy.message,
+      dailyGoal: {
+        completedToday,
+        targetToday,
+        percent: Math.min(100, Math.round((completedToday / Math.max(1, targetToday)) * 100)),
+      },
+      stats: {
+        totalFiles: fileStats.totalFiles || 0,
+        completedFiles: fileStats.completedFiles || 0,
+        inProgressFiles: fileStats.inProgressFiles || 0,
+        totalFolders: folders.length,
+      },
+      dailyQuests: quests,
+      recentFiles,
+      folders,
+    });
+  });
+
+  // --- FOLDERS ---
+  app.get('/api/folders', attachUser, (req: AuthedRequest, res) => {
+    const folders = db
+      .prepare(
+        `SELECT f.id, f.name, f.color, f.user_id as userId, f.created_at as createdAt,
+                COUNT(fi.id) as fileCount,
+                SUM(CASE WHEN fi.status = 'COMPLETED' THEN 1 ELSE 0 END) as completedCount
+         FROM folders f
+         LEFT JOIN file_items fi ON fi.folder_id = f.id
+         WHERE f.user_id = ?
+         GROUP BY f.id
+         ORDER BY f.created_at ASC`
+      )
+      .all(req.userId!)
+      .map((f: any) => ({ ...f, completedCount: f.completedCount || 0 }));
+
+    res.json({ folders });
+  });
+
+  app.post('/api/folders', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const { name, color } = req.body as { name?: string; color?: string };
+    if (!name?.trim()) {
+      return res.status(400).json({ error: 'Nama folder tidak boleh kosong.' });
+    }
+    const id = createId('folder');
+    const now = new Date().toISOString();
+    const safeColor = /^#[0-9A-Fa-f]{6}$/.test(color || '') ? color! : '#839174';
+    const beforeUser = getUserProfile(userId)!;
+
+    db.prepare(
+      'INSERT INTO folders (id, name, color, user_id, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).run(id, name.trim(), safeColor, userId, now);
+
+    const completedQuests = [];
+    const qBonus = advanceDailyQuest(userId, 'create_folder', 1);
+    if (qBonus) completedQuests.push(qBonus);
+    const afterUser = getUserProfile(userId)!;
+
+    broadcastUpdate('folders_updated', { userId });
+    res.status(201).json({
+      folder: {
+        id,
+        name: name.trim(),
+        color: safeColor,
+        userId,
+        createdAt: now,
+        fileCount: 0,
+        completedCount: 0,
+      },
+      user: afterUser,
+      reward:
+        completedQuests.length > 0
+          ? {
+              xpGained: afterUser.xp - beforeUser.xp,
+              coinsGained: afterUser.coins - beforeUser.coins,
+              streakUpdated: false,
+              newStreak: afterUser.streakCount,
+              leveledUp: afterUser.level > beforeUser.level,
+              newLevel: afterUser.level,
+              completedQuests,
+            }
+          : null,
+    });
+  });
+
+  app.delete('/api/folders/:id', attachUser, (req: AuthedRequest, res) => {
+    const info = db
+      .prepare('DELETE FROM folders WHERE id = ? AND user_id = ?')
+      .run(req.params.id, req.userId!);
+    if (info.changes === 0) {
+      return res.status(404).json({ error: 'Folder tidak ditemukan.' });
+    }
+    broadcastUpdate('folders_updated', { userId: req.userId });
+    res.json({ deleted: true });
+  });
+
+  // --- FILES ---
+  app.get('/api/files', attachUser, (req: AuthedRequest, res) => {
+    const folderId = req.query.folderId as string | undefined;
+    const status = req.query.status as string | undefined;
+    const q = (req.query.q as string | undefined)?.trim().toLowerCase();
+
+    let sql = `
+      SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
+             fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
+             fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
+             fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
+      FROM file_items fi
+      LEFT JOIN folders f ON fi.folder_id = f.id
+      WHERE fi.user_id = ?
+    `;
+    const params: any[] = [req.userId!];
+
+    if (folderId && folderId !== 'all') {
+      sql += ' AND fi.folder_id = ?';
+      params.push(folderId);
+    }
+    if (status && ['UNREAD', 'IN_PROGRESS', 'COMPLETED'].includes(status)) {
+      sql += ' AND fi.status = ?';
+      params.push(status);
+    }
+    sql += ' ORDER BY fi.created_at DESC';
+
+    let files = db.prepare(sql).all(...params) as any[];
+    if (q) {
+      files = files.filter(
+        (f) =>
+          f.title.toLowerCase().includes(q) ||
+          (f.folderName && f.folderName.toLowerCase().includes(q)) ||
+          f.fileType.toLowerCase().includes(q)
+      );
+    }
+
+    res.json({ files });
+  });
+
+  app.get('/api/files/:id', attachUser, (req: AuthedRequest, res) => {
+    const file = db
+      .prepare(
+        `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
+                fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
+                fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
+                fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
+         FROM file_items fi
+         LEFT JOIN folders f ON fi.folder_id = f.id
+         WHERE fi.id = ? AND fi.user_id = ?`
+      )
+      .get(req.params.id, req.userId!);
+
+    if (!file) {
+      return res.status(404).json({ error: 'File materi tidak ditemukan.' });
+    }
+    res.json({ file });
+  });
+
+  app.post('/api/files/upload', attachUser, upload.single('file'), (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const uploaded = req.file;
+    if (!uploaded) {
+      return res.status(400).json({ error: 'Silakan pilih file untuk diunggah.' });
+    }
+
+    const title =
+      (req.body.title as string | undefined)?.trim() ||
+      path.basename(uploaded.originalname, path.extname(uploaded.originalname));
+    const folderId = (req.body.folderId as string | undefined) || null;
+    const fileType = inferFileType(uploaded.originalname, uploaded.mimetype);
+
+    let contentText = '';
+    if (fileType === 'TXT' || fileType === 'MD') {
+      try {
+        contentText = fs.readFileSync(uploaded.path, 'utf8').slice(0, 20000);
+      } catch {
+        contentText = '';
+      }
+    }
+
+    const id = createId('file');
+    const now = new Date().toISOString();
+    const fileUrl = `/uploads/${uploaded.filename}`;
+
+    const beforeUser = getUserProfile(userId)!;
+
+    db.prepare(`
+      INSERT INTO file_items (id, title, file_url, file_type, file_size, status, notes, content_text, folder_id, user_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'UNREAD', '', ?, ?, ?, ?, ?)
+    `).run(id, title, fileUrl, fileType, uploaded.size, contentText, folderId, userId, now, now);
+
+    // Advance upload daily quest
+    const completedQuests = [];
+    const questBonus = advanceDailyQuest(userId, 'upload_file', 1);
+    if (questBonus) completedQuests.push(questBonus);
+
+    const afterUser = getUserProfile(userId)!;
+    const createdFile = db
+      .prepare(
+        `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
+                fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
+                fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
+                fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
+         FROM file_items fi
+         LEFT JOIN folders f ON fi.folder_id = f.id
+         WHERE fi.id = ?`
+      )
+      .get(id);
+
+    broadcastUpdate('files_updated', { userId });
+    res.status(201).json({
+      file: createdFile,
+      user: afterUser,
+      reward:
+        completedQuests.length > 0
+          ? {
+              xpGained: afterUser.xp - beforeUser.xp,
+              coinsGained: afterUser.coins - beforeUser.coins,
+              streakUpdated: false,
+              newStreak: afterUser.streakCount,
+              leveledUp: afterUser.level > beforeUser.level,
+              newLevel: afterUser.level,
+              completedQuests,
+            }
+          : null,
+    });
+  });
+
+  // Quick-create Markdown study note directly in Study Drive
+  app.post('/api/files/note', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const { title, content, folderId } = req.body as {
+      title?: string;
+      content?: string;
+      folderId?: string | null;
+    };
+
+    if (!title?.trim()) {
+      return res.status(400).json({ error: 'Judul catatan wajib diisi.' });
+    }
+
+    const id = createId('file');
+    const now = new Date().toISOString();
+    const safeSlug = title
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .slice(0, 40);
+    const filename = `${Date.now()}-${safeSlug || 'catatan'}.md`;
+    const bodyText =
+      content?.trim() || `# ${title.trim()}\n\n## Poin Penting\n- Tulis ringkasan materi di sini...`;
+    fs.writeFileSync(path.join(UPLOADS_DIR, filename), bodyText, 'utf8');
+
+    const beforeUser = getUserProfile(userId)!;
+    db.prepare(`
+      INSERT INTO file_items (id, title, file_url, file_type, file_size, status, notes, content_text, folder_id, user_id, created_at, updated_at)
+      VALUES (?, ?, ?, 'MD', ?, 'IN_PROGRESS', ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      title.trim(),
+      `/uploads/${filename}`,
+      Buffer.byteLength(bodyText, 'utf8'),
+      bodyText,
+      bodyText,
+      folderId || null,
+      userId,
+      now,
+      now
+    );
+
+    const completedQuests = [];
+    const questBonus = advanceDailyQuest(userId, 'upload_file', 1);
+    if (questBonus) completedQuests.push(questBonus);
+
+    const afterUser = getUserProfile(userId)!;
+    const createdFile = db
+      .prepare(
+        `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
+                fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
+                fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
+                fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
+         FROM file_items fi
+         LEFT JOIN folders f ON fi.folder_id = f.id
+         WHERE fi.id = ?`
+      )
+      .get(id);
+
+    broadcastUpdate('files_updated', { userId });
+    res.status(201).json({
+      file: createdFile,
+      user: afterUser,
+      reward:
+        completedQuests.length > 0
+          ? {
+              xpGained: afterUser.xp - beforeUser.xp,
+              coinsGained: afterUser.coins - beforeUser.coins,
+              streakUpdated: false,
+              newStreak: afterUser.streakCount,
+              leveledUp: afterUser.level > beforeUser.level,
+              newLevel: afterUser.level,
+              completedQuests,
+            }
+          : null,
+    });
+  });
+
+  // Move file between folders directly in Study Drive
+  app.patch('/api/files/:id/folder', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const { folderId } = req.body as { folderId?: string | null };
+    const existing = db
+      .prepare('SELECT id FROM file_items WHERE id = ? AND user_id = ?')
+      .get(req.params.id, userId);
+    if (!existing) return res.status(404).json({ error: 'File tidak ditemukan.' });
+
+    db.prepare('UPDATE file_items SET folder_id = ?, updated_at = ? WHERE id = ?').run(
+      folderId || null,
+      new Date().toISOString(),
+      req.params.id
+    );
+    broadcastUpdate('files_updated', { userId });
+    res.json({ updated: true });
+  });
+
+  app.patch('/api/files/:id/status', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const { status } = req.body as { status?: string };
+    if (!status || !['UNREAD', 'IN_PROGRESS', 'COMPLETED'].includes(status)) {
+      return res.status(400).json({ error: 'Status tidak valid.' });
+    }
+
+    const existing = db
+      .prepare('SELECT id, status FROM file_items WHERE id = ? AND user_id = ?')
+      .get(req.params.id, userId) as { id: string; status: string } | undefined;
+
+    if (!existing) {
+      return res.status(404).json({ error: 'File tidak ditemukan.' });
+    }
+
+    const now = new Date().toISOString();
+    const beforeUser = getUserProfile(userId)!;
+
+    db.prepare('UPDATE file_items SET status = ?, updated_at = ? WHERE id = ?').run(
+      status,
+      now,
+      existing.id
+    );
+
+    let reward = null;
+    if (status === 'COMPLETED' && existing.status !== 'COMPLETED') {
+      const BASE_XP = 50;
+      const BASE_COINS = 20;
+
+      db.prepare('UPDATE users SET xp = xp + ?, coins = coins + ? WHERE id = ?').run(
+        BASE_XP,
+        BASE_COINS,
+        userId
+      );
+
+      const streakResult = touchUserStreak(userId);
+      const completedQuests = [];
+      const qResult = advanceDailyQuest(userId, 'complete_file', 1);
+      if (qResult) completedQuests.push(qResult);
+
+      const afterUser = getUserProfile(userId)!;
+      reward = {
+        xpGained: afterUser.xp - beforeUser.xp,
+        coinsGained: afterUser.coins - beforeUser.coins,
+        streakUpdated: streakResult.streakUpdated,
+        newStreak: streakResult.newStreak,
+        leveledUp: afterUser.level > beforeUser.level,
+        newLevel: afterUser.level,
+        completedQuests,
+      };
+    }
+
+    const updatedFile = db
+      .prepare(
+        `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
+                fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
+                fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
+                fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
+         FROM file_items fi
+         LEFT JOIN folders f ON fi.folder_id = f.id
+         WHERE fi.id = ?`
+      )
+      .get(existing.id);
+
+    const user = getUserProfile(userId)!;
+    broadcastUpdate('files_updated', { userId });
+    res.json({ file: updatedFile, user, reward });
+  });
+
+  app.patch('/api/files/:id/notes', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const { notes } = req.body as { notes?: string };
+    const existing = db
+      .prepare('SELECT id, status FROM file_items WHERE id = ? AND user_id = ?')
+      .get(req.params.id, userId) as { id: string; status: string } | undefined;
+
+    if (!existing) {
+      return res.status(404).json({ error: 'File tidak ditemukan.' });
+    }
+
+    const now = new Date().toISOString();
+    const beforeUser = getUserProfile(userId)!;
+    const nextStatus = existing.status === 'UNREAD' && (notes || '').trim().length > 0
+      ? 'IN_PROGRESS'
+      : existing.status;
+
+    db.prepare('UPDATE file_items SET notes = ?, status = ?, updated_at = ? WHERE id = ?').run(
+      notes ?? '',
+      nextStatus,
+      now,
+      existing.id
+    );
+
+    const completedQuests = [];
+    if ((notes || '').trim().length >= 5) {
+      const questBonus = advanceDailyQuest(userId, 'save_notes', 1);
+      if (questBonus) completedQuests.push(questBonus);
+    }
+
+    const afterUser = getUserProfile(userId)!;
+    broadcastUpdate('notes_updated', { userId, fileId: existing.id });
+
+    res.json({
+      savedAt: now,
+      status: nextStatus,
+      user: afterUser,
+      reward:
+        completedQuests.length > 0
+          ? {
+              xpGained: afterUser.xp - beforeUser.xp,
+              coinsGained: afterUser.coins - beforeUser.coins,
+              streakUpdated: false,
+              newStreak: afterUser.streakCount,
+              leveledUp: afterUser.level > beforeUser.level,
+              newLevel: afterUser.level,
+              completedQuests,
+            }
+          : null,
+    });
+  });
+
+  app.delete('/api/files/:id', attachUser, (req: AuthedRequest, res) => {
+    const row = db
+      .prepare('SELECT id, file_url FROM file_items WHERE id = ? AND user_id = ?')
+      .get(req.params.id, req.userId!) as { id: string; file_url: string } | undefined;
+
+    if (!row) {
+      return res.status(404).json({ error: 'File tidak ditemukan.' });
+    }
+
+    db.prepare('DELETE FROM file_items WHERE id = ?').run(row.id);
+
+    // Avoid deleting shared seeded files used by peer entries
+    const filename = path.basename(row.file_url);
+    if (filename && /^\d+-/.test(filename)) {
+      const target = path.join(UPLOADS_DIR, filename);
+      if (fs.existsSync(target)) {
+        try {
+          fs.unlinkSync(target);
+        } catch {
+          // Ignore file unlink failure
+        }
+      }
+    }
+
+    broadcastUpdate('files_updated', { userId: req.userId });
+    res.json({ deleted: true });
+  });
+
+  // --- SHOP & WARDROBE ---
+  app.get('/api/shop', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const user = getUserProfile(userId);
+    if (!user) return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+
+    const ownedRows = db
+      .prepare('SELECT shop_item_id FROM user_inventory WHERE user_id = ?')
+      .all(userId) as { shop_item_id: string }[];
+    const ownedSet = new Set(ownedRows.map((r) => r.shop_item_id));
+
+    const items = db
+      .prepare('SELECT id, slug, name, description, category, price, image_url as imageUrl FROM shop_items ORDER BY category, price ASC')
+      .all()
+      .map((item: any) => {
+        const equipped =
+          (item.category === 'Hat' && user.equippedHat === item.slug) ||
+          (item.category === 'Glasses' && user.equippedGlasses === item.slug) ||
+          (item.category === 'Background' && user.equippedBackground === item.slug);
+        return {
+          ...item,
+          owned: ownedSet.has(item.id),
+          equipped,
+        };
+      });
+
+    res.json({ user, items });
+  });
+
+  app.post('/api/shop/buy', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const { itemId } = req.body as { itemId?: string };
+    const item = db.prepare('SELECT * FROM shop_items WHERE id = ?').get(itemId) as
+      | { id: string; slug: string; name: string; category: string; price: number }
+      | undefined;
+
+    if (!item) return res.status(404).json({ error: 'Item toko tidak ditemukan.' });
+
+    const alreadyOwned = db
+      .prepare('SELECT id FROM user_inventory WHERE user_id = ? AND shop_item_id = ?')
+      .get(userId, item.id);
+    if (alreadyOwned) {
+      return res.status(400).json({ error: 'Kamu sudah memiliki aksesoris ini.' });
+    }
+
+    const userRow = db.prepare('SELECT coins FROM users WHERE id = ?').get(userId) as {
+      coins: number;
+    };
+    if (userRow.coins < item.price) {
+      return res
+        .status(400)
+        .json({ error: `Koin belum cukup. Butuh ${item.price - userRow.coins} koin lagi.` });
+    }
+
+    const col =
+      item.category === 'Hat'
+        ? 'equipped_hat'
+        : item.category === 'Glasses'
+          ? 'equipped_glasses'
+          : 'equipped_background';
+
+    const beforeUser = getUserProfile(userId)!;
+    const tx = db.transaction(() => {
+      db.prepare(`UPDATE users SET coins = coins - ?, equipped_item = ?, ${col} = ? WHERE id = ?`).run(
+        item.price,
+        item.slug,
+        item.slug,
+        userId
+      );
+      db.prepare(
+        'INSERT INTO user_inventory (id, user_id, shop_item_id, purchased_at) VALUES (?, ?, ?, ?)'
+      ).run(createId('inv'), userId, item.id, new Date().toISOString());
+    });
+    tx();
+
+    const completedQuests = [];
+    const qBonus = advanceDailyQuest(userId, 'customize_frogy', 1);
+    if (qBonus) completedQuests.push(qBonus);
+
+    const user = getUserProfile(userId)!;
+    broadcastUpdate('shop_updated', { userId });
+    res.json({
+      purchased: item,
+      user,
+      reward:
+        completedQuests.length > 0
+          ? {
+              xpGained: user.xp - beforeUser.xp,
+              coinsGained: Math.max(0, user.coins - (beforeUser.coins - item.price)),
+              streakUpdated: false,
+              newStreak: user.streakCount,
+              leveledUp: user.level > beforeUser.level,
+              newLevel: user.level,
+              completedQuests,
+            }
+          : null,
+    });
+  });
+
+  app.post('/api/shop/equip', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const { itemId, unequipCategory } = req.body as {
+      itemId?: string;
+      unequipCategory?: 'Hat' | 'Glasses' | 'Background';
+    };
+
+    if (unequipCategory) {
+      const col =
+        unequipCategory === 'Hat'
+          ? 'equipped_hat'
+          : unequipCategory === 'Glasses'
+            ? 'equipped_glasses'
+            : 'equipped_background';
+      db.prepare(`UPDATE users SET ${col} = NULL WHERE id = ?`).run(userId);
+      const user = getUserProfile(userId)!;
+      broadcastUpdate('shop_updated', { userId });
+      return res.json({ user });
+    }
+
+    const item = db.prepare('SELECT * FROM shop_items WHERE id = ?').get(itemId) as
+      | { id: string; slug: string; category: string }
+      | undefined;
+    if (!item) return res.status(404).json({ error: 'Item tidak ditemukan.' });
+
+    const owned = db
+      .prepare('SELECT id FROM user_inventory WHERE user_id = ? AND shop_item_id = ?')
+      .get(userId, item.id);
+    if (!owned) {
+      return res.status(403).json({ error: 'Beli aksesoris ini terlebih dahulu sebelum dipasang.' });
+    }
+
+    const beforeUser = getUserProfile(userId)!;
+    const col =
+      item.category === 'Hat'
+        ? 'equipped_hat'
+        : item.category === 'Glasses'
+          ? 'equipped_glasses'
+          : 'equipped_background';
+
+    db.prepare(`UPDATE users SET equipped_item = ?, ${col} = ? WHERE id = ?`).run(
+      item.slug,
+      item.slug,
+      userId
+    );
+
+    const completedQuests = [];
+    const qBonus = advanceDailyQuest(userId, 'customize_frogy', 1);
+    if (qBonus) completedQuests.push(qBonus);
+
+    const user = getUserProfile(userId)!;
+    broadcastUpdate('shop_updated', { userId });
+    res.json({
+      user,
+      reward:
+        completedQuests.length > 0
+          ? {
+              xpGained: user.xp - beforeUser.xp,
+              coinsGained: user.coins - beforeUser.coins,
+              streakUpdated: false,
+              newStreak: user.streakCount,
+              leveledUp: user.level > beforeUser.level,
+              newLevel: user.level,
+              completedQuests,
+            }
+          : null,
+    });
+  });
+
+  // --- QUESTS / MISSIONS ---
+  app.get('/api/quests', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    ensureTodayQuests(userId);
+    const today = getTodayDateStr();
+    const quests = db
+      .prepare(
+        `SELECT id, title, quest_key as questKey, target_count as targetCount,
+                current_count as currentCount, xp_reward as xpReward,
+                coin_reward as coinReward, is_completed as isCompleted, date, user_id as userId
+         FROM daily_quests WHERE user_id = ? AND date = ? ORDER BY rowid ASC`
+      )
+      .all(userId, today)
+      .map((q: any) => ({ ...q, isCompleted: Boolean(q.isCompleted) }));
+
+    res.json({ quests, user: getUserProfile(userId) });
+  });
+
+  app.post('/api/quests/trigger', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const { questKey } = req.body as { questKey?: string };
+    if (!questKey || !['daily_checkin', 'focus_sprint'].includes(questKey)) {
+      return res.status(400).json({ error: 'Aksi misi tidak valid.' });
+    }
+
+    const beforeUser = getUserProfile(userId)!;
+    const completed = advanceDailyQuest(userId, questKey, 1);
+    if (!completed) {
+      return res.status(400).json({ error: 'Misi ini sudah dituntaskan hari ini.' });
+    }
+
+    const streakResult = touchUserStreak(userId);
+    const afterUser = getUserProfile(userId)!;
+    broadcastUpdate('quests_updated', { userId });
+
+    res.json({
+      user: afterUser,
+      reward: {
+        xpGained: afterUser.xp - beforeUser.xp,
+        coinsGained: afterUser.coins - beforeUser.coins,
+        streakUpdated: streakResult.streakUpdated,
+        newStreak: streakResult.newStreak,
+        leveledUp: afterUser.level > beforeUser.level,
+        newLevel: afterUser.level,
+        completedQuests: [completed],
+      },
+    });
+  });
+
+  // --- LEADERBOARD ---
+  app.get('/api/leaderboard', attachUser, (req: AuthedRequest, res) => {
+    const currentUserId = req.userId!;
+    const rows = db
+      .prepare(
+        `SELECT u.id, u.name, u.xp, u.streak_count as streakCount,
+                u.equipped_hat as equippedHat, u.equipped_glasses as equippedGlasses,
+                u.equipped_background as equippedBackground,
+                (SELECT COUNT(*) FROM file_items fi WHERE fi.user_id = u.id AND fi.status = 'COMPLETED') as completedFiles
+         FROM users u
+         ORDER BY u.xp DESC, u.streak_count DESC`
+      )
+      .all() as any[];
+
+    const entries = rows.map((row, index) => ({
+      rank: index + 1,
+      id: row.id,
+      name: row.name,
+      xp: row.xp,
+      level: calculateLevel(row.xp).level,
+      streakCount: row.streakCount,
+      completedFiles: row.completedFiles || 0,
+      equippedHat: row.equippedHat,
+      equippedGlasses: row.equippedGlasses,
+      equippedBackground: row.equippedBackground,
+      isCurrentUser: row.id === currentUserId,
+    }));
+
+    res.json({ entries });
+  });
+
+  // --- FRONTEND SERVING (Vite dev middleware or built dist) ---
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const PORT = Number(process.env.PORT) || 3000;
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`FrogyStudy server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();
