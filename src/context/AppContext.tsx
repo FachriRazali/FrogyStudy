@@ -10,25 +10,8 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
-import {
-  buildShopItems,
-  ensureUserSeededInFirestore,
-  fsBuyShopItem,
-  fsCreateFileRecord,
-  fsCreateFolder,
-  fsDeleteFile,
-  fsDeleteFolder,
-  fsEquipShopItem,
-  fsMoveFileFolder,
-  fsSaveFileNotes,
-  fsTriggerQuest,
-  fsUpdateFileStatus,
-  getTodayStr,
-  hydrateFoldersWithCounts,
-  mapUserDoc,
-  sortLeaderboardEntries,
-  tsToIso,
-} from '../lib/firestoreStore';
+import { buildShopItems, calcLevel, ensureUserSeededInFirestore, fsBuyShopItem, fsCreateFileRecord, fsCreateFolder, fsDeleteFile, fsDeleteFolder, fsEquipShopItem, fsMoveFileFolder, fsSaveFileNotes, fsTriggerQuest, fsUpdateFileStatus, getTodayStr, hydrateFoldersWithCounts, makeFsId, mapUserDoc, sortLeaderboardEntries, tsToIso } from '../lib/firestoreStore';
+import { getStaticPreviewData } from '../lib/demoFallback';
 import { SHOP_CATALOG } from '../lib/shopCatalog';
 import {
   DailyQuestItem,
@@ -107,6 +90,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
 
   const [loadingUser, setLoadingUser] = useState(true);
+  const [localBackendAvailable, setLocalBackendAvailable] = useState(false);
   const [syncTick, setSyncTick] = useState(0);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -213,6 +197,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         apiRequest<{ items: ShopItemData[] }>('/api/shop'),
         apiRequest<{ entries: LeaderboardEntry[] }>('/api/leaderboard'),
       ]);
+      if (!meRes?.user) throw new Error('BACKEND_UNAVAILABLE');
+      setLocalBackendAvailable(true);
       setUser(meRes.user);
       setQuests(questRes.quests);
       setRawFolders(folderRes.folders);
@@ -220,7 +206,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setRawShopItems(shopRes.items);
       setLeaderboard(lbRes.entries);
     } catch {
-      // ignore transient error
+      // Static / serverless deployment (e.g. Vercel): hydrate instant preview state cleanly
+      setLocalBackendAvailable(false);
+      const preview = getStaticPreviewData();
+      setUser((prev) => prev || preview.user);
+      setQuests((prev) => (prev.length > 0 ? prev : preview.quests));
+      setRawFolders((prev) => (prev.length > 0 ? prev : preview.folders));
+      setRawFiles((prev) => (prev.length > 0 ? prev : preview.files));
+      setRawShopItems((prev) => (prev.length > 0 ? prev : preview.shopItems));
+      setLeaderboard((prev) => (prev.length > 0 ? prev : preview.leaderboard));
     } finally {
       setLoadingUser(false);
     }
@@ -317,9 +311,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [authReady, firebaseUser, loadLocalBackend]);
 
-  // Local SSE listener only when in local fallback mode
+  // Local SSE listener only when an actual Express backend is running
   useEffect(() => {
-    if (firebaseUser) return;
+    if (firebaseUser || !localBackendAvailable) return;
     const es = new EventSource('/api/events');
     const onSync = () => {
       setSyncTick((t) => t + 1);
@@ -330,7 +324,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       es.removeEventListener('sync', onSync);
       es.close();
     };
-  }, [firebaseUser, loadLocalBackend]);
+  }, [firebaseUser, localBackendAvailable, loadLocalBackend]);
 
   // Derived hydrated folders & files with folderName/color
   const files = useMemo<StudyFile[]>(() => {
@@ -379,6 +373,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         'sage'
       );
     } catch (err: any) {
+      if (err?.code === 'auth/unauthorized-domain') {
+        const host = window.location.hostname;
+        showToast(
+          `Domain ${host} belum diizinkan di Firebase Auth`,
+          'Tambahkan domain ini di Firebase Console → Authentication → Settings → Authorized domains',
+          'error'
+        );
+        return;
+      }
       showToast('Gagal masuk dengan Google', err.message || 'Coba ulangi kembali', 'error');
     }
   }, [showToast]);
@@ -415,6 +418,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (!localBackendAvailable && user) {
+        const fid = makeFsId('folder');
+        setRawFolders((prev) => [
+          ...prev,
+          {
+            id: fid,
+            name,
+            color,
+            userId: user.id,
+            createdAt: new Date().toISOString(),
+            fileCount: 0,
+            completedCount: 0,
+          },
+        ]);
+        showToast('Folder dibuat (Mode Pratinjau)', 'Masuk Google untuk simpan ke Cloud Firestore', 'sage');
+        return;
+      }
+
       const res = await apiRequest<{
         folder: FolderItem;
         user: UserProfile;
@@ -428,7 +449,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       else showToast('Folder mata kuliah ditambahkan', res.folder.name, 'sage');
       await loadLocalBackend();
     },
-    [firebaseUser, user, quests, completedFilesCount, triggerReward, showToast, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
   );
 
   const deleteFolder = useCallback(
@@ -438,28 +459,77 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(`Folder "${folder.name}" dihapus`, undefined, 'sage');
         return;
       }
+      if (!localBackendAvailable) {
+        setRawFolders((prev) => prev.filter((f) => f.id !== folder.id));
+        setRawFiles((prev) => prev.map((f) => (f.folderId === folder.id ? { ...f, folderId: null } : f)));
+        showToast(`Folder "${folder.name}" dihapus`, undefined, 'sage');
+        return;
+      }
       await apiRequest(`/api/folders/${folder.id}`, { method: 'DELETE' });
       showToast(`Folder "${folder.name}" dihapus`, undefined, 'sage');
       await loadLocalBackend();
     },
-    [firebaseUser, showToast, loadLocalBackend]
+    [firebaseUser, localBackendAvailable, showToast, loadLocalBackend]
   );
 
   const uploadStudyFile = useCallback(
     async (file: File, title?: string, folderId?: string | null): Promise<StudyFile | null> => {
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      const inferredType =
+        ext === 'pdf'
+          ? 'PDF'
+          : ext === 'doc' || ext === 'docx'
+            ? 'DOCX'
+            : ext === 'ppt' || ext === 'pptx'
+              ? 'PPTX'
+              : ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)
+                ? 'IMAGE'
+                : ext === 'md'
+                  ? 'MD'
+                  : ext === 'txt'
+                    ? 'TXT'
+                    : (ext || 'FILE').toUpperCase();
+
+      const buildClientFallbackMeta = async () => {
+        const finalTitle = title?.trim() || file.name.replace(/\.[^/.]+$/, '');
+        let contentText = '';
+        if (['md', 'txt', 'csv', 'json'].includes(ext)) {
+          contentText = (await file.text()).slice(0, 48000);
+        } else {
+          contentText = `# ${finalTitle}\n\nBerkas **${inferredType}** (${Math.max(1, Math.round(file.size / 1024))} KB) tersimpan di Cloud Firestore.\n\nGunakan panel Catatan Pribadi di sebelah kanan untuk menulis rangkuman belajar dari materi ini.`;
+        }
+        return {
+          fileUrl: '#firestore-study-item',
+          fileType: inferredType,
+          fileSize: file.size,
+          contentText,
+          originalName: finalTitle,
+        };
+      };
+
       if (firebaseUser && user) {
-        const fd = new FormData();
-        fd.append('file', file);
-        const binRes = await apiRequest<{
+        let binRes: {
           fileUrl: string;
           fileType: string;
           fileSize: number;
           contentText: string;
           originalName: string;
-        }>('/api/files/upload-binary', {
-          method: 'POST',
-          body: fd,
-        });
+        };
+
+        if (localBackendAvailable) {
+          try {
+            const fd = new FormData();
+            fd.append('file', file);
+            binRes = await apiRequest('/api/files/upload-binary', {
+              method: 'POST',
+              body: fd,
+            });
+          } catch {
+            binRes = await buildClientFallbackMeta();
+          }
+        } else {
+          binRes = await buildClientFallbackMeta();
+        }
 
         const finalTitle = title?.trim() || binRes.originalName || file.name;
         const { fileId, reward } = await fsCreateFileRecord(
@@ -494,6 +564,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
+      if (!localBackendAvailable && user) {
+        const meta = await buildClientFallbackMeta();
+        const now = new Date().toISOString();
+        const previewFile: StudyFile = {
+          id: makeFsId('file'),
+          title: meta.originalName,
+          fileUrl: meta.fileUrl,
+          fileType: meta.fileType,
+          fileSize: meta.fileSize,
+          status: 'UNREAD',
+          notes: '',
+          contentText: meta.contentText,
+          folderId: folderId || null,
+          userId: user.id,
+          createdAt: now,
+          updatedAt: now,
+        };
+        setRawFiles((prev) => [previewFile, ...prev]);
+        showToast('Materi ditambahkan (Pratinjau)', 'Masuk Google untuk menyimpan ke Firebase', 'sage');
+        return previewFile;
+      }
+
       const fd = new FormData();
       fd.append('file', file);
       fd.append('title', title?.trim() || file.name.replace(/\.[^/.]+$/, ''));
@@ -509,7 +601,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await loadLocalBackend();
       return res.file;
     },
-    [firebaseUser, user, quests, completedFilesCount, triggerReward, showToast, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
   );
 
   const createQuickNote = useCallback(
@@ -550,6 +642,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
+      if (!localBackendAvailable && user) {
+        const now = new Date().toISOString();
+        const previewNote: StudyFile = {
+          id: makeFsId('note'),
+          title,
+          fileUrl: '#firestore-study-item',
+          fileType: 'MD',
+          fileSize: new Blob([bodyText]).size,
+          status: 'IN_PROGRESS',
+          notes: bodyText,
+          contentText: bodyText,
+          folderId: folderId || null,
+          userId: user.id,
+          createdAt: now,
+          updatedAt: now,
+        };
+        setRawFiles((prev) => [previewNote, ...prev]);
+        showToast('Catatan dibuat (Pratinjau)', 'Masuk Google untuk menyimpan ke Firebase', 'sage');
+        return previewNote;
+      }
+
       const res = await apiRequest<{
         file: StudyFile;
         user: UserProfile;
@@ -564,7 +677,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await loadLocalBackend();
       return res.file;
     },
-    [firebaseUser, user, quests, completedFilesCount, triggerReward, showToast, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
   );
 
   const moveFileFolder = useCallback(
@@ -574,6 +687,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast('File dipindahkan ke folder baru', undefined, 'sage');
         return;
       }
+      if (!localBackendAvailable) {
+        setRawFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, folderId } : f)));
+        showToast('File dipindahkan (Pratinjau)', undefined, 'sage');
+        return;
+      }
       await apiRequest(`/api/files/${fileId}/folder`, {
         method: 'PATCH',
         body: JSON.stringify({ folderId }),
@@ -581,7 +699,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       showToast('File dipindahkan ke folder baru', undefined, 'sage');
       await loadLocalBackend();
     },
-    [firebaseUser, showToast, loadLocalBackend]
+    [firebaseUser, localBackendAvailable, showToast, loadLocalBackend]
   );
 
   const toggleFileComplete = useCallback(
@@ -601,6 +719,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ...file, status: nextStatus };
       }
 
+      if (!localBackendAvailable && user) {
+        setRawFiles((prev) =>
+          prev.map((f) => (f.id === file.id ? { ...f, status: nextStatus } : f))
+        );
+        if (nextStatus === 'COMPLETED' && file.status !== 'COMPLETED') {
+          const newXp = user.xp + 50;
+          const newCoins = user.coins + 20;
+          setUser({ ...user, xp: newXp, coins: newCoins, ...calcLevel(newXp) });
+          triggerReward(
+            {
+              xpGained: 50,
+              coinsGained: 20,
+              streakUpdated: false,
+              newStreak: user.streakCount,
+              leveledUp: calcLevel(newXp).level > user.level,
+              newLevel: calcLevel(newXp).level,
+              completedQuests: [],
+            },
+            `"${file.title}" Selesai (Pratinjau)!`
+          );
+        } else {
+          showToast('Status materi diperbarui', `${file.title} → Sedang diproses`, 'sage');
+        }
+        return { ...file, status: nextStatus };
+      }
+
       const res = await apiRequest<{
         file: StudyFile;
         user: UserProfile;
@@ -615,7 +759,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await loadLocalBackend();
       return res.file;
     },
-    [firebaseUser, user, quests, completedFilesCount, triggerReward, showToast, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
   );
 
   const saveFileNotes = useCallback(
@@ -633,6 +777,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { status };
       }
 
+      if (!localBackendAvailable) {
+        const nextStatus: FileStatus =
+          file.status === 'UNREAD' && notes.trim().length > 0 ? 'IN_PROGRESS' : file.status;
+        setRawFiles((prev) =>
+          prev.map((f) => (f.id === file.id ? { ...f, notes, status: nextStatus } : f))
+        );
+        return { status: nextStatus };
+      }
+
       const res = await apiRequest<{
         status: FileStatus;
         user: UserProfile;
@@ -645,7 +798,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (res.reward) triggerReward(res.reward, 'Catatan Tersimpan & Misi Selesai!');
       return { status: res.status };
     },
-    [firebaseUser, user, quests, completedFilesCount, triggerReward]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward]
   );
 
   const deleteStudyFile = useCallback(
@@ -655,11 +808,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(`"${file.title}" dihapus dari Drive`, undefined, 'sage');
         return;
       }
+      if (!localBackendAvailable) {
+        setRawFiles((prev) => prev.filter((f) => f.id !== file.id));
+        showToast(`"${file.title}" dihapus dari pratinjau`, undefined, 'sage');
+        return;
+      }
       await apiRequest(`/api/files/${file.id}`, { method: 'DELETE' });
       showToast(`"${file.title}" dihapus dari Drive`, undefined, 'sage');
       await loadLocalBackend();
     },
-    [firebaseUser, showToast, loadLocalBackend]
+    [firebaseUser, localBackendAvailable, showToast, loadLocalBackend]
   );
 
   const triggerMission = useCallback(
@@ -679,6 +837,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (!localBackendAvailable && user) {
+        const target = quests.find((q) => q.questKey === questKey);
+        if (!target || target.isCompleted) {
+          throw new Error('Misi ini sudah dituntaskan hari ini.');
+        }
+        const newXp = user.xp + target.xpReward;
+        const newCoins = user.coins + target.coinReward;
+        setUser({ ...user, xp: newXp, coins: newCoins, ...calcLevel(newXp) });
+        setQuests((prev) =>
+          prev.map((q) =>
+            q.questKey === questKey ? { ...q, currentCount: q.targetCount, isCompleted: true } : q
+          )
+        );
+        triggerReward(
+          {
+            xpGained: target.xpReward,
+            coinsGained: target.coinReward,
+            streakUpdated: false,
+            newStreak: user.streakCount,
+            leveledUp: calcLevel(newXp).level > user.level,
+            newLevel: calcLevel(newXp).level,
+            completedQuests: [{ title: target.title, xpReward: target.xpReward, coinReward: target.coinReward }],
+          },
+          questKey === 'daily_checkin' ? 'Bonus Kehadiran Diklaim!' : 'Sesi Fokus Tuntas!'
+        );
+        return;
+      }
+
       const res = await apiRequest<{ user: UserProfile; reward: RewardEvent }>('/api/quests/trigger', {
         method: 'POST',
         body: JSON.stringify({ questKey }),
@@ -690,7 +876,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       );
       await loadLocalBackend();
     },
-    [firebaseUser, user, quests, completedFilesCount, triggerReward, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, loadLocalBackend]
   );
 
   const buyShopItem = useCallback(
@@ -710,6 +896,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (!localBackendAvailable && user) {
+        if (user.coins < item.price) {
+          throw new Error(`Koin belum cukup. Butuh ${item.price - user.coins} koin lagi.`);
+        }
+        const slotField =
+          item.category === 'Hat'
+            ? 'equippedHat'
+            : item.category === 'Glasses'
+              ? 'equippedGlasses'
+              : 'equippedBackground';
+        setUser({ ...user, coins: user.coins - item.price, [slotField]: item.slug });
+        setRawShopItems((prev) =>
+          prev.map((s) =>
+            s.id === item.id
+              ? { ...s, owned: true, equipped: true }
+              : s.category === item.category
+                ? { ...s, equipped: false }
+                : s
+          )
+        );
+        showToast(`Berhasil membeli ${item.name} (Pratinjau)!`, 'Masuk Google untuk simpan ke Firebase', 'pink');
+        return;
+      }
+
       const res = await apiRequest<{ user: UserProfile; reward?: RewardEvent | null }>(
         '/api/shop/buy',
         {
@@ -722,7 +932,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       else showToast(`Berhasil membeli ${item.name}!`, 'Langsung terpasang pada Frogy', 'pink');
       await loadLocalBackend();
     },
-    [firebaseUser, user, quests, completedFilesCount, triggerReward, showToast, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
   );
 
   const equipShopItem = useCallback(
@@ -747,6 +957,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (!localBackendAvailable && user) {
+        const category = unequipCategory || item?.category;
+        if (!category) return;
+        const slotField =
+          category === 'Hat'
+            ? 'equippedHat'
+            : category === 'Glasses'
+              ? 'equippedGlasses'
+              : 'equippedBackground';
+        const nextSlug = unequipCategory ? null : item?.slug || null;
+        setUser({ ...user, [slotField]: nextSlug });
+        setRawShopItems((prev) =>
+          prev.map((s) =>
+            s.category === category
+              ? { ...s, equipped: !unequipCategory && s.id === item?.id }
+              : s
+          )
+        );
+        return;
+      }
+
       const res = await apiRequest<{ user: UserProfile; reward?: RewardEvent | null }>(
         '/api/shop/equip',
         {
@@ -767,7 +998,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       await loadLocalBackend();
     },
-    [firebaseUser, user, quests, completedFilesCount, triggerReward, showToast, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
   );
 
   return (

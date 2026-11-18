@@ -52,7 +52,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen flex flex-col pond-canvas-bg text-[#1F1D1A] dark:text-[#F4F1EC]">
       {/* Distinctive Studio Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-[#E6E2DA] dark:border-[#342F2A] bg-[#F9F8F6]/92 dark:bg-[#1A1715]/92 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-[#E6E2DA] dark:border-[#342F2A] bg-[#F9F8F6]/96 dark:bg-[#1A1715]/96">
         <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 lg:gap-8">
           {/* Zone 1: Brand Wordmark */}
           <div className="flex items-center gap-3 shrink-0">
@@ -135,35 +135,37 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <span className="font-mono tabular-nums">{completedMissions}/{totalMissions}</span>
             </button>
 
-            {user && (
-              <button
-                type="button"
-                onClick={() => setAuthModalOpen(true)}
-                className="hidden sm:inline-flex items-center gap-2.5 px-3 py-1.5 rounded-xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] hover:border-[#839174] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                title={isFirebaseMode ? 'Terhubung ke Cloud Firestore' : 'Masuk dengan Google (Firebase)'}
-              >
-                <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums text-[#D94E28] dark:text-[#FF8562]">
-                  <Flame className="w-3.5 h-3.5" />
-                  {user.streakCount}h
-                </span>
-                <span className="text-[#DCD6CC] dark:text-[#3D3731]">|</span>
-                <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums text-[#A47910] dark:text-[#F5C542]">
-                  <Coins className="w-3.5 h-3.5" />
-                  {user.coins}
-                </span>
-                <span className="text-[#DCD6CC] dark:text-[#3D3731]">|</span>
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1F1D1A] dark:text-[#F4F1EC] max-w-[125px] truncate">
-                  <Cloud
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      isFirebaseMode ? 'text-[#3E7B58] dark:text-[#86CFA4]' : 'text-[#9C948A]'
-                    }`}
-                  />
-                  <span className="truncate">
-                    {isFirebaseMode ? user.name.split(' ')[0] : 'Masuk Google'}
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className="inline-flex items-center gap-2 sm:gap-2.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] hover:border-[#839174] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title={isFirebaseMode ? 'Terhubung ke Cloud Firestore' : 'Masuk dengan Google (Firebase)'}
+            >
+              {user && (
+                <>
+                  <span className="hidden sm:inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums text-[#D94E28] dark:text-[#FF8562]">
+                    <Flame className="w-3.5 h-3.5" />
+                    {user.streakCount}h
                   </span>
+                  <span className="hidden sm:inline text-[#DCD6CC] dark:text-[#3D3731]">|</span>
+                  <span className="hidden sm:inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums text-[#A47910] dark:text-[#F5C542]">
+                    <Coins className="w-3.5 h-3.5" />
+                    {user.coins}
+                  </span>
+                  <span className="hidden sm:inline text-[#DCD6CC] dark:text-[#3D3731]">|</span>
+                </>
+              )}
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1F1D1A] dark:text-[#F4F1EC] max-w-[130px] truncate">
+                <Cloud
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    isFirebaseMode ? 'text-[#3E7B58] dark:text-[#86CFA4]' : 'text-[#FF4081]'
+                  }`}
+                />
+                <span className="truncate">
+                  {isFirebaseMode && user ? user.name.split(' ')[0] : 'Masuk Google'}
                 </span>
-              </button>
-            )}
+              </span>
+            </button>
 
             <button
               type="button"

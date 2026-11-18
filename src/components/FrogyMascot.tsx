@@ -33,19 +33,23 @@ export function FrogyMascot({
 }: FrogyMascotProps) {
   const px = SIZE_MAP[size];
 
-  const bodyAnimation =
-    mood === 'celebrating'
-      ? { y: [0, -10, 0, -6, 0], rotate: [0, -3, 3, -2, 0] }
+  const shouldAnimateIdle = size === 'lg' || size === 'xl' || mood === 'celebrating';
+
+  const bodyAnimation = shouldAnimateIdle
+    ? mood === 'celebrating'
+      ? { y: [0, -8, 0, -5, 0], rotate: [0, -2.5, 2.5, -1.5, 0] }
       : mood === 'studying'
         ? { y: [0, -2, 0] }
         : mood === 'reminder'
           ? { y: [0, 2, 0], rotate: [0, -1.5, 1.5, 0] }
-          : { y: [0, -4, 0] };
+          : { y: [0, -4, 0] }
+    : undefined;
 
-  const bodyTransition =
-    mood === 'celebrating'
+  const bodyTransition = shouldAnimateIdle
+    ? mood === 'celebrating'
       ? { duration: 1.4, repeat: Infinity, ease: 'easeInOut' as const }
-      : { duration: 3.2, repeat: Infinity, ease: 'easeInOut' as const };
+      : { duration: 3.4, repeat: Infinity, ease: 'easeInOut' as const }
+    : undefined;
 
   return (
     <motion.div

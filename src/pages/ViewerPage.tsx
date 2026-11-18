@@ -177,14 +177,16 @@ export function ViewerPage() {
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-          <a
-            href={file.fileUrl}
-            download
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-white dark:bg-[#24201D] text-xs font-semibold text-[#3D3934] dark:text-[#E5DFD7] hover:border-[#839174] transition-colors whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Unduh File</span>
-          </a>
+          {file.fileUrl && !file.fileUrl.startsWith('#') && (
+            <a
+              href={file.fileUrl}
+              download
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-white dark:bg-[#24201D] text-xs font-semibold text-[#3D3934] dark:text-[#E5DFD7] hover:border-[#839174] transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Unduh File</span>
+            </a>
+          )}
 
           <button
             type="button"

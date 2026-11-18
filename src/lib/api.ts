@@ -35,7 +35,15 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     headers,
   });
 
-  const data = await res.json().catch(() => ({}));
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error('BACKEND_UNAVAILABLE');
+  }
+
+  const data = await res.json().catch(() => {
+    throw new Error('BACKEND_UNAVAILABLE');
+  });
+
   if (!res.ok) {
     throw new Error((data as { error?: string }).error || `Permintaan gagal (${res.status})`);
   }
