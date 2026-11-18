@@ -81,6 +81,55 @@ function buildSystemInstruction(ctx: FrogyContextPayload): string {
     .join('\n');
 }
 
+function extractErrorMessage(err: any): { statusCode: number; message: string; isTransientCapacity: boolean } {
+  const statusCode =
+    typeof err?.statusCode === 'number'
+      ? err.statusCode
+      : typeof err?.status === 'number'
+        ? err.status
+        : 500;
+
+  let rawMsg = typeof err?.message === 'string' ? err.message : 'Gagal menghubungi layanan Gemini AI.';
+
+  // Gemini SDK sometimes puts a JSON string inside err.message
+  if (rawMsg.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawMsg);
+      if (parsed?.error?.message) {
+        rawMsg = parsed.error.message;
+      }
+    } catch {
+      // Keep original string if not valid JSON
+    }
+  }
+
+  const lower = rawMsg.toLowerCase();
+  const isTransientCapacity =
+    statusCode === 503 ||
+    statusCode === 429 ||
+    lower.includes('high demand') ||
+    lower.includes('unavailable') ||
+    lower.includes('overloaded');
+
+  if (isTransientCapacity) {
+    return {
+      statusCode: statusCode === 429 ? 429 : 503,
+      message: 'Server Gemini sedang sangat padat. Silakan coba lagi beberapa detik lagi atau gunakan mode Cepat.',
+      isTransientCapacity: true,
+    };
+  }
+
+  if (lower.includes('api key') || lower.includes('permission') || statusCode === 401 || statusCode === 403) {
+    return {
+      statusCode: 500,
+      message: 'GEMINI_API_KEY tidak valid atau belum memiliki akses. Periksa pengaturan Secrets di server.',
+      isTransientCapacity: false,
+    };
+  }
+
+  return { statusCode, message: rawMsg, isTransientCapacity: false };
+}
+
 export async function runFrogyChat(params: {
   message: string;
   history?: FrogyChatTurn[];
@@ -95,7 +144,7 @@ export async function runFrogyChat(params: {
   }
 
   const ai = getGeminiClient();
-  const model = resolveModel(params.model);
+  const requestedModel = resolveModel(params.model);
   const systemInstruction = buildSystemInstruction(params.context || {});
 
   const safeHistory = (Array.isArray(params.history) ? params.history : [])
@@ -106,32 +155,51 @@ export async function runFrogyChat(params: {
         typeof turn.text === 'string' &&
         turn.text.trim().length > 0
     )
-    .slice(-20)
+    .slice(-16)
     .map((turn) => ({
       role: turn.role,
       parts: [{ text: turn.text.trim() }],
     }));
 
-  const chat = ai.chats.create({
-    model,
-    history: safeHistory,
-    config: {
-      systemInstruction,
-    },
-  });
+  const callModel = async (modelId: FrogyModelId) => {
+    const chat = ai.chats.create({
+      model: modelId,
+      history: safeHistory,
+      config: {
+        systemInstruction,
+      },
+    });
+    const response = await chat.sendMessage({ message: trimmedMessage });
+    const reply = response.text?.trim();
+    if (!reply) {
+      const err = new Error('Frogy tidak menerima balasan teks dari Gemini.') as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 502;
+      throw err;
+    }
+    return { reply, model: modelId };
+  };
 
-  const response = await chat.sendMessage({ message: trimmedMessage });
-  const reply = response.text?.trim();
-
-  if (!reply) {
-    const err = new Error('Frogy tidak menerima balasan teks dari Gemini.') as Error & {
-      statusCode?: number;
-    };
-    err.statusCode = 502;
+  try {
+    return await callModel(requestedModel);
+  } catch (primaryErr: any) {
+    const info = extractErrorMessage(primaryErr);
+    // If gemini-4-hydrogen hits a transient 503/high-demand spike, seamlessly retry with gemini-3.1-flash-lite
+    if (requestedModel !== 'gemini-3.1-flash-lite' && info.isTransientCapacity) {
+      try {
+        return await callModel('gemini-3.1-flash-lite');
+      } catch (fallbackErr: any) {
+        const fbInfo = extractErrorMessage(fallbackErr);
+        const err = new Error(fbInfo.message) as Error & { statusCode?: number };
+        err.statusCode = fbInfo.statusCode;
+        throw err;
+      }
+    }
+    const err = new Error(info.message) as Error & { statusCode?: number };
+    err.statusCode = info.statusCode;
     throw err;
   }
-
-  return { reply, model };
 }
 
 export async function generateFrogyTip(params: {
@@ -152,22 +220,29 @@ export async function generateFrogyTip(params: {
           ctx.fileTitle || 'materi ini'
         }" (${ctx.fileType || 'dokumen'}). Langsung ke ucapannya dari sudut pandang Frogy tanpa pembuka meta.`;
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: {
-      systemInstruction,
-    },
-  });
+  try {
+    const response = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        systemInstruction,
+      },
+    });
 
-  const tip = response.text?.trim();
-  if (!tip) {
-    const err = new Error('Gagal membuat tips belajar dari Gemini.') as Error & {
-      statusCode?: number;
-    };
-    err.statusCode = 502;
-    throw err;
+    const tip = response.text?.trim();
+    if (!tip) {
+      const err = new Error('Gagal membuat tips belajar dari Gemini.') as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 502;
+      throw err;
+    }
+
+    return { tip, model };
+  } catch (err: any) {
+    const info = extractErrorMessage(err);
+    const cleanErr = new Error(info.message) as Error & { statusCode?: number };
+    cleanErr.statusCode = info.statusCode;
+    throw cleanErr;
   }
-
-  return { tip, model };
 }

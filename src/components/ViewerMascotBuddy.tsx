@@ -12,6 +12,39 @@ import {
 } from 'lucide-react';
 import { FrogyHalfBody } from './FrogyMascot';
 import { FrogyMood } from '../types';
+import { getStoredToken } from '../lib/api';
+
+async function parseApiJson<T>(res: Response): Promise<T> {
+  const rawText = await res.text();
+  if (!rawText || !rawText.trim()) {
+    if (res.status === 404 || res.status === 405) {
+      throw new Error(
+        `Endpoint Frogy AI (${res.status}) tidak tersedia di server ini. Pastikan backend API aktif.`
+      );
+    }
+    throw new Error(
+      `Server mengembalikan respons kosong (Status ${res.status}). Coba kirim ulang sebentar lagi.`
+    );
+  }
+
+  let parsed: any;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    const trimmed = rawText.trim();
+    if (trimmed.startsWith('<!') || trimmed.toLowerCase().includes('<html')) {
+      throw new Error(
+        'Server mengembalikan halaman HTML alih-alih API JSON. Pastikan endpoint /api/frogy aktif.'
+      );
+    }
+    throw new Error(`Respons server tidak valid (${res.status}).`);
+  }
+
+  if (!res.ok) {
+    throw new Error(parsed?.error || `Permintaan Frogy AI gagal (${res.status}).`);
+  }
+  return parsed as T;
+}
 
 type FrogyModelId = 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
 
@@ -241,7 +274,7 @@ export function ViewerMascotBuddy({
     setLoadingTip(true);
 
     try {
-      const token = localStorage.getItem('frogystudy_token');
+      const token = getStoredToken();
       const res = await fetch('/api/frogy/tip', {
         method: 'POST',
         headers: {
@@ -253,10 +286,7 @@ export function ViewerMascotBuddy({
           context: buildRequestContext(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Gagal memuat tips Frogy dari Gemini.');
-      }
+      const data = await parseApiJson<{ tip: string; model?: FrogyModelId }>(res);
       setBubbleText(data.tip);
     } catch (err: any) {
       setBubbleError(err?.message || 'Tidak dapat terhubung ke layanan Gemini.');
@@ -306,7 +336,7 @@ export function ViewerMascotBuddy({
     triggerWave();
 
     try {
-      const token = localStorage.getItem('frogystudy_token');
+      const token = getStoredToken();
       const res = await fetch('/api/frogy/chat', {
         method: 'POST',
         headers: {
@@ -320,10 +350,7 @@ export function ViewerMascotBuddy({
           context: buildRequestContext(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Gagal mendapatkan balasan dari Frogy AI.');
-      }
+      const data = await parseApiJson<{ reply: string; model?: FrogyModelId }>(res);
 
       const modelMsg: ChatMessage = {
         id: `model-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
