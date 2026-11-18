@@ -181,11 +181,18 @@ export function initDatabase() {
       file_id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
       pages_json TEXT NOT NULL DEFAULT '[]',
+      material_edit_json TEXT NOT NULL DEFAULT '{}',
       updated_at TEXT NOT NULL,
       FOREIGN KEY (file_id) REFERENCES file_items(id) ON DELETE CASCADE,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
   `);
+
+  try {
+    db.exec(`ALTER TABLE file_workspaces ADD COLUMN material_edit_json TEXT NOT NULL DEFAULT '{}'`);
+  } catch {
+    // Column already exists
+  }
 
   seedInitialData();
 }

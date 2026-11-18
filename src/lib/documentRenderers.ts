@@ -1,9 +1,9 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { PDFDocument, rgb } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import mammoth from 'mammoth';
 import JSZip from 'jszip';
-import { InkStroke, PaperStyle } from '../types';
+import { EditablePptxSlide, InkStroke, PaperStyle, PdfTextBox } from '../types';
 import { makeSafeFilename, triggerBlobDownload } from './fileBlobStore';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -152,6 +152,15 @@ function drawPaperPatternOnPdfPage(
   }
 }
 
+function hexToRgbTuple(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  if (!/^[0-9A-Fa-f]{6}$/.test(clean)) return [0.12, 0.11, 0.1];
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  return [r, g, b];
+}
+
 export async function exportAnnotatedPdf(
   originalPdfBytes: ArrayBuffer | null,
   fileTitle: string,
@@ -160,9 +169,11 @@ export async function exportAnnotatedPdf(
     pdfPageNum?: number;
     paperStyle: PaperStyle;
     strokes: InkStroke[];
+    textBoxes?: PdfTextBox[];
   }>
 ): Promise<string> {
   const outDoc = await PDFDocument.create();
+  const helvetica = await outDoc.embedFont(StandardFonts.Helvetica);
   const srcDoc = originalPdfBytes ? await PDFDocument.load(originalPdfBytes.slice(0)) : null;
 
   for (const item of pagesPlan) {
@@ -176,8 +187,9 @@ export async function exportAnnotatedPdf(
       drawPaperPatternOnPdfPage(targetPage, item.paperStyle);
     }
 
+    const { width, height } = targetPage.getSize();
+
     if (item.strokes && item.strokes.length > 0) {
-      const { width, height } = targetPage.getSize();
       const overlayCanvas = drawStrokesToOffscreenCanvas(
         item.strokes,
         Math.round(width * 2),
@@ -193,6 +205,29 @@ export async function exportAnnotatedPdf(
         height,
       });
     }
+
+    if (item.textBoxes && item.textBoxes.length > 0) {
+      for (const box of item.textBoxes) {
+        if (!box.text.trim()) continue;
+        const [r, g, b] = hexToRgbTuple(box.color || '#1F1D1A');
+        const fontSize = Math.max(9, Math.min(36, (box.fontSize || 14) * (width / 740)));
+        const lines = box.text.replace(/[^\x20-\x7E\n]/g, ' ').split('\n');
+        const startX = Math.max(12, Math.min(width - 40, box.x * width));
+        let currY = Math.max(20, Math.min(height - 16, height - box.y * height - fontSize));
+        for (const line of lines) {
+          if (currY < 16) break;
+          targetPage.drawText(line, {
+            x: startX,
+            y: currY,
+            size: fontSize,
+            font: helvetica,
+            color: rgb(r, g, b),
+            maxWidth: Math.max(80, width - startX - 16),
+          });
+          currY -= fontSize * 1.35;
+        }
+      }
+    }
   }
 
   const savedBytes = await outDoc.save();
@@ -200,7 +235,7 @@ export async function exportAnnotatedPdf(
     savedBytes.byteOffset,
     savedBytes.byteOffset + savedBytes.byteLength
   ) as ArrayBuffer;
-  const filename = makeSafeFilename(`${fileTitle}-coretan`, 'pdf');
+  const filename = makeSafeFilename(`${fileTitle}-edit`, 'pdf');
   triggerBlobDownload(new Blob([ab], { type: 'application/pdf' }), filename);
   return filename;
 }
@@ -304,4 +339,276 @@ export async function parsePptxBuffer(buffer: ArrayBuffer): Promise<ParsedPptxSl
   }
 
   return slides;
+}
+
+function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export async function exportDocxFromHtml(html: string, fileTitle: string): Promise<string> {
+  const parser = new DOMParser();
+  const dom = parser.parseFromString(html || '<p></p>', 'text/html');
+
+  const paragraphsXml: string[] = [];
+
+  const pushParagraph = (text: string, opts?: { heading?: 1 | 2; bold?: boolean; bullet?: boolean }) => {
+    const clean = text.replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const prefix = opts?.bullet ? '• ' : '';
+    const pStyle =
+      opts?.heading === 1
+        ? '<w:pStyle w:val="Heading1"/>'
+        : opts?.heading === 2
+          ? '<w:pStyle w:val="Heading2"/>'
+          : '';
+    const rPr = opts?.heading
+      ? `<w:rPr><w:b/><w:sz w:val="${opts.heading === 1 ? 36 : 28}"/></w:rPr>`
+      : opts?.bold
+        ? '<w:rPr><w:b/></w:rPr>'
+        : '';
+
+    paragraphsXml.push(
+      `<w:p>${pStyle ? `<w:pPr>${pStyle}</w:pPr>` : ''}<w:r>${rPr}<w:t xml:space="preserve">${escapeXml(prefix + clean)}</w:t></w:r></w:p>`
+    );
+  };
+
+  const walkBlock = (el: Element) => {
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'h1') {
+      pushParagraph(el.textContent || '', { heading: 1 });
+    } else if (tag === 'h2' || tag === 'h3') {
+      pushParagraph(el.textContent || '', { heading: 2 });
+    } else if (tag === 'li') {
+      pushParagraph(el.textContent || '', { bullet: true });
+    } else if (tag === 'ul' || tag === 'ol') {
+      Array.from(el.children).forEach(walkBlock);
+    } else if (tag === 'tr') {
+      const cells = Array.from(el.children)
+        .map((c) => (c.textContent || '').trim())
+        .filter(Boolean);
+      if (cells.length > 0) pushParagraph(cells.join('  |  '));
+    } else if (tag === 'table' || tag === 'tbody' || tag === 'thead') {
+      Array.from(el.children).forEach(walkBlock);
+    } else if (tag === 'p' || tag === 'div' || tag === 'blockquote') {
+      if (el.children.length > 0 && Array.from(el.children).some((c) => ['p', 'div', 'h1', 'h2', 'h3', 'ul', 'ol', 'table'].includes(c.tagName.toLowerCase()))) {
+        Array.from(el.children).forEach(walkBlock);
+      } else {
+        pushParagraph(el.textContent || '');
+      }
+    } else {
+      pushParagraph(el.textContent || '');
+    }
+  };
+
+  Array.from(dom.body.children).forEach(walkBlock);
+  if (paragraphsXml.length === 0) {
+    pushParagraph(dom.body.textContent || fileTitle);
+  }
+
+  const zip = new JSZip();
+  zip.file(
+    '[Content_Types].xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+</Types>`
+  );
+  zip.file(
+    '_rels/.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`
+  );
+  zip.file(
+    'word/_rels/document.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`
+  );
+  zip.file(
+    'word/styles.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style>
+</w:styles>`
+  );
+  zip.file(
+    'word/document.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    ${paragraphsXml.join('\n    ')}
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>`
+  );
+
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  const filename = makeSafeFilename(`${fileTitle}-edit`, 'docx');
+  triggerBlobDownload(blob, filename);
+  return filename;
+}
+
+export async function exportPptxFromSlides(
+  slides: EditablePptxSlide[],
+  fileTitle: string
+): Promise<string> {
+  const safeSlides = slides.length > 0 ? slides : [{ slideNumber: 1, title: fileTitle, paragraphs: [], notes: '', images: [] }];
+  const zip = new JSZip();
+
+  const slideOverrides = safeSlides
+    .map(
+      (_, i) =>
+        `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`
+    )
+    .join('\n  ');
+
+  zip.file(
+    '[Content_Types].xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
+  <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>
+  <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>
+  ${slideOverrides}
+</Types>`
+  );
+
+  zip.file(
+    '_rels/.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+</Relationships>`
+  );
+
+  const sldIds = safeSlides
+    .map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 2}"/>`)
+    .join('');
+
+  zip.file(
+    'ppt/presentation.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>
+  <p:sldIdLst>${sldIds}</p:sldIdLst>
+  <p:sldSz cx="12192000" cy="6858000"/>
+  <p:notesSz cx="6858000" cy="9144000"/>
+</p:presentation>`
+  );
+
+  const presRels = safeSlides
+    .map(
+      (_, i) =>
+        `<Relationship Id="rId${i + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${i + 1}.xml"/>`
+    )
+    .join('\n  ');
+
+  zip.file(
+    'ppt/_rels/presentation.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>
+  ${presRels}
+</Relationships>`
+  );
+
+  zip.file(
+    'ppt/slideMasters/slideMaster1.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld>
+  <p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>
+</p:sldMaster>`
+  );
+
+  zip.file(
+    'ppt/slideMasters/_rels/slideMaster1.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+</Relationships>`
+  );
+
+  zip.file(
+    'ppt/slideLayouts/slideLayout1.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="blank">
+  <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld>
+</p:sldLayout>`
+  );
+
+  zip.file(
+    'ppt/slideLayouts/_rels/slideLayout1.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>
+</Relationships>`
+  );
+
+  safeSlides.forEach((slide, i) => {
+    const idx = i + 1;
+    const bodyXml = (slide.paragraphs || [])
+      .map(
+        (line) =>
+          `<a:p><a:r><a:rPr lang="id-ID" sz="1800"/><a:t>• ${escapeXml(line)}</a:t></a:r></a:p>`
+      )
+      .join('');
+
+    zip.file(
+      `ppt/slides/_rels/slide${idx}.xml.rels`,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+</Relationships>`
+    );
+
+    zip.file(
+      `ppt/slides/slide${idx}.xml`,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr/>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="685800" y="457200"/><a:ext cx="10820400" cy="1143000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="id-ID" sz="2800" b="1"/><a:t>${escapeXml(slide.title || `Slide ${idx}`)}</a:t></a:r></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="3" name="Content"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="685800" y="1800000"/><a:ext cx="10820400" cy="4500000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/>${bodyXml || '<a:p><a:r><a:t></a:t></a:r></a:p>'}</p:txBody>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+</p:sld>`
+    );
+  });
+
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  });
+  const filename = makeSafeFilename(`${fileTitle}-edit`, 'pptx');
+  triggerBlobDownload(blob, filename);
+  return filename;
 }

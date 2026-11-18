@@ -145,3 +145,35 @@ export interface WorkspacePage {
   strokes: InkStroke[];
   updatedAt?: string;
 }
+
+export interface EditablePptxSlide {
+  slideNumber: number;
+  title: string;
+  paragraphs: string[];
+  notes: string;
+  images: string[];
+}
+
+export interface PdfTextBox {
+  id: string;
+  pageNumber: number;
+  afterPdfPage: number;
+  x: number;
+  y: number;
+  width: number;
+  text: string;
+  color: string;
+  fontSize: number;
+}
+
+export interface MaterialEditDoc {
+  id: string;
+  fileId: string;
+  userId: string;
+  kind: 'docx' | 'pptx' | 'pdf' | 'text';
+  docxHtml: string;
+  pptxSlides: EditablePptxSlide[];
+  pdfTextBoxes: PdfTextBox[];
+  plainText: string;
+  updatedAt?: string;
+}

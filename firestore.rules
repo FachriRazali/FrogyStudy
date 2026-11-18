@@ -135,6 +135,28 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMaterialEdit(data, userId, fileId, editId) {
+      return data.keys().hasAll([
+          'id', 'fileId', 'userId', 'kind', 'docxHtml',
+          'pptxSlides', 'pdfTextBoxes', 'plainText', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'fileId', 'userId', 'kind', 'docxHtml',
+          'pptxSlides', 'pdfTextBoxes', 'plainText', 'updatedAt'
+        ])
+        && data.id == editId
+        && data.fileId == fileId
+        && data.userId == userId
+        && data.kind in ['docx', 'pptx', 'pdf', 'text']
+        && data.docxHtml is string && data.docxHtml.size() <= 300000
+        && data.pptxSlides is list && data.pptxSlides.size() <= 120
+        && (data.pptxSlides.size() == 0 || data.pptxSlides[0] is map)
+        && data.pdfTextBoxes is list && data.pdfTextBoxes.size() <= 400
+        && (data.pdfTextBoxes.size() == 0 || data.pdfTextBoxes[0] is map)
+        && data.plainText is string && data.plainText.size() <= 100000
+        && data.updatedAt is timestamp;
+    }
+
     function isValidDailyQuest(data, userId, questId) {
       return data.keys().hasAll([
           'id', 'title', 'questKey', 'targetCount', 'currentCount',
@@ -276,6 +298,27 @@ service cloud.firestore {
               'orderIndex', 'afterPdfPage', 'pdfPageNumber', 'paperStyle', 'strokes', 'updatedAt'
             ]);
           allow delete: if isValidId(userId) && isValidId(fileId) && isValidId(pageId) && isVerifiedOwner(userId);
+        }
+
+        // User edits to DOCX, PPTX slides, PDF text boxes, and text materials
+        match /edits/{editId} {
+          allow get: if isValidId(userId) && isValidId(fileId) && isValidId(editId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(fileId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(fileId) && isValidId(editId)
+            && isVerifiedOwner(userId)
+            && exists(/databases/$(database)/documents/users/$(userId)/files/$(fileId))
+            && isValidMaterialEdit(incoming(), userId, fileId, editId)
+            && incoming().updatedAt == request.time;
+          allow update: if isValidId(userId) && isValidId(fileId) && isValidId(editId)
+            && isVerifiedOwner(userId)
+            && isValidMaterialEdit(incoming(), userId, fileId, editId)
+            && incoming().fileId == existing().fileId
+            && incoming().userId == existing().userId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'kind', 'docxHtml', 'pptxSlides', 'pdfTextBoxes', 'plainText', 'updatedAt'
+            ]);
+          allow delete: if isValidId(userId) && isValidId(fileId) && isValidId(editId) && isVerifiedOwner(userId);
         }
       }
 

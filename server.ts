@@ -772,23 +772,34 @@ async function startServer() {
   app.get('/api/files/:id/workspace', attachUser, (req: AuthedRequest, res) => {
     const userId = req.userId!;
     const row = db
-      .prepare('SELECT pages_json FROM file_workspaces WHERE file_id = ? AND user_id = ?')
-      .get(req.params.id, userId) as { pages_json: string } | undefined;
+      .prepare('SELECT pages_json, material_edit_json FROM file_workspaces WHERE file_id = ? AND user_id = ?')
+      .get(req.params.id, userId) as { pages_json: string; material_edit_json?: string } | undefined;
 
     if (!row) {
-      return res.json({ pages: [] });
+      return res.json({ pages: [], materialEdit: null });
+    }
+    let pages: unknown[] = [];
+    let materialEdit: unknown = null;
+    try {
+      const parsed = JSON.parse(row.pages_json);
+      if (Array.isArray(parsed)) pages = parsed;
+    } catch {
+      pages = [];
     }
     try {
-      const pages = JSON.parse(row.pages_json);
-      return res.json({ pages: Array.isArray(pages) ? pages : [] });
+      if (row.material_edit_json && row.material_edit_json !== '{}') {
+        const parsedEdit = JSON.parse(row.material_edit_json);
+        if (parsedEdit && typeof parsedEdit === 'object') materialEdit = parsedEdit;
+      }
     } catch {
-      return res.json({ pages: [] });
+      materialEdit = null;
     }
+    return res.json({ pages, materialEdit });
   });
 
   app.put('/api/files/:id/workspace', attachUser, (req: AuthedRequest, res) => {
     const userId = req.userId!;
-    const { pages } = req.body as { pages?: unknown[] };
+    const { pages, materialEdit } = req.body as { pages?: unknown[]; materialEdit?: unknown };
     const existing = db
       .prepare('SELECT id FROM file_items WHERE id = ? AND user_id = ?')
       .get(req.params.id, userId);
@@ -797,13 +808,28 @@ async function startServer() {
       return res.status(404).json({ error: 'File tidak ditemukan.' });
     }
 
+    const existingRow = db
+      .prepare('SELECT pages_json, material_edit_json FROM file_workspaces WHERE file_id = ? AND user_id = ?')
+      .get(req.params.id, userId) as { pages_json: string; material_edit_json?: string } | undefined;
+
     const now = new Date().toISOString();
-    const pagesJson = JSON.stringify(Array.isArray(pages) ? pages : []);
+    const pagesJson =
+      pages !== undefined
+        ? JSON.stringify(Array.isArray(pages) ? pages : [])
+        : existingRow?.pages_json || '[]';
+    const editJson =
+      materialEdit !== undefined
+        ? JSON.stringify(materialEdit || {})
+        : existingRow?.material_edit_json || '{}';
+
     db.prepare(`
-      INSERT INTO file_workspaces (file_id, user_id, pages_json, updated_at)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(file_id) DO UPDATE SET pages_json = excluded.pages_json, updated_at = excluded.updated_at
-    `).run(req.params.id, userId, pagesJson, now);
+      INSERT INTO file_workspaces (file_id, user_id, pages_json, material_edit_json, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(file_id) DO UPDATE SET
+        pages_json = excluded.pages_json,
+        material_edit_json = excluded.material_edit_json,
+        updated_at = excluded.updated_at
+    `).run(req.params.id, userId, pagesJson, editJson, now);
 
     res.json({ saved: true, updatedAt: now });
   });

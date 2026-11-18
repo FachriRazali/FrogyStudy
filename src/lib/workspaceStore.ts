@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   query,
   serverTimestamp,
@@ -11,10 +12,19 @@ import {
 import { apiRequest } from './api';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
+  getMaterialEditCacheFromIdb,
   getWorkspaceCacheFromIdb,
+  saveMaterialEditCacheToIdb,
   saveWorkspaceCacheToIdb,
 } from './fileBlobStore';
-import { InkStroke, PaperStyle, WorkspacePage } from '../types';
+import {
+  EditablePptxSlide,
+  InkStroke,
+  MaterialEditDoc,
+  PaperStyle,
+  PdfTextBox,
+  WorkspacePage,
+} from '../types';
 
 export function makeWorkspacePageId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -177,6 +187,121 @@ export async function deleteWorkspacePage(
       });
     } catch {
       // ignore
+    }
+  }
+}
+
+function sanitizePptxSlidesForFirestore(slides: EditablePptxSlide[]) {
+  return slides.slice(0, 120).map((s, idx) => ({
+    slideNumber: Number(s.slideNumber) || idx + 1,
+    title: String(s.title || '').slice(0, 500),
+    paragraphs: Array.isArray(s.paragraphs)
+      ? s.paragraphs.slice(0, 60).map((p) => String(p).slice(0, 2000))
+      : [],
+    notes: String(s.notes || '').slice(0, 4000),
+    images: [], // Never store transient blob: object URLs in Firestore
+  }));
+}
+
+function sanitizePdfTextBoxesForFirestore(boxes: PdfTextBox[]) {
+  return boxes.slice(0, 400).map((b) => ({
+    id: String(b.id).slice(0, 64),
+    pageNumber: Number(b.pageNumber) || 1,
+    afterPdfPage: Number(b.afterPdfPage) || 0,
+    x: Math.round((Number(b.x) || 0.1) * 10000) / 10000,
+    y: Math.round((Number(b.y) || 0.1) * 10000) / 10000,
+    width: Math.round((Number(b.width) || 0.35) * 10000) / 10000,
+    text: String(b.text || '').slice(0, 4000),
+    color: String(b.color || '#1F1D1A').slice(0, 24),
+    fontSize: Math.max(10, Math.min(48, Number(b.fontSize) || 14)),
+  }));
+}
+
+export async function loadMaterialEdit(
+  fileId: string,
+  uid?: string | null,
+  localBackendAvailable?: boolean
+): Promise<MaterialEditDoc | null> {
+  if (uid) {
+    try {
+      const snap = await getDoc(doc(db, `users/${uid}/files/${fileId}/edits`, 'current'));
+      if (snap.exists()) {
+        const d = snap.data();
+        const loaded: MaterialEditDoc = {
+          id: 'current',
+          fileId: d.fileId,
+          userId: d.userId,
+          kind: d.kind || 'text',
+          docxHtml: d.docxHtml || '',
+          pptxSlides: Array.isArray(d.pptxSlides) ? (d.pptxSlides as EditablePptxSlide[]) : [],
+          pdfTextBoxes: Array.isArray(d.pdfTextBoxes) ? (d.pdfTextBoxes as PdfTextBox[]) : [],
+          plainText: d.plainText || '',
+        };
+        await saveMaterialEditCacheToIdb(fileId, loaded);
+        return loaded;
+      }
+    } catch {
+      // fall back to IDB
+    }
+  }
+
+  if (!uid && localBackendAvailable) {
+    try {
+      const res = await apiRequest<{ materialEdit: MaterialEditDoc | null }>(
+        `/api/files/${fileId}/workspace`
+      );
+      if (res.materialEdit && res.materialEdit.kind) {
+        await saveMaterialEditCacheToIdb(fileId, res.materialEdit);
+        return res.materialEdit;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return getMaterialEditCacheFromIdb<MaterialEditDoc>(fileId);
+}
+
+export async function saveMaterialEdit(
+  fileId: string,
+  edit: Omit<MaterialEditDoc, 'id' | 'fileId' | 'userId'>,
+  uid?: string | null,
+  localBackendAvailable?: boolean
+): Promise<void> {
+  const fullDoc: MaterialEditDoc = {
+    id: 'current',
+    fileId,
+    userId: uid || 'local_user',
+    kind: edit.kind,
+    docxHtml: (edit.docxHtml || '').slice(0, 295000),
+    pptxSlides: sanitizePptxSlidesForFirestore(edit.pptxSlides || []),
+    pdfTextBoxes: sanitizePdfTextBoxesForFirestore(edit.pdfTextBoxes || []),
+    plainText: (edit.plainText || '').slice(0, 95000),
+  };
+
+  await saveMaterialEditCacheToIdb(fileId, fullDoc);
+
+  if (uid) {
+    const path = `users/${uid}/files/${fileId}/edits/current`;
+    try {
+      await setDoc(doc(db, `users/${uid}/files/${fileId}/edits`, 'current'), {
+        ...fullDoc,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+    return;
+  }
+
+  if (localBackendAvailable) {
+    try {
+      await apiRequest(`/api/files/${fileId}/workspace`, {
+        method: 'PUT',
+        body: JSON.stringify({ materialEdit: fullDoc }),
+      });
+    } catch {
+      // IDB cache already saved
     }
   }
 }

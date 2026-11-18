@@ -369,6 +369,54 @@
         }
       },
       "required": ["id", "fileId", "userId", "target", "orderIndex", "afterPdfPage", "pdfPageNumber", "paperStyle", "strokes", "updatedAt"]
+    },
+    "MaterialEdit": {
+      "title": "MaterialEdit",
+      "description": "User edits to DOCX HTML, PPTX slides, PDF typed text boxes, or plain text content.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["docx", "pptx", "pdf", "text"]
+        },
+        "docxHtml": {
+          "type": "string",
+          "maxLength": 300000
+        },
+        "pptxSlides": {
+          "type": "array"
+        },
+        "pdfTextBoxes": {
+          "type": "array"
+        },
+        "plainText": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "fileId", "userId", "kind", "docxHtml", "pptxSlides", "pdfTextBoxes", "plainText", "updatedAt"]
     }
   },
   "firestore": {
@@ -391,6 +439,10 @@
     "/users/{userId}/files/{fileId}/pages/{pageId}": {
       "schema": { "$ref": "#/entities/WorkspacePage" },
       "description": "Drawing strokes and added blank/note pages for a study file."
+    },
+    "/users/{userId}/files/{fileId}/edits/{editId}": {
+      "schema": { "$ref": "#/entities/MaterialEdit" },
+      "description": "User edits to DOCX, PPTX slides, PDF text boxes, and text materials."
     },
     "/users/{userId}/dailyQuests/{questId}": {
       "schema": { "$ref": "#/entities/DailyQuest" },

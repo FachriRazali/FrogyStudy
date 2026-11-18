@@ -102,6 +102,7 @@ export async function deleteFileBlobFromIdb(fileId: string): Promise<void> {
       const tx = idb.transaction([BLOB_STORE, WORKSPACE_STORE], 'readwrite');
       tx.objectStore(BLOB_STORE).delete(fileId);
       tx.objectStore(WORKSPACE_STORE).delete(fileId);
+      tx.objectStore(WORKSPACE_STORE).delete(`${fileId}__edit`);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     });
@@ -137,6 +138,42 @@ export async function getWorkspaceCacheFromIdb<T = unknown>(fileId: string): Pro
       req.onsuccess = () => {
         const res = req.result;
         if (res && Array.isArray(res.pages)) resolve(res.pages as T[]);
+        else resolve(null);
+      };
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMaterialEditCacheToIdb(fileId: string, edit: unknown): Promise<void> {
+  try {
+    const idb = await openIdb();
+    await new Promise<void>((resolve) => {
+      const tx = idb.transaction(WORKSPACE_STORE, 'readwrite');
+      tx.objectStore(WORKSPACE_STORE).put({
+        fileId: `${fileId}__edit`,
+        edit,
+        updatedAt: Date.now(),
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function getMaterialEditCacheFromIdb<T = unknown>(fileId: string): Promise<T | null> {
+  try {
+    const idb = await openIdb();
+    return await new Promise<T | null>((resolve) => {
+      const tx = idb.transaction(WORKSPACE_STORE, 'readonly');
+      const req = tx.objectStore(WORKSPACE_STORE).get(`${fileId}__edit`);
+      req.onsuccess = () => {
+        const res = req.result;
+        if (res && res.edit) resolve(res.edit as T);
         else resolve(null);
       };
       req.onerror = () => resolve(null);
@@ -249,7 +286,10 @@ export async function deleteFileSubcollectionsInFirestore(uid: string, fileId: s
     const pageSnap = await getDocs(
       query(collection(db, `users/${uid}/files/${fileId}/pages`), where('userId', '==', uid))
     );
-    const allDocs = [...blobSnap.docs, ...pageSnap.docs];
+    const editSnap = await getDocs(
+      query(collection(db, `users/${uid}/files/${fileId}/edits`), where('userId', '==', uid))
+    );
+    const allDocs = [...blobSnap.docs, ...pageSnap.docs, ...editSnap.docs];
     for (let i = 0; i < allDocs.length; i += 200) {
       const batch = writeBatch(db);
       for (const d of allDocs.slice(i, i + 200)) {
