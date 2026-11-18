@@ -691,8 +691,8 @@ async function startServer() {
     const userId = req.userId!;
     const { notes } = req.body as { notes?: string };
     const existing = db
-      .prepare('SELECT id, status FROM file_items WHERE id = ? AND user_id = ?')
-      .get(req.params.id, userId) as { id: string; status: string } | undefined;
+      .prepare('SELECT id, status, file_type as fileType, content_text as contentText FROM file_items WHERE id = ? AND user_id = ?')
+      .get(req.params.id, userId) as { id: string; status: string; fileType: string; contentText: string } | undefined;
 
     if (!existing) {
       return res.status(404).json({ error: 'File tidak ditemukan.' });
@@ -703,9 +703,11 @@ async function startServer() {
     const nextStatus = existing.status === 'UNREAD' && (notes || '').trim().length > 0
       ? 'IN_PROGRESS'
       : existing.status;
+    const nextContentText = existing.fileType === 'MD' ? (notes ?? '') : existing.contentText;
 
-    db.prepare('UPDATE file_items SET notes = ?, status = ?, updated_at = ? WHERE id = ?').run(
+    db.prepare('UPDATE file_items SET notes = ?, content_text = ?, status = ?, updated_at = ? WHERE id = ?').run(
       notes ?? '',
+      nextContentText,
       nextStatus,
       now,
       existing.id

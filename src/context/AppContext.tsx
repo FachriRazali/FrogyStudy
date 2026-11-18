@@ -783,7 +783,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const nextStatus: FileStatus =
           file.status === 'UNREAD' && notes.trim().length > 0 ? 'IN_PROGRESS' : file.status;
         setRawFiles((prev) =>
-          prev.map((f) => (f.id === file.id ? { ...f, notes, status: nextStatus } : f))
+          prev.map((f) =>
+            f.id === file.id
+              ? {
+                  ...f,
+                  notes,
+                  contentText: f.fileType === 'MD' ? notes : f.contentText,
+                  status: nextStatus,
+                }
+              : f
+          )
         );
         return { status: nextStatus };
       }

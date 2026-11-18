@@ -196,7 +196,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-            (incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'status', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'contentText', 'status', 'updatedAt'])) ||
             (incoming().diff(existing()).affectedKeys().hasOnly(['folderId', 'updatedAt'])) ||
             (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']))
           );

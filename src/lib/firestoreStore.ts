@@ -626,6 +626,9 @@ export async function fsSaveFileNotes(
       notes: trimmedNotes,
       updatedAt: serverTimestamp(),
     };
+    if (file.fileType === 'MD') {
+      updates.contentText = trimmedNotes;
+    }
     if (nextStatus !== file.status) {
       updates.status = nextStatus;
     }

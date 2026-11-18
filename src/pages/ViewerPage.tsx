@@ -84,10 +84,11 @@ export function ViewerPage() {
     if (!file) return;
     if (hydratedFileIdRef.current !== file.id) {
       hydratedFileIdRef.current = file.id;
-      const initialNotes = file.notes || '';
+      const initialNotes =
+        file.fileType === 'MD' ? file.notes || file.contentText || '' : file.notes || '';
       lastSavedNotesRef.current = initialNotes;
       setNotes(initialNotes);
-      setDocViewMode(file.contentText ? 'reader' : 'embed');
+      setDocViewMode(file.contentText || file.fileType === 'MD' ? 'reader' : 'embed');
       setSaveState('idle');
     }
   }, [file]);
@@ -155,6 +156,8 @@ export function ViewerPage() {
   }
 
   const isCompleted = file.status === 'COMPLETED';
+  const isLiveMdNote = file.fileType === 'MD';
+  const readerText = isLiveMdNote ? notes : file.contentText;
 
   return (
     <div className="space-y-5">
@@ -250,10 +253,16 @@ export function ViewerPage() {
                   className="max-h-[540px] w-auto rounded-xl object-contain border border-[#E6E2DA] dark:border-[#342F2A]"
                 />
               </div>
-            ) : docViewMode === 'reader' && file.contentText ? (
+            ) : docViewMode === 'reader' && (isLiveMdNote || file.contentText) ? (
               <div className="flex-1 p-6 sm:p-8 overflow-y-auto max-h-[680px]">
                 <div className="max-w-prose space-y-1">
-                  {renderSimpleMarkdown(file.contentText)}
+                  {readerText.trim() ? (
+                    renderSimpleMarkdown(readerText)
+                  ) : (
+                    <p className="text-sm text-[#8C857B]">
+                      Catatan masih kosong. Mulai menulis di panel sebelah kanan...
+                    </p>
+                  )}
                 </div>
               </div>
             ) : file.fileType === 'PDF' ? (
