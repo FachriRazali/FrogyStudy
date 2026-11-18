@@ -93,6 +93,48 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidFileBlobChunk(data, userId, fileId, chunkId) {
+      return data.keys().hasAll([
+          'id', 'fileId', 'userId', 'chunkIndex', 'totalChunks',
+          'mimeType', 'fileName', 'dataBase64', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'fileId', 'userId', 'chunkIndex', 'totalChunks',
+          'mimeType', 'fileName', 'dataBase64', 'createdAt'
+        ])
+        && data.id == chunkId
+        && data.fileId == fileId
+        && data.userId == userId
+        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 30
+        && data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 30
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.dataBase64 is string && data.dataBase64.size() >= 1 && data.dataBase64.size() <= 650000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWorkspacePage(data, userId, fileId, pageId) {
+      return data.keys().hasAll([
+          'id', 'fileId', 'userId', 'target', 'orderIndex',
+          'afterPdfPage', 'pdfPageNumber', 'paperStyle', 'strokes', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'fileId', 'userId', 'target', 'orderIndex',
+          'afterPdfPage', 'pdfPageNumber', 'paperStyle', 'strokes', 'updatedAt'
+        ])
+        && data.id == pageId
+        && data.fileId == fileId
+        && data.userId == userId
+        && data.target in ['note', 'material']
+        && data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 500
+        && data.afterPdfPage is int && data.afterPdfPage >= 0 && data.afterPdfPage <= 500
+        && data.pdfPageNumber is int && data.pdfPageNumber >= 0 && data.pdfPageNumber <= 500
+        && data.paperStyle in ['blank', 'lined', 'grid', 'dot']
+        && data.strokes is list && data.strokes.size() <= 2500
+        && (data.strokes.size() == 0 || data.strokes[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
     function isValidDailyQuest(data, userId, questId) {
       return data.keys().hasAll([
           'id', 'title', 'questKey', 'targetCount', 'currentCount',
@@ -201,6 +243,40 @@ service cloud.firestore {
             (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']))
           );
         allow delete: if isValidId(userId) && isValidId(fileId) && isVerifiedOwner(userId);
+
+        // Lazy-loaded binary file chunks (PDF, DOCX, PPTX, Images)
+        match /blobs/{chunkId} {
+          allow get: if isValidId(userId) && isValidId(fileId) && isValidId(chunkId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(fileId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(fileId) && isValidId(chunkId)
+            && isVerifiedOwner(userId)
+            && exists(/databases/$(database)/documents/users/$(userId)/files/$(fileId))
+            && isValidFileBlobChunk(incoming(), userId, fileId, chunkId)
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(fileId) && isValidId(chunkId) && isVerifiedOwner(userId);
+        }
+
+        // Workspace drawing strokes & extra blank/PDF pages
+        match /pages/{pageId} {
+          allow get: if isValidId(userId) && isValidId(fileId) && isValidId(pageId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(fileId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(fileId) && isValidId(pageId)
+            && isVerifiedOwner(userId)
+            && exists(/databases/$(database)/documents/users/$(userId)/files/$(fileId))
+            && isValidWorkspacePage(incoming(), userId, fileId, pageId)
+            && incoming().updatedAt == request.time;
+          allow update: if isValidId(userId) && isValidId(fileId) && isValidId(pageId)
+            && isVerifiedOwner(userId)
+            && isValidWorkspacePage(incoming(), userId, fileId, pageId)
+            && incoming().fileId == existing().fileId
+            && incoming().userId == existing().userId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'orderIndex', 'afterPdfPage', 'pdfPageNumber', 'paperStyle', 'strokes', 'updatedAt'
+            ]);
+          allow delete: if isValidId(userId) && isValidId(fileId) && isValidId(pageId) && isVerifiedOwner(userId);
+        }
       }
 
       // User Daily Quests

@@ -271,6 +271,104 @@
         }
       },
       "required": ["id", "name", "xp", "level", "streakCount", "completedFiles", "updatedAt"]
+    },
+    "FileBlobChunk": {
+      "title": "FileBlobChunk",
+      "description": "Chunked base64 binary payload for an uploaded study file stored on-demand.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "totalChunks": {
+          "type": "integer"
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "dataBase64": {
+          "type": "string",
+          "maxLength": 650000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "fileId", "userId", "chunkIndex", "totalChunks", "mimeType", "fileName", "dataBase64", "createdAt"]
+    },
+    "WorkspacePage": {
+      "title": "WorkspacePage",
+      "description": "Notebook blank/lined/grid page or PDF overlay/inserted page with vector Apple Pencil strokes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "target": {
+          "type": "string",
+          "enum": ["note", "material"]
+        },
+        "orderIndex": {
+          "type": "integer"
+        },
+        "afterPdfPage": {
+          "type": "integer"
+        },
+        "pdfPageNumber": {
+          "type": "integer"
+        },
+        "paperStyle": {
+          "type": "string",
+          "enum": ["blank", "lined", "grid", "dot"]
+        },
+        "strokes": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "fileId", "userId", "target", "orderIndex", "afterPdfPage", "pdfPageNumber", "paperStyle", "strokes", "updatedAt"]
     }
   },
   "firestore": {
@@ -285,6 +383,14 @@
     "/users/{userId}/files/{fileId}": {
       "schema": { "$ref": "#/entities/FileItem" },
       "description": "User's uploaded study files and Markdown notes."
+    },
+    "/users/{userId}/files/{fileId}/blobs/{chunkId}": {
+      "schema": { "$ref": "#/entities/FileBlobChunk" },
+      "description": "Chunked binary content for uploaded PDF, DOCX, PPTX, and image files."
+    },
+    "/users/{userId}/files/{fileId}/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/WorkspacePage" },
+      "description": "Drawing strokes and added blank/note pages for a study file."
     },
     "/users/{userId}/dailyQuests/{questId}": {
       "schema": { "$ref": "#/entities/DailyQuest" },

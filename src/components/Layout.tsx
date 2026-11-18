@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   FolderOpen,
@@ -45,6 +45,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
     setMissionDrawerOpen,
   } = useApp();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const location = useLocation();
+  const isWideViewer = location.pathname.startsWith('/viewer');
 
   const completedMissions = quests.filter((q) => q.isCompleted).length;
   const totalMissions = quests.length || 7;
@@ -284,7 +286,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </AnimatePresence>
 
       {/* Main Content Container */}
-      <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
+      <main
+        className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 ${
+          isWideViewer ? 'max-w-[1460px]' : 'max-w-[1320px]'
+        }`}
+      >
         {children}
       </main>
 

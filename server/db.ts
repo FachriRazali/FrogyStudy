@@ -176,6 +176,15 @@ export function initDatabase() {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (shop_item_id) REFERENCES shop_items(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS file_workspaces (
+      file_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      pages_json TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (file_id) REFERENCES file_items(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
   `);
 
   seedInitialData();

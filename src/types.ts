@@ -114,3 +114,34 @@ export interface RewardEvent {
   newLevel: number;
   completedQuests: { title: string; xpReward: number; coinReward: number }[];
 }
+
+export type PaperStyle = 'blank' | 'lined' | 'grid' | 'dot';
+export type InkTool = 'cursor' | 'pen' | 'highlighter' | 'eraser';
+
+export interface InkPoint {
+  x: number;
+  y: number;
+  p?: number;
+}
+
+export interface InkStroke {
+  id: string;
+  tool: 'pen' | 'highlighter';
+  color: string;
+  width: number;
+  opacity: number;
+  points: InkPoint[];
+}
+
+export interface WorkspacePage {
+  id: string;
+  fileId: string;
+  userId: string;
+  target: 'note' | 'material';
+  orderIndex: number;
+  afterPdfPage: number;
+  pdfPageNumber: number;
+  paperStyle: PaperStyle;
+  strokes: InkStroke[];
+  updatedAt?: string;
+}

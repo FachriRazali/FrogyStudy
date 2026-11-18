@@ -14,6 +14,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { deleteFileSubcollectionsInFirestore } from './fileBlobStore';
 import { SHOP_CATALOG, ShopCatalogItem } from './shopCatalog';
 import {
   DailyQuestItem,
@@ -540,6 +541,7 @@ export async function fsMoveFileFolder(uid: string, fileId: string, folderId: st
 export async function fsDeleteFile(uid: string, fileId: string) {
   const path = `users/${uid}/files/${fileId}`;
   try {
+    await deleteFileSubcollectionsInFirestore(uid, fileId);
     await deleteDoc(doc(db, `users/${uid}/files`, fileId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);

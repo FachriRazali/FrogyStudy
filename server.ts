@@ -769,6 +769,45 @@ async function startServer() {
     res.json({ deleted: true });
   });
 
+  app.get('/api/files/:id/workspace', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const row = db
+      .prepare('SELECT pages_json FROM file_workspaces WHERE file_id = ? AND user_id = ?')
+      .get(req.params.id, userId) as { pages_json: string } | undefined;
+
+    if (!row) {
+      return res.json({ pages: [] });
+    }
+    try {
+      const pages = JSON.parse(row.pages_json);
+      return res.json({ pages: Array.isArray(pages) ? pages : [] });
+    } catch {
+      return res.json({ pages: [] });
+    }
+  });
+
+  app.put('/api/files/:id/workspace', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const { pages } = req.body as { pages?: unknown[] };
+    const existing = db
+      .prepare('SELECT id FROM file_items WHERE id = ? AND user_id = ?')
+      .get(req.params.id, userId);
+
+    if (!existing) {
+      return res.status(404).json({ error: 'File tidak ditemukan.' });
+    }
+
+    const now = new Date().toISOString();
+    const pagesJson = JSON.stringify(Array.isArray(pages) ? pages : []);
+    db.prepare(`
+      INSERT INTO file_workspaces (file_id, user_id, pages_json, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(file_id) DO UPDATE SET pages_json = excluded.pages_json, updated_at = excluded.updated_at
+    `).run(req.params.id, userId, pagesJson, now);
+
+    res.json({ saved: true, updatedAt: now });
+  });
+
   // --- SHOP & WARDROBE ---
   app.get('/api/shop', attachUser, (req: AuthedRequest, res) => {
     const userId = req.userId!;

@@ -11,6 +11,12 @@ import {
   OperationType,
 } from '../lib/firebase';
 import { buildShopItems, calcLevel, ensureUserSeededInFirestore, fsBuyShopItem, fsCreateFileRecord, fsCreateFolder, fsDeleteFile, fsDeleteFolder, fsEquipShopItem, fsMoveFileFolder, fsSaveFileNotes, fsTriggerQuest, fsUpdateFileStatus, getTodayStr, hydrateFoldersWithCounts, makeFsId, mapUserDoc, sortLeaderboardEntries, tsToIso } from '../lib/firestoreStore';
+import {
+  deleteFileBlobFromIdb,
+  inferMimeFromFileType,
+  saveFileBlobToFirestore,
+  saveFileBlobToIdb,
+} from '../lib/fileBlobStore';
 import { getStaticPreviewData } from '../lib/demoFallback';
 import { SHOP_CATALOG } from '../lib/shopCatalog';
 import {
@@ -42,6 +48,7 @@ interface AppContextValue {
   loadingUser: boolean;
   authReady: boolean;
   isFirebaseMode: boolean;
+  localBackendAvailable: boolean;
   firebaseUser: FirebaseUser | null;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
@@ -492,13 +499,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     ? 'TXT'
                     : (ext || 'FILE').toUpperCase();
 
+      const fileBuffer = await file.arrayBuffer();
+      const mimeType = file.type || inferMimeFromFileType(inferredType);
+
       const buildClientFallbackMeta = async () => {
         const finalTitle = title?.trim() || file.name.replace(/\.[^/.]+$/, '');
         let contentText = '';
         if (['md', 'txt', 'csv', 'json'].includes(ext)) {
-          contentText = (await file.text()).slice(0, 48000);
+          contentText = new TextDecoder('utf-8').decode(fileBuffer).slice(0, 48000);
         } else {
-          contentText = `# ${finalTitle}\n\nBerkas **${inferredType}** (${Math.max(1, Math.round(file.size / 1024))} KB) tersimpan di Cloud Firestore.\n\nGunakan panel Catatan Pribadi di sebelah kanan untuk menulis rangkuman belajar dari materi ini.`;
+          contentText = `# ${finalTitle}\n\nBerkas **${inferredType}** (${Math.max(1, Math.round(file.size / 1024))} KB) siap dibuka langsung di Workspace Belajar.`;
         }
         return {
           fileUrl: '#firestore-study-item',
@@ -548,8 +558,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           quests,
           completedFilesCount
         );
+
+        await saveFileBlobToIdb(fileId, fileBuffer, mimeType, file.name);
+        if (!['md', 'txt'].includes(ext)) {
+          try {
+            await saveFileBlobToFirestore(firebaseUser.uid, fileId, fileBuffer, mimeType, file.name);
+          } catch (err) {
+            console.warn('File too large or failed Firestore blob sync, cached locally in IndexedDB:', err);
+          }
+        }
+
         if (reward) triggerReward(reward, 'Unggahan Berhasil & Misi Tuntas!');
-        else showToast('Materi berhasil diunggah ke Firestore', finalTitle, 'sage');
+        else showToast('Materi berhasil diunggah & siap dibuka', finalTitle, 'sage');
         return {
           id: fileId,
           title: finalTitle,
@@ -569,8 +589,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!localBackendAvailable && user) {
         const meta = await buildClientFallbackMeta();
         const now = new Date().toISOString();
+        const previewId = makeFsId('file');
+        await saveFileBlobToIdb(previewId, fileBuffer, mimeType, file.name);
         const previewFile: StudyFile = {
-          id: makeFsId('file'),
+          id: previewId,
           title: meta.originalName,
           fileUrl: meta.fileUrl,
           fileType: meta.fileType,
@@ -584,7 +606,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           updatedAt: now,
         };
         setRawFiles((prev) => [previewFile, ...prev]);
-        showToast('Materi ditambahkan (Pratinjau)', 'Masuk Google untuk menyimpan ke Firebase', 'sage');
+        showToast('Materi siap dibuka (Pratinjau)', 'Masuk Google untuk sinkron antar perangkat via Firebase', 'sage');
         return previewFile;
       }
 
@@ -597,6 +619,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         user: UserProfile;
         reward: RewardEvent | null;
       }>('/api/files/upload', { method: 'POST', body: fd });
+      await saveFileBlobToIdb(res.file.id, fileBuffer, mimeType, file.name);
       setUser(res.user);
       if (res.reward) triggerReward(res.reward, 'Unggahan Berhasil & Misi Tuntas!');
       else showToast('Materi berhasil diunggah', res.file.title, 'sage');
@@ -614,7 +637,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           firebaseUser.uid,
           {
             title,
-            fileUrl: '/uploads/modul-04-graf-dijkstra.pdf',
+            fileUrl: '#note-markdown',
             fileType: 'MD',
             fileSize: new Blob([bodyText]).size,
             status: 'IN_PROGRESS',
@@ -631,7 +654,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return {
           id: fileId,
           title,
-          fileUrl: '/uploads/modul-04-graf-dijkstra.pdf',
+          fileUrl: '#note-markdown',
           fileType: 'MD',
           fileSize: new Blob([bodyText]).size,
           status: 'IN_PROGRESS',
@@ -814,6 +837,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const deleteStudyFile = useCallback(
     async (file: StudyFile) => {
+      await deleteFileBlobFromIdb(file.id);
       if (firebaseUser) {
         await fsDeleteFile(firebaseUser.uid, file.id);
         showToast(`"${file.title}" dihapus dari Drive`, undefined, 'sage');
@@ -1024,6 +1048,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         loadingUser,
         authReady,
         isFirebaseMode,
+        localBackendAvailable,
         firebaseUser,
         theme,
         toggleTheme,
