@@ -1,0 +1,302 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile and gamification wallet for a FrogyStudy learner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180
+        },
+        "xp": {
+          "type": "integer"
+        },
+        "coins": {
+          "type": "integer"
+        },
+        "streakCount": {
+          "type": "integer"
+        },
+        "lastActiveDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "equippedHat": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "equippedGlasses": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "equippedBackground": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "email", "xp", "coins", "streakCount", "lastActiveDate", "createdAt"]
+    },
+    "Folder": {
+      "title": "Folder",
+      "description": "Study subject folder belonging to a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "maxLength": 7
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "color", "userId", "createdAt"]
+    },
+    "FileItem": {
+      "title": "FileItem",
+      "description": "Study material, PDF, or Markdown note stored in Study Drive.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "fileUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "fileType": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "fileSize": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["UNREAD", "IN_PROGRESS", "COMPLETED"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 50000
+        },
+        "contentText": {
+          "type": "string",
+          "maxLength": 50000
+        },
+        "folderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "fileUrl", "fileType", "fileSize", "status", "notes", "contentText", "userId", "createdAt", "updatedAt"]
+    },
+    "DailyQuest": {
+      "title": "DailyQuest",
+      "description": "Daily gamified study mission for a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "questKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "targetCount": {
+          "type": "integer"
+        },
+        "currentCount": {
+          "type": "integer"
+        },
+        "xpReward": {
+          "type": "integer"
+        },
+        "coinReward": {
+          "type": "integer"
+        },
+        "isCompleted": {
+          "type": "boolean"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        }
+      },
+      "required": ["id", "title", "questKey", "targetCount", "currentCount", "xpReward", "coinReward", "isCompleted", "date", "userId"]
+    },
+    "UserInventoryItem": {
+      "title": "UserInventoryItem",
+      "description": "Wardrobe accessory purchased by a user for Frogy.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shopItemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "purchasedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "shopItemId", "purchasedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII leaderboard projection for a learner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "xp": {
+          "type": "integer"
+        },
+        "level": {
+          "type": "integer"
+        },
+        "streakCount": {
+          "type": "integer"
+        },
+        "completedFiles": {
+          "type": "integer"
+        },
+        "equippedHat": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "equippedGlasses": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "equippedBackground": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "xp", "level", "streakCount", "completedFiles", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and wallet (owner-only read/write)."
+    },
+    "/users/{userId}/folders/{folderId}": {
+      "schema": { "$ref": "#/entities/Folder" },
+      "description": "User's study folders."
+    },
+    "/users/{userId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/FileItem" },
+      "description": "User's uploaded study files and Markdown notes."
+    },
+    "/users/{userId}/dailyQuests/{questId}": {
+      "schema": { "$ref": "#/entities/DailyQuest" },
+      "description": "User's daily study missions."
+    },
+    "/users/{userId}/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/UserInventoryItem" },
+      "description": "Accessories owned by the user."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public non-PII leaderboard rankings readable by authenticated learners."
+    }
+  }
+}

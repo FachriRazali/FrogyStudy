@@ -1,9 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState } from 'react';
 import { Coins, Check, ShoppingBag, RotateCcw } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { apiRequest } from '../lib/api';
 import { useApp } from '../context/AppContext';
-import { ShopCategory, ShopItemData, RewardEvent, UserProfile } from '../types';
+import { ShopCategory, ShopItemData } from '../types';
 import { FrogyMascot, ShopItemPreview } from '../components/FrogyMascot';
 
 const CATEGORY_LABELS: Record<'ALL' | ShopCategory, string> = {
@@ -14,31 +13,19 @@ const CATEGORY_LABELS: Record<'ALL' | ShopCategory, string> = {
 };
 
 export function ShopPage() {
-  const { syncTick, setUser, showToast, triggerReward } = useApp();
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [items, setItems] = useState<ShopItemData[]>([]);
+  const {
+    user: profile,
+    shopItems: items,
+    loadingUser: loading,
+    buyShopItem,
+    equipShopItem,
+    showToast,
+  } = useApp();
+
   const [category, setCategory] = useState<'ALL' | ShopCategory>('ALL');
   const [previewItem, setPreviewItem] = useState<ShopItemData | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [celebrate, setCelebrate] = useState(false);
-  const [loading, setLoading] = useState(true);
-
-  const loadShop = useCallback(async () => {
-    try {
-      const res = await apiRequest<{ user: UserProfile; items: ShopItemData[] }>('/api/shop');
-      setProfile(res.user);
-      setUser(res.user);
-      setItems(res.items);
-    } catch {
-      // ignore
-    } finally {
-      setLoading(false);
-    }
-  }, [setUser]);
-
-  useEffect(() => {
-    loadShop();
-  }, [loadShop, syncTick]);
 
   const pulseCelebrate = () => {
     setCelebrate(true);
@@ -48,16 +35,7 @@ export function ShopPage() {
   const handleBuy = async (item: ShopItemData) => {
     setBusyId(item.id);
     try {
-      const res = await apiRequest<{
-        purchased: ShopItemData;
-        user: UserProfile;
-        reward?: RewardEvent | null;
-      }>('/api/shop/buy', {
-        method: 'POST',
-        body: JSON.stringify({ itemId: item.id }),
-      });
-      setProfile(res.user);
-      setUser(res.user);
+      await buyShopItem(item);
       pulseCelebrate();
       try {
         confetti({
@@ -69,12 +47,6 @@ export function ShopPage() {
       } catch {
         // ignore
       }
-      if (res.reward) {
-        triggerReward(res.reward, `Berhasil membeli ${item.name}!`);
-      } else {
-        showToast(`Berhasil membeli ${item.name}!`, 'Langsung terpasang pada Frogy di seluruh aplikasi', 'pink');
-      }
-      await loadShop();
     } catch (err: any) {
       showToast('Pembelian gagal', err.message, 'error');
     } finally {
@@ -85,25 +57,8 @@ export function ShopPage() {
   const handleEquip = async (item: ShopItemData) => {
     setBusyId(item.id);
     try {
-      const res = await apiRequest<{ user: UserProfile; reward?: RewardEvent | null }>('/api/shop/equip', {
-        method: 'POST',
-        body: JSON.stringify(
-          item.equipped ? { unequipCategory: item.category } : { itemId: item.id }
-        ),
-      });
-      setProfile(res.user);
-      setUser(res.user);
+      await equipShopItem(item, item.equipped ? item.category : null);
       pulseCelebrate();
-      if (res.reward) {
-        triggerReward(res.reward, `${item.name} dipasang!`);
-      } else {
-        showToast(
-          item.equipped ? `${item.name} dilepas` : `${item.name} dipasang!`,
-          undefined,
-          'sage'
-        );
-      }
-      await loadShop();
     } catch (err: any) {
       showToast('Gagal mengubah aksesoris', err.message, 'error');
     } finally {
@@ -113,13 +68,7 @@ export function ShopPage() {
 
   const handleUnequipSlot = async (slot: ShopCategory) => {
     try {
-      const res = await apiRequest<{ user: UserProfile }>('/api/shop/equip', {
-        method: 'POST',
-        body: JSON.stringify({ unequipCategory: slot }),
-      });
-      setProfile(res.user);
-      setUser(res.user);
-      await loadShop();
+      await equipShopItem(null, slot);
     } catch {
       // ignore
     }

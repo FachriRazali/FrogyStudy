@@ -10,9 +10,8 @@ import {
   Edit3,
   RefreshCw,
 } from 'lucide-react';
-import { apiRequest, formatFileSize } from '../lib/api';
+import { formatFileSize } from '../lib/api';
 import { useApp } from '../context/AppContext';
-import { RewardEvent, StudyFile, UserProfile } from '../types';
 import { FrogyMascot } from '../components/FrogyMascot';
 
 const MOTIVATIONS = [
@@ -59,10 +58,17 @@ function renderSimpleMarkdown(text: string): React.ReactNode {
 
 export function ViewerPage() {
   const { fileId } = useParams<{ fileId: string }>();
-  const { user, setUser, triggerReward, showToast } = useApp();
+  const {
+    user,
+    files,
+    loadingUser,
+    saveFileNotes,
+    toggleFileComplete,
+    showToast,
+  } = useApp();
 
-  const [file, setFile] = useState<StudyFile | null>(null);
-  const [loading, setLoading] = useState(true);
+  const file = files.find((f) => f.id === fileId) || null;
+
   const [notes, setNotes] = useState('');
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [notesTab, setNotesTab] = useState<'edit' | 'preview'>('edit');
@@ -70,53 +76,38 @@ export function ViewerPage() {
   const [completing, setCompleting] = useState(false);
   const [quoteIdx, setQuoteIdx] = useState(0);
 
-  const initialLoadedRef = useRef(false);
+  const hydratedFileIdRef = useRef<string | null>(null);
+  const lastSavedNotesRef = useRef<string>('');
   const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!fileId) return;
-    setLoading(true);
-    initialLoadedRef.current = false;
-    apiRequest<{ file: StudyFile }>(`/api/files/${fileId}`)
-      .then((res) => {
-        setFile(res.file);
-        setNotes(res.file.notes || '');
-        setDocViewMode(res.file.contentText ? 'reader' : 'embed');
-        initialLoadedRef.current = true;
-      })
-      .catch(() => {
-        setFile(null);
-      })
-      .finally(() => setLoading(false));
-  }, [fileId]);
+    if (!file) return;
+    if (hydratedFileIdRef.current !== file.id) {
+      hydratedFileIdRef.current = file.id;
+      const initialNotes = file.notes || '';
+      lastSavedNotesRef.current = initialNotes;
+      setNotes(initialNotes);
+      setDocViewMode(file.contentText ? 'reader' : 'embed');
+      setSaveState('idle');
+    }
+  }, [file]);
 
   const persistNotes = async (textToSave: string) => {
-    if (!fileId) return;
+    if (!file) return;
     setSaveState('saving');
     try {
-      const res = await apiRequest<{
-        savedAt: string;
-        status: StudyFile['status'];
-        user: UserProfile;
-        reward: RewardEvent | null;
-      }>(`/api/files/${fileId}/notes`, {
-        method: 'PATCH',
-        body: JSON.stringify({ notes: textToSave }),
-      });
-      setUser(res.user);
-      setFile((prev) => (prev ? { ...prev, notes: textToSave, status: res.status } : prev));
+      await saveFileNotes(file, textToSave);
+      lastSavedNotesRef.current = textToSave;
       setSaveState('saved');
-      if (res.reward) {
-        triggerReward(res.reward, 'Catatan Tersimpan & Misi Harian Selesai!');
-      }
     } catch {
       setSaveState('idle');
     }
   };
 
-  // Debounced autosave to database
+  // Debounced autosave to database (only when notes differ from last saved value)
   useEffect(() => {
-    if (!initialLoadedRef.current) return;
+    if (!file || hydratedFileIdRef.current !== file.id) return;
+    if (notes === lastSavedNotesRef.current) return;
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     setSaveState('idle');
     saveTimerRef.current = window.setTimeout(() => {
@@ -125,28 +116,13 @@ export function ViewerPage() {
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
-  }, [notes]);
+  }, [notes, file?.id]);
 
   const handleMarkComplete = async () => {
     if (!file || completing) return;
     setCompleting(true);
     try {
-      const nextStatus = file.status === 'COMPLETED' ? 'IN_PROGRESS' : 'COMPLETED';
-      const res = await apiRequest<{
-        file: StudyFile;
-        user: UserProfile;
-        reward: RewardEvent | null;
-      }>(`/api/files/${file.id}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      setFile(res.file);
-      setUser(res.user);
-      if (res.reward) {
-        triggerReward(res.reward, `"${res.file.title}" Tuntas!`);
-      } else {
-        showToast('Status materi diperbarui', undefined, 'sage');
-      }
+      await toggleFileComplete(file);
     } catch (err: any) {
       showToast('Gagal memperbarui status', err.message, 'error');
     } finally {
@@ -154,7 +130,7 @@ export function ViewerPage() {
     }
   };
 
-  if (loading) {
+  if (loadingUser) {
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 animate-pulse">
         <div className="lg:col-span-7 h-[70vh] rounded-2xl bg-[#EAE6DE] dark:bg-[#26221F]" />

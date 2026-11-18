@@ -16,8 +16,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
-import { apiRequest } from '../lib/api';
-import { DailyQuestItem, RewardEvent, UserProfile } from '../types';
+import { DailyQuestItem } from '../types';
 import { FrogyMascot } from './FrogyMascot';
 
 function getQuestMeta(questKey: string) {
@@ -80,9 +79,7 @@ export function MissionDrawer() {
     setMissionDrawerOpen,
     quests,
     user,
-    setUser,
-    refreshQuests,
-    triggerReward,
+    triggerMission,
     showToast,
     setUploadModalOpen,
   } = useApp();
@@ -100,16 +97,7 @@ export function MissionDrawer() {
   const handleDirectClaim = async (questKey: 'daily_checkin' | 'focus_sprint') => {
     setBusyKey(questKey);
     try {
-      const res = await apiRequest<{ user: UserProfile; reward: RewardEvent }>('/api/quests/trigger', {
-        method: 'POST',
-        body: JSON.stringify({ questKey }),
-      });
-      setUser(res.user);
-      triggerReward(
-        res.reward,
-        questKey === 'daily_checkin' ? 'Bonus Kehadiran Diklaim!' : 'Sesi Fokus Tuntas!'
-      );
-      await refreshQuests();
+      await triggerMission(questKey);
     } catch (err: any) {
       showToast('Tidak dapat memproses misi', err.message, 'error');
     } finally {

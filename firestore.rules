@@ -1,0 +1,256 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalNullableString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['id', 'name', 'email', 'xp', 'coins', 'streakCount', 'lastActiveDate', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'email', 'xp', 'coins', 'streakCount', 'lastActiveDate',
+          'equippedHat', 'equippedGlasses', 'equippedBackground', 'createdAt', 'updatedAt'
+        ])
+        && data.id == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.xp is int && data.xp >= 0 && data.xp <= 10000000
+        && data.coins is int && data.coins >= 0 && data.coins <= 10000000
+        && data.streakCount is int && data.streakCount >= 0 && data.streakCount <= 36500
+        && data.lastActiveDate is string && data.lastActiveDate.size() >= 8 && data.lastActiveDate.size() <= 20
+        && (!('equippedHat' in data) || isOptionalNullableString(data.equippedHat, 64))
+        && (!('equippedGlasses' in data) || isOptionalNullableString(data.equippedGlasses, 64))
+        && (!('equippedBackground' in data) || isOptionalNullableString(data.equippedBackground, 64))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFolder(data, userId, folderId) {
+      return data.keys().hasAll(['id', 'name', 'color', 'userId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'color', 'userId', 'createdAt'])
+        && data.id == folderId
+        && data.userId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9A-Fa-f]{6}$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFileItem(data, userId, fileId) {
+      return data.keys().hasAll([
+          'id', 'title', 'fileUrl', 'fileType', 'fileSize',
+          'status', 'notes', 'contentText', 'userId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'fileUrl', 'fileType', 'fileSize',
+          'status', 'notes', 'contentText', 'folderId', 'userId', 'createdAt', 'updatedAt'
+        ])
+        && data.id == fileId
+        && data.userId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.fileUrl is string && data.fileUrl.size() >= 1 && data.fileUrl.size() <= 500
+        && data.fileType is string && data.fileType.size() >= 1 && data.fileType.size() <= 20
+        && data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 52428800
+        && data.status in ['UNREAD', 'IN_PROGRESS', 'COMPLETED']
+        && data.notes is string && data.notes.size() <= 50000
+        && data.contentText is string && data.contentText.size() <= 50000
+        && (!('folderId' in data) || isOptionalNullableString(data.folderId, 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyQuest(data, userId, questId) {
+      return data.keys().hasAll([
+          'id', 'title', 'questKey', 'targetCount', 'currentCount',
+          'xpReward', 'coinReward', 'isCompleted', 'date', 'userId'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'questKey', 'targetCount', 'currentCount',
+          'xpReward', 'coinReward', 'isCompleted', 'date', 'userId'
+        ])
+        && data.id == questId
+        && data.userId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.questKey is string && data.questKey.size() >= 1 && data.questKey.size() <= 40
+        && data.targetCount is int && data.targetCount >= 1 && data.targetCount <= 100
+        && data.currentCount is int && data.currentCount >= 0 && data.currentCount <= data.targetCount
+        && data.xpReward is int && data.xpReward >= 0 && data.xpReward <= 1000
+        && data.coinReward is int && data.coinReward >= 0 && data.coinReward <= 1000
+        && data.isCompleted is bool
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 20;
+    }
+
+    function isValidInventoryItem(data, userId, itemId) {
+      return data.keys().hasAll(['id', 'userId', 'shopItemId', 'purchasedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'shopItemId', 'purchasedAt'])
+        && data.id == itemId
+        && data.userId == userId
+        && data.shopItemId is string && data.shopItemId.size() >= 1 && data.shopItemId.size() <= 128
+        && data.purchasedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll(['id', 'name', 'xp', 'level', 'streakCount', 'completedFiles', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'xp', 'level', 'streakCount', 'completedFiles',
+          'equippedHat', 'equippedGlasses', 'equippedBackground', 'updatedAt'
+        ])
+        && data.id == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.xp is int && data.xp >= 0 && data.xp <= 10000000
+        && data.level is int && data.level >= 1 && data.level <= 10000
+        && data.streakCount is int && data.streakCount >= 0 && data.streakCount <= 36500
+        && data.completedFiles is int && data.completedFiles >= 0 && data.completedFiles <= 1000000
+        && (!('equippedHat' in data) || isOptionalNullableString(data.equippedHat, 64))
+        && (!('equippedGlasses' in data) || isOptionalNullableString(data.equippedGlasses, 64))
+        && (!('equippedBackground' in data) || isOptionalNullableString(data.equippedBackground, 64))
+        && data.updatedAt is timestamp;
+    }
+
+    // --- COLLECTION RULES ---
+
+    // Private User Profile (PII protected: owner-only read & write)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().id == existing().id
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'xp', 'coins', 'streakCount', 'lastActiveDate',
+          'equippedHat', 'equippedGlasses', 'equippedBackground', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // User Folders
+      match /folders/{folderId} {
+        allow get: if isValidId(userId) && isValidId(folderId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(folderId)
+          && isVerifiedOwner(userId)
+          && isValidFolder(incoming(), userId, folderId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId) && isValidId(folderId)
+          && isVerifiedOwner(userId)
+          && isValidFolder(incoming(), userId, folderId)
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color']);
+        allow delete: if isValidId(userId) && isValidId(folderId) && isVerifiedOwner(userId);
+      }
+
+      // User Study Files & Notes
+      match /files/{fileId} {
+        allow get: if isValidId(userId) && isValidId(fileId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(fileId)
+          && isVerifiedOwner(userId)
+          && isValidFileItem(incoming(), userId, fileId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(fileId)
+          && isVerifiedOwner(userId)
+          && isValidFileItem(incoming(), userId, fileId)
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'status', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['folderId', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']))
+          );
+        allow delete: if isValidId(userId) && isValidId(fileId) && isVerifiedOwner(userId);
+      }
+
+      // User Daily Quests
+      match /dailyQuests/{questId} {
+        allow get: if isValidId(userId) && isValidId(questId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(questId)
+          && isVerifiedOwner(userId)
+          && isValidDailyQuest(incoming(), userId, questId);
+        allow update: if isValidId(userId) && isValidId(questId)
+          && isVerifiedOwner(userId)
+          && isValidDailyQuest(incoming(), userId, questId)
+          && existing().isCompleted == false
+          && incoming().questKey == existing().questKey
+          && incoming().date == existing().date
+          && incoming().diff(existing()).affectedKeys().hasOnly(['currentCount', 'isCompleted']);
+        allow delete: if isValidId(userId) && isValidId(questId) && isVerifiedOwner(userId);
+      }
+
+      // User Wardrobe Inventory
+      match /inventory/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(itemId)
+          && isVerifiedOwner(userId)
+          && isValidInventoryItem(incoming(), userId, itemId)
+          && incoming().purchasedAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // Public Non-PII Leaderboard
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.xp is int;
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'xp', 'level', 'streakCount', 'completedFiles',
+          'equippedHat', 'equippedGlasses', 'equippedBackground', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}

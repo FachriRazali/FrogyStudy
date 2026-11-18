@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Flame,
@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Circle,
   Clock,
-  FileText,
   Folder,
   ArrowRight,
   UploadCloud,
@@ -17,11 +16,12 @@ import {
   RotateCcw,
   Timer,
   Sparkles,
+  Cloud,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { apiRequest, formatRelativeDate } from '../lib/api';
+import { formatRelativeDate } from '../lib/api';
 import { useApp } from '../context/AppContext';
-import { DashboardPayload, RewardEvent, StudyFile, UserProfile } from '../types';
+import { FrogyMood, StudyFile } from '../types';
 import { FrogyMascot } from '../components/FrogyMascot';
 
 const FROGY_TIPS = [
@@ -81,16 +81,20 @@ function StatusLabel({ status }: { status: StudyFile['status'] }) {
 
 export function DashboardPage() {
   const {
-    syncTick,
-    setUser,
-    triggerReward,
+    user,
+    quests,
+    folders,
+    files,
+    loadingUser,
+    isFirebaseMode,
+    setAuthModalOpen,
     setUploadModalOpen,
     setMissionDrawerOpen,
     showToast,
-    refreshQuests,
+    toggleFileComplete,
+    triggerMission,
   } = useApp();
-  const [data, setData] = useState<DashboardPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+
   const [completingId, setCompletingId] = useState<string | null>(null);
   const [tipIndex, setTipIndex] = useState<number | null>(null);
   const [searchParams] = useSearchParams();
@@ -101,22 +105,6 @@ export function DashboardPage() {
   const [secondsLeft, setSecondsLeft] = useState(15 * 60);
   const [timerRunning, setTimerRunning] = useState(false);
   const [claimingFocus, setClaimingFocus] = useState(false);
-
-  const loadDashboard = useCallback(async () => {
-    try {
-      const payload = await apiRequest<DashboardPayload>('/api/dashboard');
-      setData(payload);
-      setUser(payload.user);
-    } catch {
-      // ignore transient error
-    } finally {
-      setLoading(false);
-    }
-  }, [setUser]);
-
-  useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard, syncTick]);
 
   // Auto-start focus timer if routed from Mission Drawer
   useEffect(() => {
@@ -148,16 +136,9 @@ export function DashboardPage() {
   const handleCompleteFocusSprint = async () => {
     setClaimingFocus(true);
     try {
-      const res = await apiRequest<{ user: UserProfile; reward: RewardEvent }>('/api/quests/trigger', {
-        method: 'POST',
-        body: JSON.stringify({ questKey: 'focus_sprint' }),
-      });
-      setUser(res.user);
-      triggerReward(res.reward, 'Sesi Fokus Belajar Selesai!');
+      await triggerMission('focus_sprint');
       setTimerRunning(false);
       setSecondsLeft(presetMinutes * 60);
-      await loadDashboard();
-      await refreshQuests();
     } catch (err: any) {
       showToast('Sesi fokus sudah diklaim hari ini', err.message, 'sage');
     } finally {
@@ -169,19 +150,7 @@ export function DashboardPage() {
     if (file.status === 'COMPLETED' || completingId) return;
     setCompletingId(file.id);
     try {
-      const res = await apiRequest<{
-        file: StudyFile;
-        user: UserProfile;
-        reward: RewardEvent | null;
-      }>(`/api/files/${file.id}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: 'COMPLETED' }),
-      });
-      setUser(res.user);
-      if (res.reward) {
-        triggerReward(res.reward, `"${file.title}" Selesai!`);
-      }
-      await loadDashboard();
+      await toggleFileComplete(file);
     } catch (err: any) {
       showToast('Gagal memperbarui status', err.message, 'error');
     } finally {
@@ -189,7 +158,45 @@ export function DashboardPage() {
     }
   };
 
-  if (loading || !data) {
+  const derived = useMemo(() => {
+    const mainGoalQuest = quests.find((q) => q.questKey === 'complete_file');
+    const targetToday = mainGoalQuest?.targetCount ?? 2;
+    const completedToday = mainGoalQuest?.currentCount ?? 0;
+    const goalPercent = Math.min(100, Math.round((completedToday / targetToday) * 100));
+
+    const completedFiles = files.filter((f) => f.status === 'COMPLETED').length;
+    const inProgressFiles = files.filter((f) => f.status === 'IN_PROGRESS').length;
+    const recentFiles = files.slice(0, 6);
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    let frogyMood: FrogyMood = 'happy';
+    let frogyMessage = 'Yuk lanjutkan 1 materi hari ini agar streak belajarmu terus menyala!';
+    if (goalPercent >= 100) {
+      frogyMood = 'celebrating';
+      frogyMessage = 'Luar biasa! Target belajar hari ini sudah tuntas. Frogy bangga padamu!';
+    } else if (user && user.lastActiveDate !== todayStr && user.streakCount > 0) {
+      frogyMood = 'reminder';
+      frogyMessage = `Streak ${user.streakCount} harimu menunggu! Selesaikan 1 materi hari ini agar tidak padam.`;
+    } else if (inProgressFiles > 0) {
+      frogyMood = 'studying';
+      frogyMessage = 'Kamu punya materi yang sedang dipelajari. Buka Mode Viewer atau selesaikan sekarang!';
+    }
+
+    return {
+      dailyGoal: { completedToday, targetToday, percent: goalPercent },
+      stats: {
+        totalFiles: files.length,
+        completedFiles,
+        inProgressFiles,
+        totalFolders: folders.length,
+      },
+      recentFiles,
+      frogyMood,
+      frogyMessage,
+    };
+  }, [quests, files, folders, user]);
+
+  if (loadingUser || !user) {
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 animate-pulse">
         <div className="lg:col-span-8 h-72 rounded-3xl bg-[#EAE6DE] dark:bg-[#26221F]" />
@@ -199,16 +206,35 @@ export function DashboardPage() {
     );
   }
 
-  const { user, frogyMood, frogyMessage, dailyGoal, dailyQuests, recentFiles, folders, stats } = data;
+  const { dailyGoal, stats, recentFiles, frogyMood, frogyMessage } = derived;
   const nextStudyFile = recentFiles.find((f) => f.status !== 'COMPLETED') || recentFiles[0];
   const xpPercent = Math.min(100, Math.round((user.xpInCurrentLevel / user.xpForNextLevel) * 100));
-  const focusQuestDone = dailyQuests.find((q) => q.questKey === 'focus_sprint')?.isCompleted;
+  const focusQuestDone = quests.find((q) => q.questKey === 'focus_sprint')?.isCompleted;
 
   const minsDisplay = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const secsDisplay = String(secondsLeft % 60).padStart(2, '0');
 
   return (
     <div className="space-y-6">
+      {/* Subtle Non-Blocking Firebase Sync Prompt when in Preview Mode */}
+      {!isFirebaseMode && (
+        <div className="rounded-2xl border border-[#839174]/35 bg-[#EEF4EE]/90 dark:bg-[#222B23] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#2E3B25] dark:text-[#DCE6D1]">
+            <Cloud className="w-4 h-4 text-[#3E7B58] dark:text-[#86CFA4] shrink-0" />
+            <span>
+              Masuk dengan Google agar seluruh materi, catatan, XP, dan koin tersimpan permanen di Cloud Firestore.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAuthModalOpen(true)}
+            className="px-3.5 py-1.5 rounded-xl bg-[#3E7B58] hover:bg-[#316346] text-white text-xs font-semibold whitespace-nowrap self-start sm:self-center cursor-pointer"
+          >
+            Hubungkan Google Firebase
+          </button>
+        </div>
+      )}
+
       {/* Row 1: Niche Pond Sanctuary Hero + Interactive Focus Sprint Desk */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Dominant Hero: Illustrated Botanical Pond Stage */}
@@ -282,7 +308,7 @@ export function DashboardPage() {
                 >
                   <Target className="w-4 h-4 text-[#FF4081]" />
                   <span>
-                    Misi Harian ({dailyQuests.filter((q) => q.isCompleted).length}/{dailyQuests.length})
+                    Misi Harian ({quests.filter((q) => q.isCompleted).length}/{quests.length})
                   </span>
                 </button>
               </div>
@@ -573,12 +599,12 @@ export function DashboardPage() {
               onClick={() => setMissionDrawerOpen(true)}
               className="text-xs font-semibold text-[#FF4081] hover:underline cursor-pointer whitespace-nowrap"
             >
-              Lihat Semua ({dailyQuests.length})
+              Lihat Semua ({quests.length})
             </button>
           </div>
 
           <div className="space-y-3">
-            {dailyQuests.slice(0, 4).map((quest) => {
+            {quests.slice(0, 4).map((quest) => {
               const pct = Math.min(100, Math.round((quest.currentCount / quest.targetCount) * 100));
               return (
                 <div

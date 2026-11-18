@@ -2,12 +2,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, UploadCloud, FileText, Check } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
-import { apiRequest, formatFileSize } from '../lib/api';
-import { FolderItem, RewardEvent, StudyFile, UserProfile } from '../types';
+import { formatFileSize } from '../lib/api';
 
 export function UploadModal() {
-  const { uploadModalOpen, setUploadModalOpen, setUser, triggerReward, showToast } = useApp();
-  const [folders, setFolders] = useState<FolderItem[]>([]);
+  const { uploadModalOpen, setUploadModalOpen, folders, uploadStudyFile } = useApp();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
   const [folderId, setFolderId] = useState<string>('');
@@ -17,16 +15,10 @@ export function UploadModal() {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!uploadModalOpen) return;
-    apiRequest<{ folders: FolderItem[] }>('/api/folders')
-      .then((res) => {
-        setFolders(res.folders);
-        if (res.folders.length > 0 && !folderId) {
-          setFolderId(res.folders[0].id);
-        }
-      })
-      .catch(() => {});
-  }, [uploadModalOpen]);
+    if (uploadModalOpen && folders.length > 0 && !folderId) {
+      setFolderId(folders[0].id);
+    }
+  }, [uploadModalOpen, folders, folderId]);
 
   const pickFile = (file: File) => {
     setSelectedFile(file);
@@ -54,27 +46,7 @@ export function UploadModal() {
     setUploading(true);
     setError('');
     try {
-      const formData = new FormData();
-      formData.append('file', selectedFile);
-      formData.append('title', title.trim() || selectedFile.name);
-      if (folderId) formData.append('folderId', folderId);
-
-      const res = await apiRequest<{
-        file: StudyFile;
-        user: UserProfile;
-        reward: RewardEvent | null;
-      }>('/api/files/upload', {
-        method: 'POST',
-        body: formData,
-      });
-
-      setUser(res.user);
-      if (res.reward) {
-        triggerReward(res.reward, 'File Terunggah & Misi Harian Selesai!');
-      } else {
-        showToast('Materi berhasil diunggah', `${res.file.title} tersimpan di Study Drive`, 'sage');
-      }
-
+      await uploadStudyFile(selectedFile, title.trim() || selectedFile.name, folderId || null);
       setSelectedFile(null);
       setTitle('');
       setUploadModalOpen(false);
@@ -123,7 +95,6 @@ export function UploadModal() {
             </div>
 
             <form onSubmit={handleUpload} className="space-y-4">
-              {/* Drag & Drop Dropzone */}
               <div
                 onDragOver={(e) => {
                   e.preventDefault();

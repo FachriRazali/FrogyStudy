@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Folder,
@@ -17,9 +17,9 @@ import {
   FilePlus2,
   X,
 } from 'lucide-react';
-import { apiRequest, formatFileSize, formatRelativeDate } from '../lib/api';
+import { formatFileSize, formatRelativeDate } from '../lib/api';
 import { useApp } from '../context/AppContext';
-import { FileStatus, FolderItem, RewardEvent, StudyFile, UserProfile } from '../types';
+import { FileStatus, FolderItem, StudyFile } from '../types';
 
 const FOLDER_COLORS = ['#3E7B58', '#2B8A9E', '#FF4081', '#E59524', '#7C5CBF'];
 
@@ -60,14 +60,24 @@ function getFileVisualStyle(fileType: string) {
 }
 
 export function DrivePage() {
-  const { syncTick, setUser, triggerReward, showToast } = useApp();
+  const {
+    folders,
+    files: allFiles,
+    loadingUser,
+    showToast,
+    createFolder,
+    deleteFolder,
+    uploadStudyFile,
+    createQuickNote,
+    moveFileFolder,
+    toggleFileComplete,
+    deleteStudyFile,
+  } = useApp();
+
   const [searchParams, setSearchParams] = useSearchParams();
   const activeFolderId = searchParams.get('folder') || 'all';
   const navigate = useNavigate();
 
-  const [folders, setFolders] = useState<FolderItem[]>([]);
-  const [files, setFiles] = useState<StudyFile[]>([]);
-  const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'ALL' | FileStatus>('ALL');
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -89,29 +99,18 @@ export function DrivePage() {
   const [busyFileId, setBusyFileId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const loadData = useCallback(async () => {
-    try {
-      const qs = new URLSearchParams();
-      if (activeFolderId !== 'all') qs.set('folderId', activeFolderId);
-      if (statusFilter !== 'ALL') qs.set('status', statusFilter);
-      if (search.trim()) qs.set('q', search.trim());
-
-      const [folderRes, fileRes] = await Promise.all([
-        apiRequest<{ folders: FolderItem[] }>('/api/folders'),
-        apiRequest<{ files: StudyFile[] }>(`/api/files?${qs.toString()}`),
-      ]);
-      setFolders(folderRes.folders);
-      setFiles(fileRes.files);
-    } catch {
-      // keep existing state
-    } finally {
-      setLoading(false);
-    }
-  }, [activeFolderId, statusFilter, search]);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData, syncTick]);
+  const files = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allFiles.filter((file) => {
+      if (activeFolderId !== 'all' && file.folderId !== activeFolderId) return false;
+      if (statusFilter !== 'ALL' && file.status !== statusFilter) return false;
+      if (q) {
+        const hay = `${file.title} ${file.fileType} ${file.folderName || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allFiles, activeFolderId, statusFilter, search]);
 
   const selectFolder = (id: string) => {
     if (id === 'all') {
@@ -126,23 +125,9 @@ export function DrivePage() {
     e.preventDefault();
     if (!newFolderName.trim()) return;
     try {
-      const res = await apiRequest<{
-        folder: FolderItem;
-        user: UserProfile;
-        reward: RewardEvent | null;
-      }>('/api/folders', {
-        method: 'POST',
-        body: JSON.stringify({ name: newFolderName.trim(), color: newFolderColor }),
-      });
+      await createFolder(newFolderName.trim(), newFolderColor);
       setNewFolderName('');
       setAddingFolder(false);
-      if (res.user) setUser(res.user);
-      if (res.reward) {
-        triggerReward(res.reward, 'Folder Baru & Misi Tuntas!');
-      } else {
-        showToast('Folder mata kuliah ditambahkan', res.folder.name, 'sage');
-      }
-      await loadData();
     } catch (err: any) {
       showToast('Gagal membuat folder', err.message, 'error');
     }
@@ -151,10 +136,8 @@ export function DrivePage() {
   const handleDeleteFolder = async (folder: FolderItem, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      await apiRequest(`/api/folders/${folder.id}`, { method: 'DELETE' });
+      await deleteFolder(folder);
       if (activeFolderId === folder.id) selectFolder('all');
-      showToast(`Folder "${folder.name}" dihapus`, 'File di dalamnya tetap tersimpan di Semua Materi', 'sage');
-      await loadData();
     } catch (err: any) {
       showToast('Gagal menghapus folder', err.message, 'error');
     }
@@ -164,37 +147,11 @@ export function DrivePage() {
     if (!fileList || fileList.length === 0) return;
     setUploading(true);
     try {
-      let lastReward: RewardEvent | null = null;
+      const targetFolderId = activeFolderId !== 'all' ? activeFolderId : null;
       for (let i = 0; i < fileList.length; i++) {
         const file = fileList[i];
-        const formData = new FormData();
-        formData.append('file', file);
-        formData.append('title', file.name.replace(/\.[^/.]+$/, ''));
-        if (activeFolderId !== 'all') {
-          formData.append('folderId', activeFolderId);
-        }
-        const res = await apiRequest<{
-          file: StudyFile;
-          user: UserProfile;
-          reward: RewardEvent | null;
-        }>('/api/files/upload', {
-          method: 'POST',
-          body: formData,
-        });
-        setUser(res.user);
-        if (res.reward) lastReward = res.reward;
+        await uploadStudyFile(file, file.name.replace(/\.[^/.]+$/, ''), targetFolderId);
       }
-
-      if (lastReward) {
-        triggerReward(lastReward, 'Unggahan Berhasil & Misi Tuntas!');
-      } else {
-        showToast(
-          `${fileList.length} file berhasil diunggah`,
-          'Tersimpan di Study Drive dan siap dipelajari',
-          'sage'
-        );
-      }
-      await loadData();
     } catch (err: any) {
       showToast('Gagal mengunggah file', err.message, 'error');
     } finally {
@@ -208,28 +165,17 @@ export function DrivePage() {
     if (!noteTitle.trim()) return;
     setSavingNote(true);
     try {
-      const res = await apiRequest<{
-        file: StudyFile;
-        user: UserProfile;
-        reward: RewardEvent | null;
-      }>('/api/files/note', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: noteTitle.trim(),
-          content: noteContent.trim(),
-          folderId: activeFolderId !== 'all' ? activeFolderId : null,
-        }),
-      });
-      setUser(res.user);
-      if (res.reward) {
-        triggerReward(res.reward, 'Catatan Baru & Misi Tuntas!');
-      } else {
-        showToast('Catatan baru dibuat!', 'Membuka Mode Belajar...', 'sage');
-      }
+      const created = await createQuickNote(
+        noteTitle.trim(),
+        noteContent.trim(),
+        activeFolderId !== 'all' ? activeFolderId : null
+      );
       setCreatingNote(false);
       setNoteTitle('');
       setNoteContent('');
-      navigate(`/viewer/${res.file.id}`);
+      if (created) {
+        navigate(`/viewer/${created.id}`);
+      }
     } catch (err: any) {
       showToast('Gagal membuat catatan', err.message, 'error');
     } finally {
@@ -239,36 +185,16 @@ export function DrivePage() {
 
   const handleMoveFolder = async (fileId: string, nextFolderId: string) => {
     try {
-      await apiRequest(`/api/files/${fileId}/folder`, {
-        method: 'PATCH',
-        body: JSON.stringify({ folderId: nextFolderId || null }),
-      });
-      showToast('File dipindahkan ke folder baru', undefined, 'sage');
-      await loadData();
+      await moveFileFolder(fileId, nextFolderId || null);
     } catch (err: any) {
       showToast('Gagal memindahkan file', err.message, 'error');
     }
   };
 
   const handleToggleComplete = async (file: StudyFile) => {
-    const nextStatus: FileStatus = file.status === 'COMPLETED' ? 'IN_PROGRESS' : 'COMPLETED';
     setBusyFileId(file.id);
     try {
-      const res = await apiRequest<{
-        file: StudyFile;
-        user: UserProfile;
-        reward: RewardEvent | null;
-      }>(`/api/files/${file.id}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      setUser(res.user);
-      if (res.reward) {
-        triggerReward(res.reward, `"${file.title}" Selesai!`);
-      } else {
-        showToast('Status materi diperbarui', `${file.title} → Sedang diproses`, 'sage');
-      }
-      await loadData();
+      await toggleFileComplete(file);
     } catch (err: any) {
       showToast('Gagal memperbarui status', err.message, 'error');
     } finally {
@@ -279,9 +205,7 @@ export function DrivePage() {
   const handleDeleteFile = async (file: StudyFile) => {
     setBusyFileId(file.id);
     try {
-      await apiRequest(`/api/files/${file.id}`, { method: 'DELETE' });
-      showToast(`"${file.title}" dihapus dari Drive`, undefined, 'sage');
-      await loadData();
+      await deleteStudyFile(file);
     } catch (err: any) {
       showToast('Gagal menghapus file', err.message, 'error');
     } finally {
@@ -366,7 +290,7 @@ export function DrivePage() {
                 <Folder className="w-4 h-4" />
               </span>
               <span className="font-mono text-xs font-bold tabular-nums text-[#6B655D] dark:text-[#A39B91]">
-                {folders.reduce((s, f) => s + f.fileCount, 0)} file
+                {allFiles.length} file
               </span>
             </div>
             <p className="mt-2.5 text-sm font-bold text-[#1F1D1A] dark:text-[#F4F1EC] truncate">
@@ -615,7 +539,7 @@ export function DrivePage() {
       </div>
 
       {/* Section 4: Colorful File Collection */}
-      {loading ? (
+      {loadingUser ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 animate-pulse">
           {[1, 2, 3, 4, 5, 6].map((n) => (
             <div key={n} className="h-52 rounded-2xl bg-[#EAE6DE] dark:bg-[#26221F]" />

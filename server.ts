@@ -498,6 +498,30 @@ async function startServer() {
     });
   });
 
+  // Binary-only upload endpoint for Firebase Firestore mode (stores binary in /public/uploads)
+  app.post('/api/files/upload-binary', upload.single('file'), (req, res) => {
+    const uploaded = req.file;
+    if (!uploaded) {
+      return res.status(400).json({ error: 'Silakan pilih file untuk diunggah.' });
+    }
+    const fileType = inferFileType(uploaded.originalname, uploaded.mimetype);
+    let contentText = '';
+    if (fileType === 'TXT' || fileType === 'MD') {
+      try {
+        contentText = fs.readFileSync(uploaded.path, 'utf8').slice(0, 20000);
+      } catch {
+        contentText = '';
+      }
+    }
+    res.status(201).json({
+      fileUrl: `/uploads/${uploaded.filename}`,
+      fileType,
+      fileSize: uploaded.size,
+      contentText,
+      originalName: path.basename(uploaded.originalname, path.extname(uploaded.originalname)),
+    });
+  });
+
   // Quick-create Markdown study note directly in Study Drive
   app.post('/api/files/note', attachUser, (req: AuthedRequest, res) => {
     const userId = req.userId!;

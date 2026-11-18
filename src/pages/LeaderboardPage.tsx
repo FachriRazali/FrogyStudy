@@ -1,29 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React from 'react';
 import { Flame, Trophy, BookCheck } from 'lucide-react';
-import { apiRequest } from '../lib/api';
 import { useApp } from '../context/AppContext';
-import { LeaderboardEntry } from '../types';
 import { FrogyMascot } from '../components/FrogyMascot';
 
 export function LeaderboardPage() {
-  const { syncTick } = useApp();
-  const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const loadLeaderboard = useCallback(async () => {
-    try {
-      const res = await apiRequest<{ entries: LeaderboardEntry[] }>('/api/leaderboard');
-      setEntries(res.entries);
-    } catch {
-      // ignore
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadLeaderboard();
-  }, [loadLeaderboard, syncTick]);
+  const { leaderboard: entries, loadingUser: loading } = useApp();
 
   const topThree = entries.slice(0, 3);
   const myEntry = entries.find((e) => e.isCurrentUser);
