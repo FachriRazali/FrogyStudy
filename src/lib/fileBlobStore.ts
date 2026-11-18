@@ -16,7 +16,7 @@ const IDB_VERSION = 1;
 const BLOB_STORE = 'file_blobs';
 const WORKSPACE_STORE = 'file_workspaces';
 const CHUNK_CHAR_LIMIT = 450_000;
-const MAX_CHUNKS = 20; // ~6.7 MB raw binary safely inside Firestore limits
+const MAX_CHUNKS = 30; // ~10 MB raw binary safely inside Firestore rules & payload limits
 
 export interface StoredFileBinary {
   buffer: ArrayBuffer;

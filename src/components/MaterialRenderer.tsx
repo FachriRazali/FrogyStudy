@@ -4,6 +4,7 @@ import {
   Bold,
   ChevronLeft,
   ChevronRight,
+  Eye,
   FilePlus,
   FileText,
   Heading1,
@@ -25,7 +26,10 @@ import {
   ParsedPptxSlide,
   parsePptxBuffer,
   renderDocxToHtml,
+  renderDocxVisualPreview,
   renderPdfPageToCanvas,
+  VisualSlideElement,
+  VisualTextParagraph,
 } from '../lib/documentRenderers';
 import { loadStudyFileBinary } from '../lib/fileBlobStore';
 import {
@@ -330,7 +334,7 @@ function PdfSinglePageView({
     (async () => {
       if (!canvasRef.current) return;
       try {
-        const dims = await renderPdfPageToCanvas(pdfDoc, pageNumber, canvasRef.current, 740);
+        const dims = await renderPdfPageToCanvas(pdfDoc, pageNumber, canvasRef.current, 860);
         if (!cancelled && dims.width > 0 && dims.height > 0) {
           setAspectRatio(dims.width / dims.height);
         }
@@ -363,18 +367,20 @@ function PdfSinglePageView({
     >
       <canvas ref={canvasRef} className="w-full h-full block rounded-xl overflow-hidden" />
       {!pdfTextMode && (
-        <div className="absolute inset-0 rounded-xl overflow-hidden">
-          <InkCanvas
-            strokes={overlayPage.strokes}
-            onChangeStrokes={onUpdateStrokes}
-            tool={tool}
-            color={color}
-            strokeWidth={strokeWidth}
-            ipadMode={ipadMode}
-            applePencilOnly={applePencilOnly}
-            transparent
-            onActivateCanvas={onActivate}
-          />
+        <div className="absolute inset-0 rounded-xl overflow-hidden pointer-events-none">
+          <div className={`w-full h-full ${tool !== 'cursor' ? 'pointer-events-auto' : 'pointer-events-none'}`}>
+            <InkCanvas
+              strokes={overlayPage.strokes}
+              onChangeStrokes={onUpdateStrokes}
+              tool={tool}
+              color={color}
+              strokeWidth={strokeWidth}
+              ipadMode={ipadMode}
+              applePencilOnly={applePencilOnly}
+              transparent
+              onActivateCanvas={onActivate}
+            />
+          </div>
         </div>
       )}
       <PdfTextBoxesOverlay
@@ -494,6 +500,383 @@ function InsertedBlankPdfPage({
   );
 }
 
+function SlideParagraphsBlock({
+  paragraphs,
+  slideWidthPt,
+}: {
+  paragraphs: VisualTextParagraph[];
+  slideWidthPt: number;
+}) {
+  return (
+    <div className="w-full space-y-[0.35cqw]">
+      {paragraphs.map((p, pIdx) => (
+        <div
+          key={pIdx}
+          style={{
+            textAlign: p.align,
+          }}
+          className="leading-[1.24] break-words whitespace-pre-wrap"
+        >
+          {p.bullet && (
+            <span
+              className="mr-[0.6cqw] inline-block font-bold"
+              style={{
+                fontSize: `${((p.runs[0]?.fontSizePt || 16) / slideWidthPt) * 100}cqw`,
+                color: p.runs[0]?.color || '#1F1D1A',
+              }}
+            >
+              {p.bullet}
+            </span>
+          )}
+          {p.runs.map((r, rIdx) => (
+            <span
+              key={rIdx}
+              style={{
+                fontSize: `${Math.max(0.95, ((r.fontSizePt || 16) / slideWidthPt) * 100)}cqw`,
+                fontWeight: r.bold ? 700 : 400,
+                fontStyle: r.italic ? 'italic' : 'normal',
+                textDecoration: r.underline ? 'underline' : 'none',
+                color: r.color || '#1F1D1A',
+                fontFamily: r.fontFamily ? `"${r.fontFamily}", sans-serif` : undefined,
+              }}
+            >
+              {r.text}
+            </span>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function VisualSlideElementView({
+  el,
+  slideWidthPt,
+}: {
+  el: VisualSlideElement;
+  slideWidthPt: number;
+}) {
+  const transforms: string[] = [];
+  if (el.rotationDeg) transforms.push(`rotate(${el.rotationDeg}deg)`);
+  if (el.flipH) transforms.push('scaleX(-1)');
+  if (el.flipV) transforms.push('scaleY(-1)');
+
+  const borderRadius =
+    el.shapeGeom === 'ellipse' ? '9999px' : el.shapeGeom === 'roundRect' ? '1.1cqw' : '0px';
+
+  const baseStyle: React.CSSProperties = {
+    left: `${el.xPct}%`,
+    top: `${el.yPct}%`,
+    width: `${el.wPct}%`,
+    height: `${el.hPct}%`,
+    transform: transforms.length > 0 ? transforms.join(' ') : undefined,
+    opacity: el.opacity ?? 1,
+    borderRadius,
+  };
+
+  if (el.kind === 'image' && el.imageUrl) {
+    const crop = el.crop;
+    const hasCrop = crop && (crop.l > 0.5 || crop.t > 0.5 || crop.r > 0.5 || crop.b > 0.5);
+    return (
+      <div style={baseStyle} className="absolute overflow-hidden pointer-events-none select-none">
+        <img
+          src={el.imageUrl}
+          alt=""
+          draggable={false}
+          style={
+            hasCrop
+              ? {
+                  width: `${100 / Math.max(0.05, 1 - (crop!.l + crop!.r) / 100)}%`,
+                  height: `${100 / Math.max(0.05, 1 - (crop!.t + crop!.b) / 100)}%`,
+                  marginLeft: `-${(crop!.l / Math.max(0.05, 1 - (crop!.l + crop!.r) / 100)) * 100}%`,
+                  marginTop: `-${(crop!.t / Math.max(0.05, 1 - (crop!.t + crop!.b) / 100)) * 100}%`,
+                  objectFit: 'fill',
+                }
+              : undefined
+          }
+          className={hasCrop ? 'block max-w-none' : 'w-full h-full object-fill block'}
+        />
+      </div>
+    );
+  }
+
+  if (el.kind === 'table' && el.tableRows) {
+    return (
+      <div style={baseStyle} className="absolute overflow-hidden pointer-events-none select-none">
+        <table className="w-full h-full border-collapse table-fixed">
+          <tbody>
+            {el.tableRows.map((row, rIdx) => (
+              <tr key={rIdx}>
+                {row.map((cell, cIdx) => (
+                  <td
+                    key={cIdx}
+                    style={{
+                      background: cell.fillCss || 'rgba(255,255,255,0.85)',
+                      border: `1px solid ${cell.borderColor || '#D6D1C8'}`,
+                      padding: '0.45cqw 0.65cqw',
+                      verticalAlign: 'middle',
+                    }}
+                  >
+                    <SlideParagraphsBlock paragraphs={cell.paragraphs} slideWidthPt={slideWidthPt} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  // Shape / TextBox / Image-filled Shape
+  const justify =
+    el.verticalAlign === 'middle'
+      ? 'justify-center'
+      : el.verticalAlign === 'bottom'
+        ? 'justify-end'
+        : 'justify-start';
+
+  return (
+    <div
+      style={{
+        ...baseStyle,
+        background: el.fillCss,
+        backgroundImage: el.imageUrl ? `url("${el.imageUrl}")` : el.fillCss,
+        backgroundSize: el.imageUrl ? 'cover' : undefined,
+        backgroundPosition: el.imageUrl ? 'center' : undefined,
+        border: el.borderColor
+          ? `${Math.max(1, el.borderWidthPx || 1)}px solid ${el.borderColor}`
+          : undefined,
+      }}
+      className={`absolute overflow-hidden flex flex-col ${justify} px-[0.8cqw] py-[0.5cqw] pointer-events-none select-none`}
+    >
+      {el.paragraphs && el.paragraphs.length > 0 && (
+        <SlideParagraphsBlock paragraphs={el.paragraphs} slideWidthPt={slideWidthPt} />
+      )}
+    </div>
+  );
+}
+
+function VisualPptxSlideStage({
+  slide,
+  overlayPage,
+  tool,
+  color,
+  strokeWidth,
+  ipadMode,
+  applePencilOnly,
+  onUpdatePageStrokes,
+  onSetActivePageId,
+}: {
+  slide: ParsedPptxSlide;
+  overlayPage: WorkspacePage;
+  tool: InkTool;
+  color: string;
+  strokeWidth: number;
+  ipadMode: boolean;
+  applePencilOnly: boolean;
+  onUpdatePageStrokes: (page: WorkspacePage, strokes: InkStroke[]) => void;
+  onSetActivePageId: (pageId: string) => void;
+}) {
+  const aspect =
+    slide.slideWidthPt > 0 && slide.slideHeightPt > 0
+      ? slide.slideWidthPt / slide.slideHeightPt
+      : 16 / 9;
+
+  return (
+    <div className="rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] overflow-hidden shadow-xs">
+      <div
+        className="relative w-full overflow-hidden select-none"
+        style={{
+          aspectRatio: String(aspect),
+          containerType: 'inline-size',
+          background: slide.backgroundCss || '#FFFFFF',
+          backgroundImage: slide.backgroundImageUrl
+            ? `url("${slide.backgroundImageUrl}")`
+            : slide.backgroundCss?.includes('gradient')
+              ? slide.backgroundCss
+              : undefined,
+          backgroundSize: 'cover',
+          backgroundPosition: 'center',
+        }}
+      >
+        {/* Full Canva / Google Slides Layered Canvas */}
+        {slide.elements.map((el) => (
+          <VisualSlideElementView
+            key={el.id}
+            el={el}
+            slideWidthPt={slide.slideWidthPt || 960}
+          />
+        ))}
+
+        {/* Persistent InkCanvas Overlay on Top of Visual Slide */}
+        <div
+          className={`absolute inset-0 z-10 ${
+            tool !== 'cursor' ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
+          <InkCanvas
+            strokes={overlayPage.strokes}
+            onChangeStrokes={(s) => onUpdatePageStrokes(overlayPage, s)}
+            tool={tool}
+            color={color}
+            strokeWidth={strokeWidth}
+            ipadMode={ipadMode}
+            applePencilOnly={applePencilOnly}
+            transparent
+            onActivateCanvas={() => onSetActivePageId(overlayPage.id)}
+          />
+        </div>
+
+        <span className="pointer-events-none absolute bottom-2 right-2.5 z-20 px-2 py-0.5 rounded-md bg-black/50 text-white font-mono text-[10px]">
+          Slide {slide.slideNumber}
+        </span>
+      </div>
+
+      {slide.notes && (
+        <div className="px-5 py-2.5 border-t border-[#EFECE5] dark:border-[#312C27] bg-[#FAF9F7] dark:bg-[#1E1B18] text-xs text-[#5C564F] dark:text-[#B4ACA3]">
+          <span className="font-semibold">Catatan Presenter: </span>
+          {slide.notes}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DocxVisualCanvas({
+  fileId,
+  buffer,
+  overlayPage,
+  tool,
+  color,
+  strokeWidth,
+  ipadMode,
+  applePencilOnly,
+  onUpdatePageStrokes,
+  onSetActivePageId,
+}: {
+  fileId: string;
+  buffer: ArrayBuffer;
+  overlayPage: WorkspacePage;
+  tool: InkTool;
+  color: string;
+  strokeWidth: number;
+  ipadMode: boolean;
+  applePencilOnly: boolean;
+  onUpdatePageStrokes: (page: WorkspacePage, strokes: InkStroke[]) => void;
+  onSetActivePageId: (pageId: string) => void;
+}) {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const styleHostRef = useRef<HTMLDivElement | null>(null);
+  const bodyHostRef = useRef<HTMLDivElement | null>(null);
+  const [scale, setScale] = useState(1);
+  const [naturalDims, setNaturalDims] = useState<{ w: number; h: number }>({ w: 794, h: 900 });
+  const [rendering, setRendering] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setRendering(true);
+    (async () => {
+      if (!bodyHostRef.current || !styleHostRef.current) return;
+      try {
+        await renderDocxVisualPreview(buffer, bodyHostRef.current, styleHostRef.current);
+        if (!active || !bodyHostRef.current) return;
+        window.requestAnimationFrame(() => {
+          if (!bodyHostRef.current || !viewportRef.current) return;
+          const firstSection = bodyHostRef.current.querySelector('section.docx-frogy') as HTMLElement | null;
+          const contentW = Math.max(
+            firstSection?.offsetWidth || 0,
+            bodyHostRef.current.scrollWidth || 794
+          );
+          const contentH = Math.max(bodyHostRef.current.scrollHeight || 900, 600);
+          const availW = Math.max(280, viewportRef.current.clientWidth - 4);
+          setNaturalDims({ w: contentW, h: contentH });
+          setScale(Math.min(1, availW / contentW));
+          setRendering(false);
+        });
+      } catch {
+        if (active) setRendering(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [fileId, buffer]);
+
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const recalc = () => {
+      if (!bodyHostRef.current || !viewportRef.current) return;
+      const firstSection = bodyHostRef.current.querySelector('section.docx-frogy') as HTMLElement | null;
+      const contentW = Math.max(
+        firstSection?.offsetWidth || 0,
+        bodyHostRef.current.scrollWidth || naturalDims.w
+      );
+      const contentH = Math.max(bodyHostRef.current.scrollHeight || naturalDims.h, 540);
+      const availW = Math.max(280, viewportRef.current.clientWidth - 4);
+      setNaturalDims({ w: contentW, h: contentH });
+      setScale(Math.min(1, availW / contentW));
+    };
+    const ro = new ResizeObserver(recalc);
+    ro.observe(vp);
+    if (bodyHostRef.current) ro.observe(bodyHostRef.current);
+    return () => ro.disconnect();
+  }, [naturalDims.w, naturalDims.h]);
+
+  const scaledW = Math.round(naturalDims.w * scale);
+  const scaledH = Math.round(naturalDims.h * scale);
+
+  return (
+    <div ref={viewportRef} className="w-full relative flex flex-col items-center">
+      {rendering && (
+        <div className="py-10 flex items-center gap-2 text-xs text-[#6B655D]">
+          <Loader2 className="w-4 h-4 animate-spin text-[#2B8A9E]" />
+          <span>Menyiapkan tata letak & gambar dokumen DOCX...</span>
+        </div>
+      )}
+      <div
+        className="relative mx-auto"
+        style={{
+          width: `${scaledW}px`,
+          height: `${scaledH}px`,
+        }}
+      >
+        <div
+          className="docx-frogy-stage origin-top-left"
+          style={{
+            width: `${naturalDims.w}px`,
+            transform: `scale(${scale})`,
+          }}
+        >
+          <div ref={styleHostRef} />
+          <div ref={bodyHostRef} />
+        </div>
+
+        {/* Full Document Coret-Coret Overlay */}
+        <div
+          className={`absolute inset-0 z-10 ${
+            tool !== 'cursor' ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
+          <InkCanvas
+            strokes={overlayPage.strokes}
+            onChangeStrokes={(s) => onUpdatePageStrokes(overlayPage, s)}
+            tool={tool}
+            color={color}
+            strokeWidth={strokeWidth}
+            ipadMode={ipadMode}
+            applePencilOnly={applePencilOnly}
+            transparent
+            onActivateCanvas={() => onSetActivePageId(overlayPage.id)}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function DocxRichEditor({
   fileId,
   initialHtml,
@@ -606,7 +989,7 @@ function DocxRichEditor({
         onBlur={() => {
           if (editorRef.current) onChangeHtml(editorRef.current.innerHTML);
         }}
-        className="min-h-[500px] p-6 sm:p-8 focus:outline-none text-sm text-[#1F1D1A] dark:text-[#ECE7DF] [&_h1]:font-display [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-3 [&_h2]:font-display [&_h2]:text-base [&_h2]:font-bold [&_h2]:mt-5 [&_h2]:mb-2 [&_p]:mb-2.5 [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:ml-5 [&_ul]:mb-3 [&_ol]:list-decimal [&_ol]:ml-5 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-[#E6E2DA] [&_td]:p-2 [&_th]:border [&_th]:border-[#E6E2DA] [&_th]:p-2"
+        className="min-h-[500px] p-6 sm:p-8 focus:outline-none text-sm text-[#1F1D1A] dark:text-[#ECE7DF] [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-lg [&_h1]:font-display [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-3 [&_h2]:font-display [&_h2]:text-base [&_h2]:font-bold [&_h2]:mt-5 [&_h2]:mb-2 [&_p]:mb-2.5 [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:ml-5 [&_ul]:mb-3 [&_ol]:list-decimal [&_ol]:ml-5 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-[#E6E2DA] [&_td]:p-2 [&_th]:border [&_th]:border-[#E6E2DA] [&_th]:p-2"
       />
     </div>
   );
@@ -640,8 +1023,11 @@ export function MaterialRenderer({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [pdfPageCount, setPdfPageCount] = useState(0);
+  const [docxBuffer, setDocxBuffer] = useState<ArrayBuffer | null>(null);
   const [docxHtml, setDocxHtml] = useState<string | null>(null);
+  const [docxViewMode, setDocxViewMode] = useState<'original' | 'edited'>('original');
   const [pptxSlides, setPptxSlides] = useState<ParsedPptxSlide[]>([]);
+  const [pptxViewMode, setPptxViewMode] = useState<'visual' | 'edited'>('visual');
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [pptxLayout, setPptxLayout] = useState<'deck' | 'scroll'>('deck');
   const [imageUrl, setImageUrl] = useState<string | null>(null);
@@ -657,8 +1043,11 @@ export function MaterialRenderer({
     setErrorMsg(null);
     setPdfDoc(null);
     setPdfPageCount(0);
+    setDocxBuffer(null);
     setDocxHtml(null);
+    setDocxViewMode('original');
     setPptxSlides([]);
+    setPptxViewMode('visual');
     setActiveSlideIdx(0);
     setImageUrl(null);
     setRawTextFallback(null);
@@ -690,6 +1079,7 @@ export function MaterialRenderer({
           setPdfPageCount(doc.numPages);
           onBinaryLoaded?.(bin.buffer, doc.numPages);
         } else if (file.fileType === 'DOCX') {
+          setDocxBuffer(bin.buffer);
           const html = await renderDocxToHtml(bin.buffer);
           if (!active) return;
           setDocxHtml(html);
@@ -697,9 +1087,21 @@ export function MaterialRenderer({
         } else if (file.fileType === 'PPTX') {
           const slides = await parsePptxBuffer(bin.buffer);
           if (!active) return;
-          slides.forEach((s) => createdSlideImageUrls.push(...s.images));
+          slides.forEach((s) => {
+            s.images.forEach((u) => {
+              if (!createdSlideImageUrls.includes(u)) createdSlideImageUrls.push(u);
+            });
+          });
           setPptxSlides(slides);
-          onPptxReady?.(slides);
+          onPptxReady?.(
+            slides.map((s) => ({
+              slideNumber: s.slideNumber,
+              title: s.title,
+              paragraphs: s.paragraphs,
+              notes: s.notes,
+              images: s.images,
+            }))
+          );
         } else if (file.fileType === 'IMAGE') {
           const url = URL.createObjectURL(new Blob([bin.buffer], { type: bin.mimeType }));
           createdObjectUrl = url;
@@ -724,6 +1126,14 @@ export function MaterialRenderer({
     };
   }, [file.id, file.fileType, file.fileUrl, uid]);
 
+  // Switch automatically to edited preview when user toggles edit mode off after editing
+  useEffect(() => {
+    if (isEditingMaterial) {
+      if (file.fileType === 'DOCX') setDocxViewMode('edited');
+      if (file.fileType === 'PPTX') setPptxViewMode('edited');
+    }
+  }, [isEditingMaterial, file.fileType]);
+
   const effectiveDocxHtml = useMemo(() => {
     if (materialEdit?.kind === 'docx' && materialEdit.docxHtml) {
       return materialEdit.docxHtml;
@@ -738,7 +1148,13 @@ export function MaterialRenderer({
         images: s.images?.length ? s.images : pptxSlides[idx]?.images || [],
       }));
     }
-    return pptxSlides;
+    return pptxSlides.map((s) => ({
+      slideNumber: s.slideNumber,
+      title: s.title,
+      paragraphs: s.paragraphs,
+      notes: s.notes,
+      images: s.images,
+    }));
   }, [materialEdit, pptxSlides]);
 
   const pdfTextBoxes = useMemo<PdfTextBox[]>(() => {
@@ -799,7 +1215,7 @@ export function MaterialRenderer({
     onUpdateMaterialEdit({ kind: 'pdf', pdfTextBoxes: nextBoxes });
   };
 
-  // MD / TXT Direct Viewer + Material Editor
+  // MD / TXT Direct Viewer + Material Editor (Ink always mounted so strokes persist!)
   if (file.fileType === 'MD' || file.fileType === 'TXT') {
     const overlayPage = getOverlayPage(1);
     const effectivePlain =
@@ -844,21 +1260,23 @@ export function MaterialRenderer({
               </p>
             )}
           </div>
-          {tool !== 'cursor' && (
-            <div className="absolute inset-0">
-              <InkCanvas
-                strokes={overlayPage.strokes}
-                onChangeStrokes={(s) => onUpdatePageStrokes(overlayPage, s)}
-                tool={tool}
-                color={color}
-                strokeWidth={strokeWidth}
-                ipadMode={ipadMode}
-                applePencilOnly={applePencilOnly}
-                transparent
-                onActivateCanvas={() => onSetActivePageId(overlayPage.id)}
-              />
-            </div>
-          )}
+          <div
+            className={`absolute inset-0 ${
+              tool !== 'cursor' ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
+          >
+            <InkCanvas
+              strokes={overlayPage.strokes}
+              onChangeStrokes={(s) => onUpdatePageStrokes(overlayPage, s)}
+              tool={tool}
+              color={color}
+              strokeWidth={strokeWidth}
+              ipadMode={ipadMode}
+              applePencilOnly={applePencilOnly}
+              transparent
+              onActivateCanvas={() => onSetActivePageId(overlayPage.id)}
+            />
+          </div>
         </div>
       </div>
     );
@@ -869,7 +1287,7 @@ export function MaterialRenderer({
       <div className="flex-1 min-h-[540px] flex flex-col items-center justify-center p-8 text-center">
         <Loader2 className="w-8 h-8 text-[#2B8A9E] animate-spin" />
         <p className="text-sm font-semibold text-[#1F1D1A] dark:text-[#F4F1EC] mt-3">
-          Memuat dan merender dokumen {file.fileType}...
+          Memuat dan merender visual dokumen {file.fileType}...
         </p>
       </div>
     );
@@ -964,13 +1382,14 @@ export function MaterialRenderer({
     );
   }
 
-  // PPTX Slide Deck Viewer & Editor
-  if (file.fileType === 'PPTX' && effectivePptxSlides.length > 0) {
-    const safeActiveIdx = Math.min(activeSlideIdx, effectivePptxSlides.length - 1);
-    const slidesToShow =
-      pptxLayout === 'deck' && !isEditingMaterial
-        ? [effectivePptxSlides[safeActiveIdx]]
-        : effectivePptxSlides;
+  // PPTX Slide Deck: Visual Canva / Google Slides Stage + Direct Coret-Coret + Slide Editor
+  if (file.fileType === 'PPTX' && (pptxSlides.length > 0 || effectivePptxSlides.length > 0)) {
+    const hasCustomPptxEdits = Boolean(materialEdit?.kind === 'pptx' && materialEdit.pptxSlides.length > 0);
+    const totalCount =
+      pptxViewMode === 'visual' && pptxSlides.length > 0 && !isEditingMaterial
+        ? pptxSlides.length
+        : effectivePptxSlides.length;
+    const safeActiveIdx = Math.min(activeSlideIdx, Math.max(0, totalCount - 1));
 
     const updateSlideAt = (slideIdx: number, patch: Partial<EditablePptxSlide>) => {
       const next = effectivePptxSlides.map((s, idx) =>
@@ -1007,7 +1426,7 @@ export function MaterialRenderer({
         <div className="px-4 py-2.5 border-b border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs font-bold text-[#E59524] tabular-nums">
-              {effectivePptxSlides.length} Slide
+              {totalCount} Slide
             </span>
             {pptxLayout === 'deck' && !isEditingMaterial && (
               <div className="inline-flex items-center gap-1">
@@ -1021,14 +1440,12 @@ export function MaterialRenderer({
                   <ChevronLeft className="w-4 h-4" />
                 </button>
                 <span className="px-2 font-mono text-xs tabular-nums">
-                  {safeActiveIdx + 1} / {effectivePptxSlides.length}
+                  {safeActiveIdx + 1} / {totalCount}
                 </span>
                 <button
                   type="button"
-                  disabled={safeActiveIdx >= effectivePptxSlides.length - 1}
-                  onClick={() =>
-                    setActiveSlideIdx((i) => Math.min(effectivePptxSlides.length - 1, i + 1))
-                  }
+                  disabled={safeActiveIdx >= totalCount - 1}
+                  onClick={() => setActiveSlideIdx((i) => Math.min(totalCount - 1, i + 1))}
                   className="p-1.5 rounded-lg border border-[#E6E2DA] dark:border-[#342F2A] disabled:opacity-40 cursor-pointer"
                   aria-label="Slide berikutnya"
                 >
@@ -1038,7 +1455,34 @@ export function MaterialRenderer({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {!isEditingMaterial && pptxSlides.length > 0 && hasCustomPptxEdits && (
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-[#EFECE5] dark:bg-[#1B1816]">
+                <button
+                  type="button"
+                  onClick={() => setPptxViewMode('visual')}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                    pptxViewMode === 'visual'
+                      ? 'bg-white dark:bg-[#312C28] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
+                      : 'text-[#6B655D] dark:text-[#9E968C]'
+                  }`}
+                >
+                  Visual Slide Asli
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPptxViewMode('edited')}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                    pptxViewMode === 'edited'
+                      ? 'bg-white dark:bg-[#312C28] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
+                      : 'text-[#6B655D] dark:text-[#9E968C]'
+                  }`}
+                >
+                  Versi Edit
+                </button>
+              </div>
+            )}
+
             {isEditingMaterial ? (
               <button
                 type="button"
@@ -1062,113 +1506,138 @@ export function MaterialRenderer({
         </div>
 
         <div className="flex-1 p-4 sm:p-5 overflow-y-auto max-h-[720px] space-y-5">
-          {slidesToShow.map((slide, mapIdx) => {
-            const actualIdx =
-              pptxLayout === 'deck' && !isEditingMaterial ? safeActiveIdx : mapIdx;
-            const overlayPage = getOverlayPage(slide.slideNumber);
-            return (
-              <div
-                key={`slide_${slide.slideNumber}_${actualIdx}`}
-                className="relative rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] overflow-hidden shadow-xs"
-              >
-                <div className="h-1.5 bg-gradient-to-r from-[#E59524] via-[#FF4081] to-[#2B8A9E]" />
-                {isEditingMaterial ? (
-                  <div className="p-5 sm:p-6 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] font-bold text-[#B46E0D] dark:text-[#F6C06B]">
-                        Edit Slide {slide.slideNumber}
-                      </span>
-                      {effectivePptxSlides.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSlide(actualIdx)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[#DC2626] hover:bg-[#FEE2E2]/60 cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>Hapus Slide</span>
-                        </button>
-                      )}
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-[#6B655D] dark:text-[#9E968C] mb-1">
-                        Judul Slide
-                      </label>
-                      <input
-                        type="text"
-                        value={slide.title}
-                        onChange={(e) => updateSlideAt(actualIdx, { title: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-[#FAF9F7] dark:bg-[#1B1816] text-sm font-display font-bold focus:outline-none focus:border-[#E59524]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-[#6B655D] dark:text-[#9E968C] mb-1">
-                        Isi Poin Slide (1 baris = 1 poin bullet)
-                      </label>
-                      <textarea
-                        rows={4}
-                        value={slide.paragraphs.join('\n')}
-                        onChange={(e) =>
-                          updateSlideAt(actualIdx, {
-                            paragraphs: e.target.value.split('\n'),
-                          })
-                        }
-                        className="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-[#FCFBF9] dark:bg-[#1B1816] text-sm leading-relaxed focus:outline-none focus:border-[#E59524]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-[#6B655D] dark:text-[#9E968C] mb-1">
-                        Catatan Presenter (Speaker Notes)
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={slide.notes}
-                        onChange={(e) => updateSlideAt(actualIdx, { notes: e.target.value })}
-                        placeholder="Catatan tambahan untuk slide ini..."
-                        className="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-[#FCFBF9] dark:bg-[#1B1816] text-xs leading-relaxed focus:outline-none focus:border-[#E59524]"
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div className="relative p-6 sm:p-7 min-h-[340px]">
-                      <div className="flex items-center justify-between gap-2 mb-3">
+          {!isEditingMaterial && pptxViewMode === 'visual' && pptxSlides.length > 0 ? (
+            (pptxLayout === 'deck' ? [pptxSlides[safeActiveIdx]] : pptxSlides).map((vSlide) => {
+              const overlayPage = getOverlayPage(vSlide.slideNumber);
+              return (
+                <VisualPptxSlideStage
+                  key={`vslide_${vSlide.slideNumber}`}
+                  slide={vSlide}
+                  overlayPage={overlayPage}
+                  tool={tool}
+                  color={color}
+                  strokeWidth={strokeWidth}
+                  ipadMode={ipadMode}
+                  applePencilOnly={applePencilOnly}
+                  onUpdatePageStrokes={onUpdatePageStrokes}
+                  onSetActivePageId={onSetActivePageId}
+                />
+              );
+            })
+          ) : (
+            (pptxLayout === 'deck' && !isEditingMaterial
+              ? [effectivePptxSlides[safeActiveIdx]]
+              : effectivePptxSlides
+            ).map((slide, mapIdx) => {
+              const actualIdx =
+                pptxLayout === 'deck' && !isEditingMaterial ? safeActiveIdx : mapIdx;
+              const overlayPage = getOverlayPage(slide.slideNumber);
+              return (
+                <div
+                  key={`slide_${slide.slideNumber}_${actualIdx}`}
+                  className="relative rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] overflow-hidden shadow-xs"
+                >
+                  <div className="h-1.5 bg-gradient-to-r from-[#E59524] via-[#FF4081] to-[#2B8A9E]" />
+                  {isEditingMaterial ? (
+                    <div className="p-5 sm:p-6 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-[11px] font-bold text-[#B46E0D] dark:text-[#F6C06B]">
-                          Slide {slide.slideNumber}
+                          Edit Slide {slide.slideNumber}
                         </span>
+                        {effectivePptxSlides.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSlide(actualIdx)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[#DC2626] hover:bg-[#FEE2E2]/60 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Hapus Slide</span>
+                          </button>
+                        )}
                       </div>
-                      <h3 className="font-display text-lg sm:text-xl font-bold text-[#1F1D1A] dark:text-[#F4F1EC] mb-3">
-                        {slide.title}
-                      </h3>
-                      {slide.paragraphs.filter((p) => p.trim()).length > 0 && (
-                        <ul className="space-y-2 text-sm text-[#3A3631] dark:text-[#D9D2C9]">
-                          {slide.paragraphs
-                            .filter((p) => p.trim())
-                            .map((p, idx) => (
-                              <li key={idx} className="flex items-start gap-2 leading-relaxed">
-                                <span className="text-[#FF4081] font-bold mt-0.5">•</span>
-                                <span>{p}</span>
-                              </li>
-                            ))}
-                        </ul>
-                      )}
-                      {slide.images.length > 0 && (
-                        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          {slide.images.map((imgSrc, imgIdx) => (
-                            <img
-                              key={imgIdx}
-                              src={imgSrc}
-                              alt={`Slide ${slide.slideNumber} gambar ${imgIdx + 1}`}
-                              className="rounded-xl border border-[#E6E2DA] dark:border-[#342F2A] max-h-60 object-contain bg-[#FAF9F7] dark:bg-[#1A1715]"
-                            />
-                          ))}
-                        </div>
-                      )}
 
-                      {tool !== 'cursor' && (
-                        <div className="absolute inset-0">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#6B655D] dark:text-[#9E968C] mb-1">
+                          Judul Slide
+                        </label>
+                        <input
+                          type="text"
+                          value={slide.title}
+                          onChange={(e) => updateSlideAt(actualIdx, { title: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-[#FAF9F7] dark:bg-[#1B1816] text-sm font-display font-bold focus:outline-none focus:border-[#E59524]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#6B655D] dark:text-[#9E968C] mb-1">
+                          Isi Poin Slide (1 baris = 1 poin bullet)
+                        </label>
+                        <textarea
+                          rows={4}
+                          value={slide.paragraphs.join('\n')}
+                          onChange={(e) =>
+                            updateSlideAt(actualIdx, {
+                              paragraphs: e.target.value.split('\n'),
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-[#FCFBF9] dark:bg-[#1B1816] text-sm leading-relaxed focus:outline-none focus:border-[#E59524]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#6B655D] dark:text-[#9E968C] mb-1">
+                          Catatan Presenter (Speaker Notes)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={slide.notes}
+                          onChange={(e) => updateSlideAt(actualIdx, { notes: e.target.value })}
+                          placeholder="Catatan tambahan untuk slide ini..."
+                          className="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-[#FCFBF9] dark:bg-[#1B1816] text-xs leading-relaxed focus:outline-none focus:border-[#E59524]"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="relative p-6 sm:p-7 min-h-[340px]">
+                        <div className="flex items-center justify-between gap-2 mb-3">
+                          <span className="font-mono text-[11px] font-bold text-[#B46E0D] dark:text-[#F6C06B]">
+                            Slide {slide.slideNumber}
+                          </span>
+                        </div>
+                        <h3 className="font-display text-lg sm:text-xl font-bold text-[#1F1D1A] dark:text-[#F4F1EC] mb-3">
+                          {slide.title}
+                        </h3>
+                        {slide.paragraphs.filter((p) => p.trim()).length > 0 && (
+                          <ul className="space-y-2 text-sm text-[#3A3631] dark:text-[#D9D2C9]">
+                            {slide.paragraphs
+                              .filter((p) => p.trim())
+                              .map((p, idx) => (
+                                <li key={idx} className="flex items-start gap-2 leading-relaxed">
+                                  <span className="text-[#FF4081] font-bold mt-0.5">•</span>
+                                  <span>{p}</span>
+                                </li>
+                              ))}
+                          </ul>
+                        )}
+                        {slide.images.length > 0 && (
+                          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {slide.images.map((imgSrc, imgIdx) => (
+                              <img
+                                key={imgIdx}
+                                src={imgSrc}
+                                alt={`Slide ${slide.slideNumber} gambar ${imgIdx + 1}`}
+                                className="rounded-xl border border-[#E6E2DA] dark:border-[#342F2A] max-h-60 object-contain bg-[#FAF9F7] dark:bg-[#1A1715]"
+                              />
+                            ))}
+                          </div>
+                        )}
+
+                        <div
+                          className={`absolute inset-0 ${
+                            tool !== 'cursor' ? 'pointer-events-auto' : 'pointer-events-none'
+                          }`}
+                        >
                           <InkCanvas
                             strokes={overlayPage.strokes}
                             onChangeStrokes={(s) => onUpdatePageStrokes(overlayPage, s)}
@@ -1181,46 +1650,98 @@ export function MaterialRenderer({
                             onActivateCanvas={() => onSetActivePageId(overlayPage.id)}
                           />
                         </div>
-                      )}
-                    </div>
-                    {slide.notes && (
-                      <div className="px-6 py-3 border-t border-[#EFECE5] dark:border-[#312C27] bg-[#FAF9F7] dark:bg-[#1E1B18] text-xs text-[#5C564F] dark:text-[#B4ACA3]">
-                        <span className="font-semibold">Catatan Presenter: </span>
-                        {slide.notes}
                       </div>
-                    )}
-                  </>
-                )}
-              </div>
-            );
-          })}
+                      {slide.notes && (
+                        <div className="px-6 py-3 border-t border-[#EFECE5] dark:border-[#312C27] bg-[#FAF9F7] dark:bg-[#1E1B18] text-xs text-[#5C564F] dark:text-[#B4ACA3]">
+                          <span className="font-semibold">Catatan Presenter: </span>
+                          {slide.notes}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
     );
   }
 
-  // DOCX Rich Document Renderer + Direct WYSIWYG Editor
-  if (file.fileType === 'DOCX' && (effectiveDocxHtml || isEditingMaterial)) {
+  // DOCX Visual Word Renderer (docx-preview with authentic images, shapes, tables) + WYSIWYG Editor + Persistent InkCanvas
+  if (file.fileType === 'DOCX' && (docxBuffer || effectiveDocxHtml || isEditingMaterial)) {
     const overlayPage = getOverlayPage(1);
     const htmlContent = effectiveDocxHtml || '<p></p>';
+    const hasEditedDocx = Boolean(materialEdit?.kind === 'docx' && materialEdit.docxHtml);
+
     return (
-      <div className="flex-1 p-4 sm:p-6 overflow-y-auto max-h-[760px] bg-[#FAF9F7] dark:bg-[#191614]">
-        {isEditingMaterial ? (
-          <DocxRichEditor
-            fileId={file.id}
-            initialHtml={htmlContent}
-            onChangeHtml={(nextHtml) =>
-              onUpdateMaterialEdit({ kind: 'docx', docxHtml: nextHtml })
-            }
-          />
-        ) : (
-          <div className="relative rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] p-6 sm:p-8 shadow-xs min-h-[540px]">
-            <div
-              className="prose prose-sm max-w-none text-[#1F1D1A] dark:text-[#ECE7DF] [&_h1]:font-display [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-3 [&_h2]:font-display [&_h2]:text-base [&_h2]:font-bold [&_h2]:mt-5 [&_h2]:mb-2 [&_p]:mb-2.5 [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:ml-5 [&_ul]:mb-3 [&_ol]:list-decimal [&_ol]:ml-5 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-[#E6E2DA] [&_td]:p-2 [&_th]:border [&_th]:border-[#E6E2DA] [&_th]:p-2"
-              dangerouslySetInnerHTML={{ __html: htmlContent }}
+      <div className="flex-1 flex flex-col bg-[#F5F3EE] dark:bg-[#191614]">
+        {!isEditingMaterial && docxBuffer && hasEditedDocx && (
+          <div className="px-4 py-2 border-b border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[11px] font-medium text-[#6B655D] dark:text-[#9E968C] inline-flex items-center gap-1.5">
+              <Eye className="w-3.5 h-3.5 text-[#2B8A9E]" />
+              <span>Tampilan Dokumen DOCX</span>
+            </span>
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-[#EFECE5] dark:bg-[#1B1816]">
+              <button
+                type="button"
+                onClick={() => setDocxViewMode('original')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                  docxViewMode === 'original'
+                    ? 'bg-white dark:bg-[#312C28] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
+                    : 'text-[#6B655D] dark:text-[#9E968C]'
+                }`}
+              >
+                Tampilan Asli (Gambar & Layout)
+              </button>
+              <button
+                type="button"
+                onClick={() => setDocxViewMode('edited')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                  docxViewMode === 'edited'
+                    ? 'bg-white dark:bg-[#312C28] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
+                    : 'text-[#6B655D] dark:text-[#9E968C]'
+                }`}
+              >
+                Versi Hasil Edit
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 p-4 sm:p-6 overflow-y-auto max-h-[760px]">
+          {isEditingMaterial ? (
+            <DocxRichEditor
+              fileId={file.id}
+              initialHtml={htmlContent}
+              onChangeHtml={(nextHtml) =>
+                onUpdateMaterialEdit({ kind: 'docx', docxHtml: nextHtml })
+              }
             />
-            {tool !== 'cursor' && (
-              <div className="absolute inset-0">
+          ) : docxBuffer && (docxViewMode === 'original' || !hasEditedDocx) ? (
+            <DocxVisualCanvas
+              fileId={file.id}
+              buffer={docxBuffer}
+              overlayPage={overlayPage}
+              tool={tool}
+              color={color}
+              strokeWidth={strokeWidth}
+              ipadMode={ipadMode}
+              applePencilOnly={applePencilOnly}
+              onUpdatePageStrokes={onUpdatePageStrokes}
+              onSetActivePageId={onSetActivePageId}
+            />
+          ) : (
+            <div className="relative rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] p-6 sm:p-8 shadow-xs min-h-[540px]">
+              <div
+                className="prose prose-sm max-w-none text-[#1F1D1A] dark:text-[#ECE7DF] [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-lg [&_h1]:font-display [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-3 [&_h2]:font-display [&_h2]:text-base [&_h2]:font-bold [&_h2]:mt-5 [&_h2]:mb-2 [&_p]:mb-2.5 [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:ml-5 [&_ul]:mb-3 [&_ol]:list-decimal [&_ol]:ml-5 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-[#E6E2DA] [&_td]:p-2 [&_th]:border [&_th]:border-[#E6E2DA] [&_th]:p-2"
+                dangerouslySetInnerHTML={{ __html: htmlContent }}
+              />
+              <div
+                className={`absolute inset-0 ${
+                  tool !== 'cursor' ? 'pointer-events-auto' : 'pointer-events-none'
+                }`}
+              >
                 <InkCanvas
                   strokes={overlayPage.strokes}
                   onChangeStrokes={(s) => onUpdatePageStrokes(overlayPage, s)}
@@ -1233,9 +1754,9 @@ export function MaterialRenderer({
                   onActivateCanvas={() => onSetActivePageId(overlayPage.id)}
                 />
               </div>
-            )}
-          </div>
-        )}
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -1252,7 +1773,11 @@ export function MaterialRenderer({
             alt={file.title}
             className="max-h-[640px] w-auto object-contain block"
           />
-          <div className="absolute inset-0">
+          <div
+            className={`absolute inset-0 ${
+              tool !== 'cursor' ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
+          >
             <InkCanvas
               strokes={overlayPage.strokes}
               onChangeStrokes={(s) => onUpdatePageStrokes(overlayPage, s)}

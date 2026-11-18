@@ -60,3 +60,29 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(131, 145, 116, 0.6);
 }
+
+/* docx-preview authentic Word / Docs page wrapper */
+.docx-frogy-stage {
+  color: #1f1d1a;
+}
+
+.docx-frogy-stage .docx-frogy-wrapper {
+  background: transparent !important;
+  padding: 0 !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.docx-frogy-stage .docx-frogy-wrapper > section.docx-frogy {
+  box-shadow: 0 2px 12px rgba(31, 29, 26, 0.08) !important;
+  border: 1px solid #e6e2da;
+  border-radius: 10px;
+  margin-bottom: 0 !important;
+  overflow: hidden;
+}
+
+.dark .docx-frogy-stage .docx-frogy-wrapper > section.docx-frogy {
+  border-color: #342f2a;
+}
