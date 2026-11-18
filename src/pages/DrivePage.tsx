@@ -335,8 +335,9 @@ export function DrivePage() {
                     <button
                       type="button"
                       onClick={(e) => handleDeleteFolder(folder, e)}
-                      className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-[#8C857B] hover:text-[#DC2626] transition-opacity"
+                      className="opacity-70 sm:opacity-45 group-hover:opacity-100 hover:opacity-100 p-1 rounded-md text-[#8C857B] hover:text-[#DC2626] transition-opacity cursor-pointer"
                       aria-label={`Hapus folder ${folder.name}`}
+                      title={`Hapus folder ${folder.name}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -747,6 +748,15 @@ export function DrivePage() {
                           }`}
                         >
                           {isCompleted ? 'Tuntas' : 'Selesai'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyFileId === file.id}
+                          onClick={() => handleDeleteFile(file)}
+                          className="p-1.5 rounded-lg text-[#9C948A] hover:text-[#DC2626] hover:bg-[#F5F2EC] dark:hover:bg-[#312C27] cursor-pointer"
+                          aria-label={`Hapus ${file.title}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </td>

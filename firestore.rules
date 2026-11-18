@@ -236,7 +236,7 @@ service cloud.firestore {
     // Public Non-PII Leaderboard
     match /leaderboard/{userId} {
       allow get: if isValidId(userId) && isSignedIn();
-      allow list: if isSignedIn() && resource.data.xp is int;
+      allow list: if isSignedIn() && resource.data.xp >= 0;
       allow create: if isValidId(userId)
         && isVerifiedOwner(userId)
         && isValidLeaderboardEntry(incoming(), userId)

@@ -162,9 +162,14 @@ export async function ensureTodayQuestsInFirestore(uid: string) {
   const today = getTodayStr();
   const questsPath = `users/${uid}/dailyQuests`;
   try {
-    const q = query(collection(db, questsPath), where('date', '==', today));
+    const q = query(collection(db, questsPath), where('userId', '==', uid));
     const snap = await getDocs(q);
-    const existingKeys = new Set(snap.docs.map((d) => d.data().questKey as string));
+    const existingKeys = new Set(
+      snap.docs
+        .map((d) => d.data())
+        .filter((data) => data.date === today)
+        .map((data) => data.questKey as string)
+    );
     const missing = QUEST_TEMPLATES.filter((t) => !existingKeys.has(t.questKey));
     if (missing.length === 0) return;
 
@@ -328,7 +333,14 @@ async function advanceQuestInFirestore(
 ): Promise<{ xpReward: number; coinReward: number; title: string } | null> {
   await ensureTodayQuestsInFirestore(uid);
   const today = getTodayStr();
-  const target = quests.find((q) => q.questKey === questKey && q.date === today);
+  let target = quests.find((q) => q.questKey === questKey && q.date === today);
+  if (!target) {
+    const fallbackQuestId = `q_${today.replace(/-/g, '')}_${questKey}`;
+    const qSnap = await getDoc(doc(db, `users/${uid}/dailyQuests`, fallbackQuestId));
+    if (qSnap.exists()) {
+      target = qSnap.data() as DailyQuestItem;
+    }
+  }
   if (!target || target.isCompleted) return null;
 
   const nextCount = Math.min(target.targetCount, target.currentCount + 1);
@@ -424,7 +436,20 @@ export async function fsCreateFolder(
 export async function fsDeleteFolder(uid: string, folderId: string) {
   const path = `users/${uid}/folders/${folderId}`;
   try {
-    await deleteDoc(doc(db, `users/${uid}/folders`, folderId));
+    const filesSnap = await getDocs(
+      query(collection(db, `users/${uid}/files`), where('userId', '==', uid))
+    );
+    const batch = writeBatch(db);
+    for (const fileDoc of filesSnap.docs) {
+      if (fileDoc.data().folderId === folderId) {
+        batch.update(fileDoc.ref, {
+          folderId: null,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    batch.delete(doc(db, `users/${uid}/folders`, folderId));
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }

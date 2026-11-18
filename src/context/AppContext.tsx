@@ -242,7 +242,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
 
     const unsubFolders = onSnapshot(
-      collection(db, `users/${uid}/folders`),
+      query(collection(db, `users/${uid}/folders`), where('userId', '==', uid)),
       (snap) => {
         setRawFolders(snap.docs.map((d) => d.data()));
       },
@@ -250,7 +250,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
 
     const unsubFiles = onSnapshot(
-      collection(db, `users/${uid}/files`),
+      query(collection(db, `users/${uid}/files`), where('userId', '==', uid)),
       (snap) => {
         const list: StudyFile[] = snap.docs.map((d) => {
           const data = d.data();
@@ -275,18 +275,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/files`)
     );
 
-    const questsQ = query(collection(db, `users/${uid}/dailyQuests`), where('date', '==', today));
+    const questsQ = query(collection(db, `users/${uid}/dailyQuests`), where('userId', '==', uid));
     const unsubQuests = onSnapshot(
       questsQ,
       (snap) => {
-        const list: DailyQuestItem[] = snap.docs.map((d) => d.data() as DailyQuestItem);
+        const list: DailyQuestItem[] = snap.docs
+          .map((d) => d.data() as DailyQuestItem)
+          .filter((q) => q.date === today);
         setQuests(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/dailyQuests`)
     );
 
     const unsubInventory = onSnapshot(
-      collection(db, `users/${uid}/inventory`),
+      query(collection(db, `users/${uid}/inventory`), where('userId', '==', uid)),
       (snap) => {
         setOwnedIds(new Set(snap.docs.map((d) => d.data().shopItemId as string)));
       },
@@ -294,7 +296,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
 
     const unsubLeaderboard = onSnapshot(
-      collection(db, 'leaderboard'),
+      query(collection(db, 'leaderboard'), where('xp', '>=', 0)),
       (snap) => {
         setLeaderboard(sortLeaderboardEntries(snap.docs.map((d) => d.data()), uid));
       },
