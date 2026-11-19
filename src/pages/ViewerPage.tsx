@@ -29,6 +29,8 @@ import {
   RectangleVertical,
   RectangleHorizontal,
   ZoomIn,
+  SlidersHorizontal,
+  BookOpen,
 } from 'lucide-react';
 import { formatFileSize } from '../lib/api';
 import { useApp } from '../context/AppContext';
@@ -172,6 +174,12 @@ export function ViewerPage() {
   // Split Ratio, Orientation & Paper Size (Persisted per file)
   const [noteLayout, setNoteLayout] = useState<NoteLayoutPrefs>(() => loadNoteLayoutPrefs(fileId));
   const splitRatio = noteLayout.splitRatio;
+
+  // Mobile / Small-Screen Ergonomic States
+  const [mobilePane, setMobilePane] = useState<'both' | 'material' | 'notes'>('both');
+  const [mobileHeaderActionsOpen, setMobileHeaderActionsOpen] = useState(false);
+  const [mobileInkOptionsOpen, setMobileInkOptionsOpen] = useState(false);
+  const [mobileNoteToolsOpen, setMobileNoteToolsOpen] = useState(false);
 
   // Drawing & iPad Apple Pencil State
   const [ipadMode, setIpadMode] = useState<boolean>(() => detectIsIpad());
@@ -959,21 +967,25 @@ export function ViewerPage() {
 
   const isNotesFull = splitRatio === 'notes-full';
   const leftColSpan =
-    splitRatio === 'notes-full'
-      ? 'lg:col-span-12'
-      : splitRatio === 'notes-wide'
-        ? 'lg:col-span-8'
-        : splitRatio === 'material-wide'
-          ? 'lg:col-span-4'
-          : 'lg:col-span-6';
+    mobilePane === 'material'
+      ? 'hidden lg:flex lg:col-span-6'
+      : splitRatio === 'notes-full'
+        ? 'flex lg:col-span-12'
+        : splitRatio === 'notes-wide'
+          ? 'flex lg:col-span-8'
+          : splitRatio === 'material-wide'
+            ? 'flex lg:col-span-4'
+            : 'flex lg:col-span-6';
   const rightColSpan =
-    splitRatio === 'notes-full'
-      ? 'hidden'
-      : splitRatio === 'notes-wide'
-        ? 'lg:col-span-4'
-        : splitRatio === 'material-wide'
-          ? 'lg:col-span-8'
-          : 'lg:col-span-6';
+    mobilePane === 'notes'
+      ? 'hidden lg:flex lg:col-span-6'
+      : splitRatio === 'notes-full'
+        ? 'hidden'
+        : splitRatio === 'notes-wide'
+          ? 'flex lg:col-span-4'
+          : splitRatio === 'material-wide'
+            ? 'flex lg:col-span-8'
+            : 'flex lg:col-span-6';
 
   const materialExcerptForAi = useMemo(() => {
     if (file.fileType === 'MD') return notes || file.contentText || '';
@@ -1022,9 +1034,9 @@ export function ViewerPage() {
         : 'Sedang membaca dan mencatat materi';
 
   return (
-    <div className="space-y-4 min-w-0 pb-24 sm:pb-28">
+    <div className="space-y-3 sm:space-y-4 min-w-0 pb-24 sm:pb-28">
       {/* Studio Header Bar */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5 pb-3.5 border-b border-[#c5d6ec] dark:border-[#233554]">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-3 sm:pb-3.5 border-b border-[#c5d6ec] dark:border-[#233554]">
         <div className="min-w-0">
           <Link
             to="/drive"
@@ -1042,248 +1054,457 @@ export function ViewerPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Dedicated iPad / Apple Pencil Activation Button */}
-          <button
-            type="button"
-            onClick={toggleIpadMode}
-            className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer border ${
-              ipadMode
-                ? 'bg-[#0284c7] border-[#0284c7] text-white shadow-xs'
-                : 'bg-white dark:bg-[#172a45] border-[#c5d6ec] dark:border-[#233554] text-[#0284c7] dark:text-[#64ffda] hover:border-[#64ffda]'
-            }`}
-          >
-            <Tablet className="w-4 h-4 shrink-0" />
-            <span>
-              {ipadMode
-                ? 'Apple Pencil: AKTIF'
-                : isLikelyIpad
-                  ? 'Mode iPad (Pencil)'
-                  : 'Mode iPad'}
-            </span>
-          </button>
+        {/* Mobile Quick Action Row (<sm) + Full Desktop Row (sm+) */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Primary Mark Complete CTA */}
+            <button
+              type="button"
+              disabled={completing}
+              onClick={handleMarkComplete}
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer flex-1 sm:flex-initial ${
+                isCompleted
+                  ? 'bg-[#10b981] text-white hover:bg-[#059669]'
+                  : 'bg-[#FF4081] hover:bg-[#E73370] text-white'
+              }`}
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{isCompleted ? 'Tuntas ✓' : 'Selesai (+50 XP)'}</span>
+            </button>
 
-          {/* Split Ratio Control */}
-          <div className="hidden lg:inline-flex items-center p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240]">
-            <Columns2 className="w-3.5 h-3.5 text-[#324a6d] dark:text-[#a8b2d1] mx-1.5" />
-            {(
-              [
-                ['even', '50:50'],
-                ['notes-wide', 'Catatan Besar'],
-                ['notes-full', 'Fokus Catatan'],
-                ['material-wide', 'Lebar Materi'],
-              ] as const
-            ).map(([key, label]) => (
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={handleDownloadOriginal}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>{downloading ? 'Menyiapkan...' : `Unduh ${file.fileType}`}</span>
+            </button>
+
+            {/* Mobile Extra Tools Drawer Toggle (<sm) */}
+            <button
+              type="button"
+              onClick={() => setMobileHeaderActionsOpen((v) => !v)}
+              className={`sm:hidden inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                mobileHeaderActionsOpen
+                  ? 'border-[#64ffda] bg-[#0a192f] text-[#64ffda]'
+                  : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff]'
+              }`}
+              aria-label="Opsi ekspor dan Mode iPad"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Opsi</span>
+            </button>
+
+            {/* Desktop/Tablet Inline Secondary Actions (sm+) */}
+            <div className="hidden sm:flex items-center gap-2 flex-wrap">
               <button
-                key={key}
                 type="button"
-                onClick={() => setSplitRatio(key)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  splitRatio === key
-                    ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
-                    : 'text-[#324a6d] dark:text-[#a8b2d1]'
+                onClick={toggleIpadMode}
+                className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer border ${
+                  ipadMode
+                    ? 'bg-[#0284c7] border-[#0284c7] text-white shadow-xs'
+                    : 'bg-white dark:bg-[#172a45] border-[#c5d6ec] dark:border-[#233554] text-[#0284c7] dark:text-[#64ffda] hover:border-[#64ffda]'
                 }`}
               >
-                {label}
+                <Tablet className="w-4 h-4 shrink-0" />
+                <span>
+                  {ipadMode
+                    ? 'Apple Pencil: AKTIF'
+                    : isLikelyIpad
+                      ? 'Mode iPad (Pencil)'
+                      : 'Mode iPad'}
+                </span>
               </button>
-            ))}
+
+              {/* Split Ratio Control */}
+              <div className="hidden lg:inline-flex items-center p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240]">
+                <Columns2 className="w-3.5 h-3.5 text-[#324a6d] dark:text-[#a8b2d1] mx-1.5" />
+                {(
+                  [
+                    ['even', '50:50'],
+                    ['notes-wide', 'Catatan Besar'],
+                    ['notes-full', 'Fokus Catatan'],
+                    ['material-wide', 'Lebar Materi'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setSplitRatio(key)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      splitRatio === key
+                        ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
+                        : 'text-[#324a6d] dark:text-[#a8b2d1]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {file.fileType === 'PDF' && (
+                <button
+                  type="button"
+                  disabled={exportingMaterial}
+                  onClick={handleExportPdfWithExtras}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor PDF (+Edit)'}</span>
+                </button>
+              )}
+
+              {hasDocxEdits && (
+                <button
+                  type="button"
+                  disabled={exportingMaterial}
+                  onClick={handleExportEditedDocx}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor DOCX (Edit)'}</span>
+                </button>
+              )}
+
+              {hasPptxEdits && (
+                <button
+                  type="button"
+                  disabled={exportingMaterial}
+                  onClick={handleExportEditedPptx}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#fbbf24]/45 bg-[#FEF7EA] dark:bg-[#232018] text-xs font-semibold text-[#9B5D08] dark:text-[#fbbf24] hover:border-[#fbbf24] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor PPTX (Edit)'}</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <button
-            type="button"
-            disabled={downloading}
-            onClick={handleDownloadOriginal}
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{downloading ? 'Menyiapkan...' : `Unduh ${file.fileType}`}</span>
-          </button>
+          {/* Mobile Expandable Secondary Actions (<sm) */}
+          {mobileHeaderActionsOpen && (
+            <div className="sm:hidden flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={toggleIpadMode}
+                className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer border ${
+                  ipadMode
+                    ? 'bg-[#0284c7] border-[#0284c7] text-white'
+                    : 'bg-white dark:bg-[#172a45] border-[#c5d6ec] dark:border-[#233554] text-[#0284c7] dark:text-[#64ffda]'
+                }`}
+              >
+                <Tablet className="w-4 h-4 shrink-0" />
+                <span>{ipadMode ? 'Mode Stylus: AKTIF' : 'Mode Stylus / iPad'}</span>
+              </button>
 
-          {file.fileType === 'PDF' && (
-            <button
-              type="button"
-              disabled={exportingMaterial}
-              onClick={handleExportPdfWithExtras}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <FileDown className="w-3.5 h-3.5" />
-              <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor PDF (+Edit)'}</span>
-            </button>
+              {file.fileType === 'PDF' && (
+                <button
+                  type="button"
+                  disabled={exportingMaterial}
+                  onClick={handleExportPdfWithExtras}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] whitespace-nowrap cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor PDF (+Edit)'}</span>
+                </button>
+              )}
+
+              {hasDocxEdits && (
+                <button
+                  type="button"
+                  disabled={exportingMaterial}
+                  onClick={handleExportEditedDocx}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] whitespace-nowrap cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor DOCX (Edit)'}</span>
+                </button>
+              )}
+
+              {hasPptxEdits && (
+                <button
+                  type="button"
+                  disabled={exportingMaterial}
+                  onClick={handleExportEditedPptx}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#fbbf24]/45 bg-[#FEF7EA] dark:bg-[#232018] text-xs font-semibold text-[#9B5D08] dark:text-[#fbbf24] whitespace-nowrap cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor PPTX (Edit)'}</span>
+                </button>
+              )}
+            </div>
           )}
-
-          {hasDocxEdits && (
-            <button
-              type="button"
-              disabled={exportingMaterial}
-              onClick={handleExportEditedDocx}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <FileDown className="w-3.5 h-3.5" />
-              <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor DOCX (Edit)'}</span>
-            </button>
-          )}
-
-          {hasPptxEdits && (
-            <button
-              type="button"
-              disabled={exportingMaterial}
-              onClick={handleExportEditedPptx}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#fbbf24]/45 bg-[#FEF7EA] dark:bg-[#232018] text-xs font-semibold text-[#9B5D08] dark:text-[#fbbf24] hover:border-[#fbbf24] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <FileDown className="w-3.5 h-3.5" />
-              <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor PPTX (Edit)'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            disabled={completing}
-            onClick={handleMarkComplete}
-            className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              isCompleted
-                ? 'bg-[#10b981] text-white hover:bg-[#059669]'
-                : 'bg-[#FF4081] hover:bg-[#E73370] text-white'
-            }`}
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>{isCompleted ? 'Tuntas ✓' : 'Selesai (+50 XP)'}</span>
-          </button>
         </div>
       </div>
 
-      {/* Unified Drawing & Apple Pencil Pen Dock */}
-      <div className="sticky top-[56px] sm:top-[64px] z-20 rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white/95 dark:bg-[#172a45]/95 px-3 py-2 sm:px-3.5 sm:py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {(
-            [
-              { key: 'cursor', label: 'Ketik / Geser', icon: MousePointer2 },
-              { key: 'pen', label: 'Pena', icon: PenTool },
-              { key: 'highlighter', label: 'Stabilo', icon: Highlighter },
-              { key: 'eraser', label: 'Hapus', icon: Eraser },
-            ] as const
-          ).map(({ key, label, icon: Icon }) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => handleSelectTool(key)}
-              className={`inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                tool === key
-                  ? key === 'pen' || key === 'highlighter'
-                    ? 'bg-[#FF4081] text-white'
-                    : key === 'eraser'
-                      ? 'bg-[#DC2626] text-white'
-                      : 'bg-[#0a192f] dark:bg-[#64ffda] text-[#e6f1ff] dark:text-[#0a192f]'
-                  : 'bg-[#edf4fc] dark:bg-[#0a192f] text-[#324a6d] dark:text-[#e6f1ff] hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456]'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
+      {/* Mobile & Tablet (<lg) Quick Workspace Switcher — prevents endless scrolling between Notes & Material */}
+      <div className="lg:hidden grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554]">
+        {(
+          [
+            { key: 'both', label: 'Semua', icon: Columns2 },
+            { key: 'material', label: 'File Materi', icon: BookOpen },
+            { key: 'notes', label: 'Ruang Catatan', icon: PenTool },
+          ] as const
+        ).map(({ key, label, icon: Icon }) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => {
+              setMobilePane(key);
+              if (key !== 'notes' && splitRatio === 'notes-full') {
+                setSplitRatio('even');
+              }
+            }}
+            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              mobilePane === key
+                ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
+                : 'text-[#324a6d] dark:text-[#a8b2d1]'
+            }`}
+          >
+            <Icon className="w-3.5 h-3.5 shrink-0" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
 
-          {ipadMode && (
-            <button
-              type="button"
-              onClick={() => setApplePencilOnly((v) => !v)}
-              className={`inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
-                applePencilOnly
-                  ? 'border-[#38bdf8] bg-[#edf4fc] dark:bg-[#0a192f] text-[#0369a1] dark:text-[#64ffda]'
-                  : 'border-[#c5d6ec] dark:border-[#233554] bg-transparent text-[#324a6d] dark:text-[#a8b2d1]'
-              }`}
-              title="Jika aktif, hanya Apple Pencil yang menggambar; jari tetap bisa menggulir halaman."
-            >
-              <Tablet className="w-3.5 h-3.5" />
-              <span>{applePencilOnly ? 'Apple Pencil Only' : 'Semua Sentuhan'}</span>
-            </button>
-          )}
-        </div>
-
-        {/* Ink Colors, Width & Undo */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center gap-1.5">
-            {INK_COLORS.map((c) => (
+      {/* Unified Drawing & Apple Pencil Pen Dock (non-sticky on mobile so reading/writing viewport stays generous) */}
+      <div className="md:sticky md:top-[64px] z-20 rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white/95 dark:bg-[#172a45]/95 px-2.5 py-2 sm:px-3.5 sm:py-2.5 shadow-xs space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+          {/* Core Drawing / Navigation Tools */}
+          <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+            {(
+              [
+                { key: 'cursor', label: 'Ketik / Geser', shortLabel: 'Geser', icon: MousePointer2 },
+                { key: 'pen', label: 'Pena', shortLabel: 'Pena', icon: PenTool },
+                { key: 'highlighter', label: 'Stabilo', shortLabel: 'Stabilo', icon: Highlighter },
+                { key: 'eraser', label: 'Hapus', shortLabel: 'Hapus', icon: Eraser },
+              ] as const
+            ).map(({ key, label, shortLabel, icon: Icon }) => (
               <button
-                key={c.value}
+                key={key}
                 type="button"
-                onClick={() => {
-                  setInkColor(c.value);
-                  if (tool === 'cursor' || tool === 'eraser') setTool('pen');
-                }}
-                className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 transition-transform cursor-pointer ${
-                  inkColor === c.value
-                    ? 'scale-110 border-[#0a192f] dark:border-[#64ffda] ring-2 ring-offset-1 ring-[#FF4081]'
-                    : 'border-white dark:border-[#233554]'
-                }`}
-                style={{ backgroundColor: c.value }}
-                aria-label={c.label}
-                title={c.label}
-              />
-            ))}
-          </div>
-
-          <div className="inline-flex items-center p-0.5 rounded-xl bg-[#d8e6f7] dark:bg-[#0a192f]">
-            {[
-              { w: 1.8, label: 'Tipis' },
-              { w: 3.2, label: 'Sedang' },
-              { w: 5.5, label: 'Tebal' },
-            ].map((sz) => (
-              <button
-                key={sz.label}
-                type="button"
-                onClick={() => setStrokeWidth(sz.w)}
-                className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
-                  Math.abs(strokeWidth - sz.w) < 0.5
-                    ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
-                    : 'text-[#324a6d] dark:text-[#a8b2d1]'
+                onClick={() => handleSelectTool(key)}
+                className={`inline-flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  tool === key
+                    ? key === 'pen' || key === 'highlighter'
+                      ? 'bg-[#FF4081] text-white'
+                      : key === 'eraser'
+                        ? 'bg-[#DC2626] text-white'
+                        : 'bg-[#0a192f] dark:bg-[#64ffda] text-[#e6f1ff] dark:text-[#0a192f]'
+                    : 'bg-[#edf4fc] dark:bg-[#0a192f] text-[#324a6d] dark:text-[#e6f1ff] hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456]'
                 }`}
               >
-                {sz.label}
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">{shortLabel}</span>
+                <span className="hidden sm:inline">{label}</span>
               </button>
             ))}
+
+            {ipadMode && (
+              <button
+                type="button"
+                onClick={() => setApplePencilOnly((v) => !v)}
+                className={`hidden sm:inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  applePencilOnly
+                    ? 'border-[#38bdf8] bg-[#edf4fc] dark:bg-[#0a192f] text-[#0369a1] dark:text-[#64ffda]'
+                    : 'border-[#c5d6ec] dark:border-[#233554] bg-transparent text-[#324a6d] dark:text-[#a8b2d1]'
+                }`}
+                title="Jika aktif, hanya Apple Pencil yang menggambar; jari tetap bisa menggulir halaman."
+              >
+                <Tablet className="w-3.5 h-3.5" />
+                <span>{applePencilOnly ? 'Apple Pencil Only' : 'Semua Sentuhan'}</span>
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-1">
+          {/* Mobile Compact Right Controls: Active Ink Color Trigger + Undo + Clear */}
+          <div className="flex items-center gap-1.5 shrink-0 sm:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileInkOptionsOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                mobileInkOptionsOpen
+                  ? 'border-[#FF4081] bg-[#fff0f6] dark:bg-[#1f3454] text-[#0a192f] dark:text-[#e6f1ff]'
+                  : 'border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff]'
+              }`}
+              aria-label="Pilih warna dan ketebalan tinta"
+            >
+              <span
+                className="w-4 h-4 rounded-full border border-white dark:border-[#233554] shrink-0"
+                style={{ backgroundColor: inkColor }}
+              />
+              <span>Tinta</span>
+            </button>
+
             <button
               type="button"
               disabled={undoHistory.length === 0}
               onClick={handleUndo}
-              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] disabled:opacity-40 cursor-pointer"
-              title="Urungkan coretan terakhir"
+              className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-[#0a192f] dark:text-[#e6f1ff] disabled:opacity-40 cursor-pointer"
+              aria-label="Urungkan coretan terakhir"
             >
-              <Undo2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Undo</span>
+              <Undo2 className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={handleClearActivePage}
-              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#DC2626] dark:text-[#f87171] hover:bg-[#FEE2E2]/50 dark:hover:bg-[#3b1c24] cursor-pointer"
-              title="Bersihkan coretan pada halaman yang terakhir disentuh"
+              className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-[#DC2626] dark:text-[#f87171] cursor-pointer"
+              aria-label="Bersihkan halaman aktif"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Bersihkan</span>
+              <Trash2 className="w-4 h-4" />
             </button>
           </div>
 
-          {(inkSaveState !== 'idle' || editSaveState !== 'idle') && (
-            <span className="text-[11px] font-mono text-[#324a6d] dark:text-[#64ffda]">
-              {inkSaveState === 'saving' || editSaveState === 'saving'
-                ? 'Menyimpan...'
-                : 'Perubahan tersimpan'}
-            </span>
-          )}
+          {/* Desktop/Tablet Inline Ink Colors, Width & Undo (sm+) */}
+          <div className="hidden sm:flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              {INK_COLORS.map((c) => (
+                <button
+                  key={c.value}
+                  type="button"
+                  onClick={() => {
+                    setInkColor(c.value);
+                    if (tool === 'cursor' || tool === 'eraser') setTool('pen');
+                  }}
+                  className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 transition-transform cursor-pointer ${
+                    inkColor === c.value
+                      ? 'scale-110 border-[#0a192f] dark:border-[#64ffda] ring-2 ring-offset-1 ring-[#FF4081]'
+                      : 'border-white dark:border-[#233554]'
+                  }`}
+                  style={{ backgroundColor: c.value }}
+                  aria-label={c.label}
+                  title={c.label}
+                />
+              ))}
+            </div>
+
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-[#d8e6f7] dark:bg-[#0a192f]">
+              {[
+                { w: 1.8, label: 'Tipis' },
+                { w: 3.2, label: 'Sedang' },
+                { w: 5.5, label: 'Tebal' },
+              ].map((sz) => (
+                <button
+                  key={sz.label}
+                  type="button"
+                  onClick={() => setStrokeWidth(sz.w)}
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                    Math.abs(strokeWidth - sz.w) < 0.5
+                      ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
+                      : 'text-[#324a6d] dark:text-[#a8b2d1]'
+                  }`}
+                >
+                  {sz.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={undoHistory.length === 0}
+                onClick={handleUndo}
+                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] disabled:opacity-40 cursor-pointer"
+                title="Urungkan coretan terakhir"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                <span>Undo</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleClearActivePage}
+                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#DC2626] dark:text-[#f87171] hover:bg-[#FEE2E2]/50 dark:hover:bg-[#3b1c24] cursor-pointer"
+                title="Bersihkan coretan pada halaman yang terakhir disentuh"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Bersihkan</span>
+              </button>
+            </div>
+
+            {(inkSaveState !== 'idle' || editSaveState !== 'idle') && (
+              <span className="text-[11px] font-mono text-[#324a6d] dark:text-[#64ffda]">
+                {inkSaveState === 'saving' || editSaveState === 'saving'
+                  ? 'Menyimpan...'
+                  : 'Perubahan tersimpan'}
+              </span>
+            )}
+          </div>
         </div>
+
+        {/* Mobile Expandable Color & Thickness Row (<sm) */}
+        {mobileInkOptionsOpen && (
+          <div className="sm:hidden pt-2 border-t border-[#e2ecf8] dark:border-[#233554] flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              {INK_COLORS.map((c) => (
+                <button
+                  key={c.value}
+                  type="button"
+                  onClick={() => {
+                    setInkColor(c.value);
+                    if (tool === 'cursor' || tool === 'eraser') setTool('pen');
+                  }}
+                  className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer ${
+                    inkColor === c.value
+                      ? 'scale-110 border-[#0a192f] dark:border-[#64ffda] ring-2 ring-offset-1 ring-[#FF4081]'
+                      : 'border-white dark:border-[#233554]'
+                  }`}
+                  style={{ backgroundColor: c.value }}
+                  aria-label={c.label}
+                />
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="inline-flex items-center p-0.5 rounded-xl bg-[#d8e6f7] dark:bg-[#0a192f]">
+                {[
+                  { w: 1.8, label: 'Tipis' },
+                  { w: 3.2, label: 'Sedang' },
+                  { w: 5.5, label: 'Tebal' },
+                ].map((sz) => (
+                  <button
+                    key={sz.label}
+                    type="button"
+                    onClick={() => setStrokeWidth(sz.w)}
+                    className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      Math.abs(strokeWidth - sz.w) < 0.5
+                        ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
+                        : 'text-[#324a6d] dark:text-[#a8b2d1]'
+                    }`}
+                  >
+                    {sz.label}
+                  </button>
+                ))}
+              </div>
+
+              {ipadMode && (
+                <button
+                  type="button"
+                  onClick={() => setApplePencilOnly((v) => !v)}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                    applePencilOnly
+                      ? 'border-[#38bdf8] bg-[#edf4fc] dark:bg-[#0a192f] text-[#0369a1] dark:text-[#64ffda]'
+                      : 'border-[#c5d6ec] dark:border-[#233554] text-[#324a6d] dark:text-[#a8b2d1]'
+                  }`}
+                >
+                  {applePencilOnly ? 'Stylus Only' : 'Semua Sentuhan'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Google Docs + GoodNotes Side-by-Side Split: LEFT = Blank Space & Notes, RIGHT = Material File */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
         {/* LEFT PANE: Blank Space (GDocs Text Notes + Apple Pencil Drawing Pages) */}
         <section className={`${leftColSpan} flex flex-col gap-4 min-w-0`}>
           <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] flex flex-col overflow-hidden">
             {/* Left Pane Header */}
-            <div className="px-4 py-3 border-b border-[#e2ecf8] dark:border-[#233554] flex items-center justify-between gap-2 flex-wrap">
+            <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 border-b border-[#e2ecf8] dark:border-[#233554] flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                  Ruang Catatan & Coretan {isNotesFull ? '(Layar Penuh)' : '(Kiri)'}
+                  Ruang Catatan {isNotesFull ? '(Layar Penuh)' : ''}
                 </span>
                 <span className="text-[11px] font-mono text-[#324a6d] dark:text-[#a8b2d1]">
                   {saveState === 'saving'
@@ -1307,7 +1528,7 @@ export function ViewerPage() {
                       key={key}
                       type="button"
                       onClick={() => setLeftSpaceMode(key)}
-                      className={`px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                      className={`min-h-[32px] px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
                         leftSpaceMode === key
                           ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
                           : 'text-[#324a6d] dark:text-[#a8b2d1]'
@@ -1318,11 +1539,11 @@ export function ViewerPage() {
                   ))}
                 </div>
 
-                {/* Expand / Collapse Ruang Catatan */}
+                {/* Expand / Collapse Ruang Catatan (Desktop lg+) */}
                 <button
                   type="button"
                   onClick={() => setSplitRatio(isNotesFull ? 'even' : 'notes-full')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                  className={`hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                     isNotesFull
                       ? 'border-[#64ffda] bg-[#0a192f] text-[#64ffda]'
                       : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda]'
@@ -1346,10 +1567,24 @@ export function ViewerPage() {
                   )}
                 </button>
 
+                {/* Mobile Paper & Format Options Toggle (<md) */}
+                <button
+                  type="button"
+                  onClick={() => setMobileNoteToolsOpen((v) => !v)}
+                  className={`md:hidden inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                    mobileNoteToolsOpen
+                      ? 'border-[#64ffda] bg-[#0a192f] text-[#64ffda]'
+                      : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>Atur Kertas</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={handleDownloadPersonalNotes}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#233554] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer whitespace-nowrap shrink-0"
+                  className="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#233554] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer whitespace-nowrap shrink-0"
                   title="Unduh catatan teks sebagai file Markdown (.md)"
                 >
                   <Download className="w-3 h-3" />
@@ -1359,7 +1594,7 @@ export function ViewerPage() {
                 <button
                   type="button"
                   onClick={() => persistNotes(notes)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0ea5e9]/15 dark:bg-[#64ffda]/15 text-[#0369a1] dark:text-[#64ffda] hover:opacity-90 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0ea5e9]/15 dark:bg-[#64ffda]/15 text-[#0369a1] dark:text-[#64ffda] hover:opacity-90 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Save className="w-3 h-3" />
                   <span>Simpan</span>
@@ -1367,8 +1602,12 @@ export function ViewerPage() {
               </div>
             </div>
 
-            {/* GDocs Formatting Toolbar & Paper Orientation / Size / Style Selector */}
-            <div className="px-4 py-2 border-b border-[#e2ecf8] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#112240] flex items-center justify-between gap-2.5 flex-wrap">
+            {/* GDocs Formatting Toolbar & Paper Orientation / Size / Style Selector (always shown md+, toggled on <md) */}
+            <div
+              className={`${
+                mobileNoteToolsOpen ? 'flex' : 'hidden md:flex'
+              } px-3.5 sm:px-4 py-2 border-b border-[#e2ecf8] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#112240] items-center justify-between gap-2.5 flex-wrap`}
+            >
               {leftSpaceMode !== 'canvas' ? (
                 <div className="flex items-center gap-1 flex-wrap">
                   <button
@@ -1517,11 +1756,20 @@ export function ViewerPage() {
                     ))}
                   </div>
                 )}
+
+                <button
+                  type="button"
+                  onClick={handleDownloadPersonalNotes}
+                  className="md:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Unduh .MD</span>
+                </button>
               </div>
             </div>
 
             {/* Left Pane Body (Generous height without cramped inner box) */}
-            <div className="p-4 sm:p-6 space-y-5">
+            <div className="p-3 sm:p-5 space-y-4 sm:space-y-5">
               {/* GDocs Text Editor Block */}
               {leftSpaceMode !== 'canvas' && (
                 <div
@@ -1599,16 +1847,17 @@ export function ViewerPage() {
                             activePageId === pg.id
                               ? 'border-[#FF4081]/75 ring-2 ring-[#FF4081]/20'
                               : 'border-[#c5d6ec] dark:border-[#233554]'
+                          } ${
+                            isLandscape
+                              ? noteLayout.noteScale === 'standard'
+                                ? 'min-h-[260px] sm:min-h-[420px]'
+                                : 'min-h-[420px] sm:min-h-[540px]'
+                              : leftSpaceMode === 'canvas'
+                                ? 'min-h-[400px] sm:min-h-[620px]'
+                                : 'min-h-[360px] sm:min-h-[540px]'
                           }`}
                           style={{
                             aspectRatio: isLandscape ? '297 / 210' : '210 / 297',
-                            minHeight: isLandscape
-                              ? noteLayout.noteScale === 'standard'
-                                ? '420px'
-                                : '540px'
-                              : leftSpaceMode === 'canvas'
-                                ? '620px'
-                                : '540px',
                           }}
                         >
                           <div className="absolute top-2.5 left-3 right-3 z-10 flex items-center justify-between gap-2 pointer-events-none">
@@ -1681,9 +1930,9 @@ export function ViewerPage() {
 
         {/* RIGHT PANE: Study Material Viewer & Editor (DOCX / PPTX / PDF + Text + Pages / MD / TXT / IMAGE) */}
         <section
-          className={`${rightColSpan} rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] flex flex-col min-h-[640px] overflow-hidden min-w-0`}
+          className={`${rightColSpan} rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] flex-col min-h-[420px] sm:min-h-[640px] overflow-hidden min-w-0`}
         >
-          <div className="px-4 py-3 border-b border-[#e2ecf8] dark:border-[#233554] flex items-center justify-between gap-2 flex-wrap">
+          <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 border-b border-[#e2ecf8] dark:border-[#233554] flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff]">
                 File Materi ({file.fileType})

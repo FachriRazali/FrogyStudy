@@ -159,7 +159,9 @@ export function ViewerMascotBuddy({
   activityHint,
 }: ViewerMascotBuddyProps) {
   const [chatOpen, setChatOpen] = useState(false);
-  const [bubbleVisible, setBubbleVisible] = useState(true);
+  const [bubbleVisible, setBubbleVisible] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 640 : true
+  );
   const [bubbleDismissedManually, setBubbleDismissedManually] = useState(false);
   const [tipIndex, setTipIndex] = useState(0);
   const [bubbleText, setBubbleText] = useState<string>(LOCAL_ENCOURAGEMENTS[0]);
@@ -196,7 +198,7 @@ export function ViewerMascotBuddy({
     setBubbleError(null);
     setChatError(null);
     setBubbleDismissedManually(false);
-    setBubbleVisible(true);
+    setBubbleVisible(typeof window !== 'undefined' ? window.innerWidth >= 640 : true);
     setBubbleText(
       isCompleted
         ? 'Kwak! Materi ini sudah tuntas! Ketuk aku kalau mau review cepat atau minta quiz singkat.'
@@ -406,7 +408,7 @@ export function ViewerMascotBuddy({
             exit={{ opacity: 0, y: 14, scale: 0.96 }}
             transition={{ duration: 0.2, ease: 'easeOut' }}
             aria-label="Obrolan Frogy Study Buddy"
-            className="pointer-events-auto mb-1.5 w-[calc(100vw-1rem)] max-w-[390px] rounded-2xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] shadow-2xl overflow-hidden flex flex-col max-h-[min(68vh,510px)]"
+            className="pointer-events-auto mb-1.5 w-[calc(100vw-1rem)] max-w-[390px] rounded-2xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] shadow-2xl overflow-hidden flex flex-col max-h-[min(74dvh,520px)]"
           >
             {/* Chat Header */}
             <div className="px-3.5 py-2.5 border-b border-[#dbe7f7] dark:border-[#233554] bg-white dark:bg-[#172a45] flex items-center justify-between gap-2">
@@ -542,7 +544,7 @@ export function ViewerMascotBuddy({
                   type="button"
                   disabled={sending}
                   onClick={() => handleSendMessage(qp.prompt)}
-                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-[#172a45] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50"
+                  className="shrink-0 inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-[#172a45] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50"
                 >
                   <Sparkles className="w-3 h-3 text-[#FF4081]" />
                   <span>{qp.label}</span>
@@ -585,8 +587,8 @@ export function ViewerMascotBuddy({
         )}
       </AnimatePresence>
 
-      {/* Bottom-Left Corner Anchor Row: Half-Body Frogy + Speech Bubble */}
-      <div className="flex items-end gap-2">
+      {/* Bottom-Left Corner Anchor Row: Half-Body Frogy + Speech Bubble (stacks above mascot on mobile to avoid overlapping LofiDock) */}
+      <div className="flex flex-col-reverse sm:flex-row items-start sm:items-end gap-1.5 sm:gap-2">
         {/* Interactive Peeking Half-Body Mascot */}
         <div className="relative pointer-events-auto">
           {/* Tap Micro-Reaction Badge */}
@@ -598,7 +600,7 @@ export function ViewerMascotBuddy({
                 animate={{ opacity: 1, y: -12, scale: 1 }}
                 exit={{ opacity: 0, y: -22, scale: 0.9 }}
                 transition={{ duration: 0.55 }}
-                className="pointer-events-none absolute -top-5 left-4 px-2 py-0.5 rounded-lg bg-[#FF4081] text-white font-display text-[10px] font-bold shadow-md whitespace-nowrap"
+                className="pointer-events-none absolute -top-5 left-2 sm:left-4 px-2 py-0.5 rounded-lg bg-[#FF4081] text-white font-display text-[10px] font-bold shadow-md whitespace-nowrap"
               >
                 Ribbit! ✨
               </motion.span>
@@ -614,7 +616,7 @@ export function ViewerMascotBuddy({
             title="Ketuk Frogy untuk tips belajar, semangat, dan tanya materi!"
             className="group relative flex items-end justify-center pt-1 px-1 rounded-t-2xl focus:outline-none cursor-pointer"
           >
-            <div className="w-[88px] sm:w-[106px] flex items-end justify-center drop-shadow-[0_6px_14px_rgba(31,29,26,0.18)]">
+            <div className="w-[64px] sm:w-[104px] flex items-end justify-center drop-shadow-[0_6px_14px_rgba(31,29,26,0.18)]">
               <FrogyHalfBody
                 mood={mascotMood}
                 equippedMascot={equippedMascot}
@@ -627,22 +629,23 @@ export function ViewerMascotBuddy({
             </div>
 
             {!chatOpen && !bubbleVisible && (
-              <span className="absolute top-1 right-0 w-5 h-5 rounded-lg bg-[#FF4081] text-white flex items-center justify-center shadow-sm">
+              <span className="absolute top-0.5 -right-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg bg-[#FF4081] text-white text-[10px] font-bold shadow-sm">
                 <MessageCircleHeart className="w-3 h-3" />
+                <span className="sm:hidden">AI</span>
               </span>
             )}
           </motion.button>
         </div>
 
-        {/* Floating Study Tip / Frogy-Encouragement Bubble beside Mascot */}
+        {/* Floating Study Tip / Frogy-Encouragement Bubble */}
         <AnimatePresence>
           {!chatOpen && bubbleVisible && (
             <motion.div
-              initial={{ opacity: 0, x: -10, scale: 0.95 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: -8, scale: 0.95 }}
+              initial={{ opacity: 0, y: 6, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.95 }}
               transition={{ duration: 0.18 }}
-              className="pointer-events-auto mb-2 max-w-[225px] sm:max-w-[275px] rounded-2xl rounded-bl-sm border border-[#c5d6ec] dark:border-[#2e4a72] bg-white/96 dark:bg-[#172a45]/96 backdrop-blur-xs px-3 py-2.5 shadow-lg"
+              className="pointer-events-auto mb-1 sm:mb-2 max-w-[235px] sm:max-w-[275px] rounded-2xl rounded-bl-sm border border-[#c5d6ec] dark:border-[#2e4a72] bg-white/96 dark:bg-[#172a45]/96 backdrop-blur-xs px-3 py-2.5 shadow-lg"
             >
               <div className="flex items-start justify-between gap-2">
                 <p className="text-[11px] sm:text-xs font-medium text-[#0a192f] dark:text-[#e6f1ff] leading-snug">
@@ -662,7 +665,7 @@ export function ViewerMascotBuddy({
                     setBubbleVisible(false);
                     setBubbleDismissedManually(true);
                   }}
-                  className="p-0.5 rounded-md text-[#4a6285] dark:text-[#8892b0] hover:text-[#0a192f] dark:hover:text-[#e6f1ff] cursor-pointer shrink-0"
+                  className="p-1 rounded-md text-[#4a6285] dark:text-[#8892b0] hover:text-[#0a192f] dark:hover:text-[#e6f1ff] cursor-pointer shrink-0"
                   aria-label="Tutup gelembung tips"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -674,7 +677,7 @@ export function ViewerMascotBuddy({
                   type="button"
                   disabled={loadingTip}
                   onClick={() => handleFetchAiTip('encouragement')}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0f766e]/12 dark:bg-[#0a192f] hover:bg-[#0f766e]/20 text-[#0f766e] dark:text-[#64ffda] text-[10px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg bg-[#0f766e]/12 dark:bg-[#0a192f] hover:bg-[#0f766e]/20 text-[#0f766e] dark:text-[#64ffda] text-[10px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw className={`w-2.5 h-2.5 ${loadingTip ? 'animate-spin' : ''}`} />
                   <span>Tips AI</span>
@@ -686,7 +689,7 @@ export function ViewerMascotBuddy({
                     setChatOpen(true);
                     window.setTimeout(() => inputRef.current?.focus(), 140);
                   }}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FF4081] hover:bg-[#E73370] text-white text-[10px] font-semibold whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg bg-[#FF4081] hover:bg-[#E73370] text-white text-[10px] font-semibold whitespace-nowrap cursor-pointer"
                 >
                   <MessageCircleHeart className="w-2.5 h-2.5" />
                   <span>Tanya Frogy</span>

@@ -209,7 +209,7 @@ export function LofiPlayerDock() {
   const audioActive = (isPlaying || anyAmbient) && !muted;
 
   return (
-    <div className="fixed bottom-4 right-4 z-30 flex flex-col items-end gap-2">
+    <div className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-30 flex flex-col items-end gap-2">
       <AnimatePresence>
         {dockExpanded && (
           <motion.div
@@ -217,7 +217,7 @@ export function LofiPlayerDock() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.97 }}
             transition={{ duration: 0.18 }}
-            className="w-[calc(100vw-2rem)] sm:w-[370px] rounded-3xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#172a45] p-4 shadow-2xl"
+            className="w-[calc(100vw-1.5rem)] sm:w-[370px] max-h-[70dvh] overflow-y-auto rounded-3xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#172a45] p-3.5 sm:p-4 shadow-2xl"
           >
             <div className="flex items-center justify-between gap-2 mb-3">
               <div className="flex items-center gap-2">
@@ -231,7 +231,7 @@ export function LofiPlayerDock() {
               <button
                 type="button"
                 onClick={() => setDockExpanded(false)}
-                className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] cursor-pointer"
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] cursor-pointer"
                 aria-label="Perkecil pemutar lofi"
               >
                 <ChevronDown className="w-4 h-4" />
@@ -243,12 +243,12 @@ export function LofiPlayerDock() {
         )}
       </AnimatePresence>
 
-      {/* Compact Mini Pill Dock (height 40px) */}
-      <div className="h-10 rounded-full border border-[#c5d6ec] dark:border-[#2e4a72] bg-white/95 dark:bg-[#172a45]/95 backdrop-blur-md shadow-lg px-2 flex items-center gap-1.5">
+      {/* Compact Mini Pill Dock (compact icon pill on <sm mobile so it never crowds bottom edge) */}
+      <div className="h-10 sm:h-10 rounded-full border border-[#c5d6ec] dark:border-[#2e4a72] bg-white/95 dark:bg-[#172a45]/95 backdrop-blur-md shadow-lg px-1.5 sm:px-2 flex items-center gap-1 sm:gap-1.5">
         <button
           type="button"
           onClick={togglePlay}
-          className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+          className={`w-8 h-8 sm:w-7 sm:h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
             isPlaying
               ? 'bg-[#FF4081] text-white'
               : 'bg-[#0a192f]/10 dark:bg-[#0a192f] text-[#0a192f] dark:text-[#64ffda] hover:bg-[#FF4081] hover:text-white'
@@ -261,7 +261,7 @@ export function LofiPlayerDock() {
         <button
           type="button"
           onClick={() => setDockExpanded((v) => !v)}
-          className="inline-flex items-center gap-2 px-1.5 py-1 text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 sm:gap-2 px-1.5 py-1.5 text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer whitespace-nowrap"
           aria-label="Buka mixer lagu lofi dan suara alam"
         >
           {audioActive ? (
@@ -286,7 +286,7 @@ export function LofiPlayerDock() {
             <Headphones className="w-3.5 h-3.5 text-[#0f766e] dark:text-[#64ffda]" />
           )}
 
-          <span className="max-w-[125px] sm:max-w-[165px] truncate">
+          <span className="hidden sm:inline max-w-[165px] truncate">
             {isPlaying ? currentTrack.title : 'Lofi & Suara Fokus'}
           </span>
           <ChevronUp

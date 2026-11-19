@@ -65,7 +65,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden p-2 -ml-1.5 rounded-xl text-[#172a45] dark:text-[#a8b2d1] hover:bg-[#d7e5f8] dark:hover:bg-[#233554] cursor-pointer"
+              className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center -ml-1.5 rounded-xl text-[#172a45] dark:text-[#a8b2d1] hover:bg-[#d7e5f8] dark:hover:bg-[#233554] cursor-pointer shrink-0"
               aria-label="Buka menu navigasi"
             >
               <Menu className="w-5 h-5" />
@@ -121,11 +121,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
           {/* Zone 3: Wallet / Account / Theme / Primary Upload Action */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Mobile (<md) Mission Button */}
+            {/* Tablet (sm..md) Mission Button — moved to mobile drawer on <sm so 360px header stays uncluttered */}
             <button
               type="button"
               onClick={() => setMissionDrawerOpen(true)}
-              className="md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-[#D81B60] dark:text-[#FF8AB3] bg-[#FF4081]/12 dark:bg-[#FF4081]/18 cursor-pointer whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex md:hidden items-center gap-1 min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-semibold text-[#D81B60] dark:text-[#FF8AB3] bg-[#FF4081]/12 dark:bg-[#FF4081]/18 cursor-pointer whitespace-nowrap shrink-0"
               aria-label="Buka Daftar Misi"
             >
               <Target className="w-3.5 h-3.5 shrink-0" />
@@ -135,7 +135,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] hover:border-[#64ffda] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 sm:gap-2 min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] hover:border-[#64ffda] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               title={isFirebaseMode ? 'Terhubung ke Cloud Firestore' : 'Masuk dengan Google (Firebase)'}
             >
               {user && (
@@ -170,7 +170,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={toggleTheme}
-              className="hidden sm:inline-flex p-2 lg:p-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-[#172a45] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors cursor-pointer shrink-0"
+              className="hidden sm:inline-flex min-h-[38px] min-w-[38px] items-center justify-center p-2 lg:p-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-[#172a45] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors cursor-pointer shrink-0"
               aria-label="Ganti mode terang atau gelap"
               title={theme === 'light' ? 'Aktifkan Deep Navy Slate' : 'Aktifkan Soft White Terang'}
             >
@@ -180,7 +180,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setUploadModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 xl:px-4 py-2 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 sm:px-3 xl:px-4 py-1.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Unggah file materi"
             >
               <Upload className="w-4 h-4 shrink-0" />
@@ -225,21 +225,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 </button>
               </div>
 
-              <nav className="py-4 space-y-1 flex-1">
+              <nav className="py-4 space-y-1.5 flex-1 overflow-y-auto">
                 {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
                   <NavLink
                     key={to}
                     to={to}
                     onClick={() => setMobileMenuOpen(false)}
                     className={({ isActive }) =>
-                      `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium ${
+                      `flex items-center gap-3 min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-medium ${
                         isActive
                           ? 'bg-[#e6f1ff] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#64ffda] font-semibold border border-[#c5d6ec] dark:border-[#2e4a72]'
                           : 'text-[#324a6d] dark:text-[#a8b2d1]'
                       }`
                     }
                   >
-                    <Icon className="w-4 h-4" />
+                    <Icon className="w-4 h-4 shrink-0" />
                     <span>{label}</span>
                   </NavLink>
                 ))}
@@ -250,10 +250,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     setMobileMenuOpen(false);
                     setMissionDrawerOpen(true);
                   }}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold text-[#D81B60] dark:text-[#FF8AB3] bg-[#FF4081]/12 dark:bg-[#FF4081]/18"
+                  className="w-full flex items-center justify-between min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-semibold text-[#D81B60] dark:text-[#FF8AB3] bg-[#FF4081]/12 dark:bg-[#FF4081]/18 cursor-pointer"
                 >
                   <span className="flex items-center gap-3">
-                    <Target className="w-4 h-4" />
+                    <Target className="w-4 h-4 shrink-0" />
                     <span>Daftar Misi</span>
                   </span>
                   <span className="font-mono text-xs tabular-nums">
@@ -264,10 +264,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={toggleTheme}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium text-[#324a6d] dark:text-[#a8b2d1] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f]"
+                  className="w-full flex items-center justify-between min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-medium text-[#324a6d] dark:text-[#a8b2d1] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] cursor-pointer"
                 >
                   <span className="flex items-center gap-3">
-                    {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-[#fbbf24]" />}
+                    {theme === 'light' ? <Moon className="w-4 h-4 shrink-0" /> : <Sun className="w-4 h-4 text-[#fbbf24] shrink-0" />}
                     <span>{theme === 'light' ? 'Deep Navy Slate' : 'Soft White Terang'}</span>
                   </span>
                 </button>
@@ -280,7 +280,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     setMobileMenuOpen(false);
                     setAuthModalOpen(true);
                   }}
-                  className="pt-4 border-t border-[#dbe7f7] dark:border-[#233554] flex items-center gap-3 text-left"
+                  className="pt-4 border-t border-[#dbe7f7] dark:border-[#233554] flex items-center gap-3 text-left min-h-[48px] cursor-pointer"
                 >
                   <span className="w-9 h-9 rounded-xl bg-[#FF4081]/14 text-[#FF4081] flex items-center justify-center shrink-0">
                     <User className="w-4 h-4" />
@@ -302,7 +302,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Container */}
       <main
-        className={`flex-1 w-full mx-auto px-3 sm:px-5 lg:px-7 pt-5 sm:pt-7 pb-20 sm:pb-16 ${
+        className={`flex-1 w-full mx-auto px-3 sm:px-5 lg:px-7 pt-4 sm:pt-7 pb-24 sm:pb-16 ${
           isWideViewer ? 'max-w-[1720px]' : 'max-w-[1320px]'
         }`}
       >
@@ -317,7 +317,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.96 }}
             transition={{ duration: 0.2 }}
-            className="fixed bottom-18 right-4 sm:right-5 z-50 max-w-sm w-[calc(100%-2rem)] rounded-2xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#172a45] p-4 shadow-xl flex items-start gap-3"
+            className="fixed bottom-16 sm:bottom-18 left-3 right-3 sm:left-auto sm:right-5 z-50 sm:max-w-sm sm:w-full rounded-2xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#172a45] p-3.5 sm:p-4 shadow-xl flex items-start gap-3"
           >
             {toast.tone === 'error' ? (
               <AlertCircle className="w-5 h-5 text-[#ef4444] shrink-0 mt-0.5" />

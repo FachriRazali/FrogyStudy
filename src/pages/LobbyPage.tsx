@@ -66,6 +66,7 @@ export function LobbyPage() {
   const [syncAudioWithScene, setSyncAudioWithScene] = useState<boolean>(true);
   const [selectedBuddy, setSelectedBuddy] = useState<TownPresenceEntry | null>(null);
   const [claimingFocus, setClaimingFocus] = useState<boolean>(false);
+  const [mobileLobbyTab, setMobileLobbyTab] = useState<'town' | 'desk'>('town');
 
   const hydratedInitialRef = useRef(false);
 
@@ -232,8 +233,8 @@ export function LobbyPage() {
         </div>
 
         {/* Atmosphere Switcher + Audio Sync */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center p-1 rounded-xl bg-[#d6e4f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554]">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="grid grid-cols-4 sm:inline-flex items-center p-1 rounded-xl bg-[#d6e4f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554]">
             {WEATHER_OPTIONS.map(({ id, label, icon: Icon }) => {
               const active = weather === id;
               return (
@@ -241,13 +242,13 @@ export function LobbyPage() {
                   key={id}
                   type="button"
                   onClick={() => handleSelectWeather(id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
                       : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span>{label}</span>
                 </button>
               );
@@ -257,7 +258,7 @@ export function LobbyPage() {
           <button
             type="button"
             onClick={() => setSyncAudioWithScene((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               syncAudioWithScene
                 ? 'border-[#0f766e]/40 dark:border-[#64ffda]/40 bg-white dark:bg-[#172a45] text-[#0f766e] dark:text-[#64ffda]'
                 : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#4a6285] dark:text-[#8892b0]'
@@ -270,10 +271,38 @@ export function LobbyPage() {
         </div>
       </div>
 
+      {/* Mobile & Tablet (<lg) Quick Tab Switcher: Peta FocusTown vs Meja Pomodoro & Lofi */}
+      <div className="lg:hidden grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#d6e4f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554]">
+        <button
+          type="button"
+          onClick={() => setMobileLobbyTab('town')}
+          className={`min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+            mobileLobbyTab === 'town'
+              ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
+              : 'text-[#324a6d] dark:text-[#a8b2d1]'
+          }`}
+        >
+          <MapPin className="w-3.5 h-3.5" />
+          <span>Peta & Teman ({townPresence.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileLobbyTab('desk')}
+          className={`min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+            mobileLobbyTab === 'desk'
+              ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
+              : 'text-[#324a6d] dark:text-[#a8b2d1]'
+          }`}
+        >
+          <Timer className="w-3.5 h-3.5" />
+          <span>Timer & Radio Lofi</span>
+        </button>
+      </div>
+
       {/* Main 12-Col Bento Lobby Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left 8 Cols: Interactive Town Map + Zone Selector + Active Residents */}
-        <div className="lg:col-span-8 space-y-5">
+        <div className={`${mobileLobbyTab === 'town' ? 'block' : 'hidden lg:block'} lg:col-span-8 space-y-5`}>
           <FocusTownCanvas
             weather={weather}
             selectedZone={selectedZone}
@@ -468,9 +497,9 @@ export function LobbyPage() {
         </div>
 
         {/* Right 4 Cols: Desk Check-in & Focus Timer + Lofi Mixer */}
-        <aside className="lg:col-span-4 space-y-5">
+        <aside className={`${mobileLobbyTab === 'desk' ? 'block' : 'hidden lg:block'} lg:col-span-4 space-y-5`}>
           {/* Focus Desk Card */}
-          <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 space-y-4">
+          <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-5 space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <p className="text-xs font-semibold text-[#0f766e] dark:text-[#64ffda]">

@@ -240,7 +240,7 @@ export function DashboardPage() {
       {/* Row 1: Cool Slate Study Hero + Interactive Focus Sprint Desk */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Dominant Hero */}
-        <section className="lg:col-span-8 relative overflow-hidden rounded-3xl border border-[#b9cde8] dark:border-[#233554] bg-gradient-to-br from-white via-[#eef5ff] to-[#e6f1ff] dark:from-[#172a45] dark:via-[#14253e] dark:to-[#0f1f36] p-6 sm:p-8 flex flex-col justify-between">
+        <section className="lg:col-span-8 relative overflow-hidden rounded-3xl border border-[#b9cde8] dark:border-[#233554] bg-gradient-to-br from-white via-[#eef5ff] to-[#e6f1ff] dark:from-[#172a45] dark:via-[#14253e] dark:to-[#0f1f36] p-4 sm:p-7 flex flex-col justify-between">
           <svg
             aria-hidden="true"
             className="pointer-events-none absolute -right-12 -top-12 w-64 h-64 opacity-25 dark:opacity-20"
@@ -282,12 +282,12 @@ export function DashboardPage() {
                 {tipIndex !== null ? FROGY_TIPS[tipIndex] : frogyMessage}
               </p>
 
-              <div className="mt-5 flex flex-wrap items-center gap-3">
+              <div className="mt-4 sm:mt-5 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3">
                 {nextStudyFile ? (
                   <button
                     type="button"
                     onClick={() => navigate(`/viewer/${nextStudyFile.id}`)}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <BookOpen className="w-4 h-4" />
                     <span>Lanjutkan Baca</span>
@@ -296,7 +296,7 @@ export function DashboardPage() {
                   <button
                     type="button"
                     onClick={() => setUploadModalOpen(true)}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <UploadCloud className="w-4 h-4" />
                     <span>Unggah Materi</span>
@@ -305,19 +305,19 @@ export function DashboardPage() {
 
                 <Link
                   to="/lobby"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#2e4a72] bg-white dark:bg-[#0a192f] text-sm font-semibold text-[#0a192f] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 sm:px-4 py-2.5 rounded-xl border border-[#2e4a72] bg-white dark:bg-[#0a192f] text-xs sm:text-sm font-semibold text-[#0a192f] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap shrink-0"
                 >
-                  <Compass className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
+                  <Compass className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />
                   <span>Focus Town</span>
-                  <Headphones className="w-3.5 h-3.5 opacity-80" />
+                  <Headphones className="hidden sm:inline w-3.5 h-3.5 opacity-80" />
                 </Link>
 
                 <button
                   type="button"
                   onClick={() => setMissionDrawerOpen(true)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#FF4081] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 sm:px-4 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-xs sm:text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#FF4081] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <Target className="w-4 h-4 text-[#FF4081]" />
+                  <Target className="w-4 h-4 text-[#FF4081] shrink-0" />
                   <span>
                     Misi ({quests.filter((q) => q.isCompleted).length}/{quests.length})
                   </span>
@@ -348,7 +348,7 @@ export function DashboardPage() {
         </section>
 
         {/* Right Column: Live Focus Sprint Timer + Wallet Metrics */}
-        <section className="lg:col-span-4 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6 flex flex-col justify-between gap-5">
+        <section className="lg:col-span-4 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-6 flex flex-col justify-between gap-4 sm:gap-5">
           <div>
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0284c7] dark:text-[#38bdf8]">
@@ -516,7 +516,7 @@ export function DashboardPage() {
 
       {/* Row 3: Recent Materials + Quick Mission Preview */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <section className="lg:col-span-7 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6">
+        <section className="lg:col-span-7 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-6">
           <div className="flex items-center justify-between gap-4 mb-4">
             <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
               Materi Belajar Terbaru
@@ -537,7 +537,7 @@ export function DashboardPage() {
               <button
                 type="button"
                 onClick={() => setUploadModalOpen(true)}
-                className="mt-3 px-4 py-2 rounded-xl bg-[#FF4081] text-white text-xs font-semibold cursor-pointer"
+                className="mt-3 px-4 py-2.5 rounded-xl bg-[#FF4081] text-white text-xs font-semibold cursor-pointer"
               >
                 Unggah Materi Pertama
               </button>
@@ -574,10 +574,10 @@ export function DashboardPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                  <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
                     <Link
                       to={`/viewer/${file.id}`}
-                      className="px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap"
+                      className="flex-1 sm:flex-initial inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap"
                     >
                       Buka
                     </Link>
@@ -586,7 +586,7 @@ export function DashboardPage() {
                         type="button"
                         disabled={completingId === file.id}
                         onClick={() => handleMarkCompleted(file)}
-                        className="px-3 py-1.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                        className="flex-1 sm:flex-initial inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
                       >
                         {completingId === file.id ? '...' : 'Selesai +50 XP'}
                       </button>
@@ -599,7 +599,7 @@ export function DashboardPage() {
         </section>
 
         {/* Active Missions Snapshot Card */}
-        <section className="lg:col-span-5 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6">
+        <section className="lg:col-span-5 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-6">
           <div className="flex items-center justify-between gap-3 mb-4">
             <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
               Misi Hari Ini

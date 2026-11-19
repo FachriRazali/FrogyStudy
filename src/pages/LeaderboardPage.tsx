@@ -93,8 +93,54 @@ export function LeaderboardPage() {
         </section>
       )}
 
-      {/* Full Rankings Table */}
-      <section className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] overflow-x-auto">
+      {/* Mobile Ranking Cards (<md) — avoids cramped horizontal table scrolling */}
+      <section className="md:hidden space-y-2.5">
+        {entries.map((entry) => (
+          <div
+            key={entry.id}
+            className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 ${
+              entry.isCurrentUser
+                ? 'border-[#FF4081]/60 bg-[#FF4081]/8 dark:bg-[#1a2f4e]'
+                : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45]'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="font-mono text-sm font-bold tabular-nums w-7 text-center shrink-0 text-[#0a192f] dark:text-[#e6f1ff]">
+                #{entry.rank}
+              </span>
+              <FrogyMascot
+                mood="happy"
+                equippedMascot={entry.equippedMascot}
+                equippedHat={entry.equippedHat}
+                equippedGlasses={entry.equippedGlasses}
+                equippedBackground={entry.equippedBackground}
+                size="xs"
+              />
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
+                  {entry.name}
+                  {entry.isCurrentUser && (
+                    <span className="ml-1.5 text-xs font-semibold text-[#FF4081]">· Kamu</span>
+                  )}
+                </p>
+                <p className="text-[11px] font-mono text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
+                  Lv.{entry.level} · {entry.completedFiles} materi ·{' '}
+                  <span className="text-[#ea580c] dark:text-[#fb923c] font-semibold">
+                    {entry.streakCount}h
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <span className="font-mono text-sm font-bold tabular-nums text-[#FF4081] dark:text-[#64ffda] shrink-0">
+              {entry.xp} XP
+            </span>
+          </div>
+        ))}
+      </section>
+
+      {/* Full Rankings Table (md+) */}
+      <section className="hidden md:block rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] overflow-x-auto">
         <table className="w-full min-w-[640px] text-left border-collapse">
           <thead>
             <tr className="border-b border-[#dbe7f7] dark:border-[#233554] text-xs text-[#4a6285] dark:text-[#8892b0]">

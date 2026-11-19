@@ -98,9 +98,9 @@ export function ShopPage() {
   return (
     <div className="space-y-6">
       {/* Dressing Stage Hero */}
-      <section className="rounded-3xl border border-[#b9cde8] dark:border-[#233554] bg-gradient-to-br from-white via-[#edf4fc] to-[#e6f1ff] dark:from-[#172a45] dark:via-[#13243d] dark:to-[#0d1d35] p-6 sm:p-7">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-6">
+      <section className="rounded-3xl border border-[#b9cde8] dark:border-[#233554] bg-gradient-to-br from-white via-[#edf4fc] to-[#e6f1ff] dark:from-[#172a45] dark:via-[#13243d] dark:to-[#0d1d35] p-4 sm:p-7">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 sm:gap-6">
+          <div className="flex flex-col sm:flex-row items-center text-center sm:items-center sm:text-left gap-4 sm:gap-6">
             <FrogyMascot
               mood={celebrate ? 'celebrating' : 'happy'}
               equippedMascot={previewMascot}
@@ -125,7 +125,7 @@ export function ShopPage() {
 
               {/* Active Equipped Slots Summary */}
               {profile && (
-                <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#324a6d] dark:text-[#a8b2d1]">
+                <div className="mt-4 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-2 text-xs text-[#324a6d] dark:text-[#a8b2d1]">
                   {(
                     [
                       ['Mascot', 'Maskot', profile.equippedMascot || 'frogy'],
@@ -157,30 +157,32 @@ export function ShopPage() {
           </div>
 
           {/* Coin Wallet Display */}
-          <div className="md:text-right border-t md:border-t-0 md:border-l border-[#c5d6ec] dark:border-[#233554] pt-4 md:pt-0 md:pl-6 shrink-0">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4a6285] dark:text-[#a8b2d1]">
-              <Coins className="w-4 h-4 text-[#b45309] dark:text-[#fbbf24]" />
-              <span>Saldo Koinmu</span>
-            </span>
-            <p className="font-mono text-3xl font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff] mt-1">
-              {profile?.coins ?? 0}
-            </p>
+          <div className="flex sm:block items-center justify-between md:text-right border-t md:border-t-0 md:border-l border-[#c5d6ec] dark:border-[#233554] pt-4 md:pt-0 md:pl-6 shrink-0">
+            <div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4a6285] dark:text-[#a8b2d1]">
+                <Coins className="w-4 h-4 text-[#b45309] dark:text-[#fbbf24]" />
+                <span>Saldo Koinmu</span>
+              </span>
+              <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff] mt-0.5 sm:mt-1">
+                {profile?.coins ?? 0}
+              </p>
+            </div>
             <p className="text-xs text-[#4a6285] dark:text-[#8892b0] mt-1 font-mono tabular-nums">
-              {items.filter((i) => i.owned).length} / {items.length} item dimiliki
+              {items.filter((i) => i.owned).length} / {items.length} item
             </p>
           </div>
         </div>
       </section>
 
       {/* Category Filter Tabs */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#d6e4f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="flex sm:inline-flex items-center gap-1 p-1 rounded-xl bg-[#d6e4f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554] overflow-x-auto no-scrollbar">
           {(['ALL', 'Mascot', 'Hat', 'Glasses', 'Background'] as const).map((cat) => (
             <button
               key={cat}
               type="button"
               onClick={() => setCategory(cat)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 category === cat
                   ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
                   : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
@@ -190,7 +192,7 @@ export function ShopPage() {
             </button>
           ))}
         </div>
-        <span className="text-xs text-[#4a6285] dark:text-[#8892b0]">
+        <span className="hidden sm:inline text-xs text-[#4a6285] dark:text-[#8892b0]">
           Arahkan kursor pada item untuk mencoba di panggung pratinjau
         </span>
       </div>
