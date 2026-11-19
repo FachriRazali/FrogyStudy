@@ -11,6 +11,7 @@ import { ViewerPage } from './pages/ViewerPage';
 import { ShopPage } from './pages/ShopPage';
 import { LeaderboardPage } from './pages/LeaderboardPage';
 import { LmsIntegrationPage } from './pages/LmsIntegrationPage';
+import { ArenaPage } from './pages/ArenaPage';
 
 export default function App() {
   return (
@@ -24,6 +25,7 @@ export default function App() {
                 <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/lobby" element={<LobbyPage />} />
                 <Route path="/drive" element={<DrivePage />} />
+                <Route path="/arena" element={<ArenaPage />} />
                 <Route path="/viewer/:fileId" element={<ViewerPage />} />
                 <Route path="/shop" element={<ShopPage />} />
                 <Route path="/leaderboard" element={<LeaderboardPage />} />

@@ -14,6 +14,7 @@ import {
   buildShopItems,
   calcLevel,
   ensureUserSeededInFirestore,
+  fsAwardArenaReward,
   fsBuyShopItem,
   fsCheerTownBuddy,
   fsCreateFileRecord,
@@ -121,6 +122,7 @@ interface AppContextValue {
   }) => Promise<void>;
   leaveTownPresence: () => Promise<void>;
   cheerTownBuddy: (targetUid: string) => Promise<void>;
+  awardArenaReward: (xpGained: number, coinsGained: number, customTitle: string) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -1193,6 +1195,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser, localBackendAvailable, showToast, loadLocalBackend]
   );
 
+  const awardArenaReward = useCallback(
+    async (xpGained: number, coinsGained: number, customTitle: string) => {
+      const safeXp = Math.max(0, Math.min(250, Math.round(xpGained)));
+      const safeCoins = Math.max(0, Math.min(150, Math.round(coinsGained)));
+      if (safeXp === 0 && safeCoins === 0) return;
+
+      if (firebaseUser && user) {
+        const reward = await fsAwardArenaReward(
+          firebaseUser.uid,
+          safeXp,
+          safeCoins,
+          user,
+          completedFilesCount
+        );
+        triggerReward(reward, customTitle);
+        return;
+      }
+
+      if (!localBackendAvailable && user) {
+        const newXp = user.xp + safeXp;
+        const newCoins = user.coins + safeCoins;
+        const afterLvl = calcLevel(newXp).level;
+        setUser({ ...user, xp: newXp, coins: newCoins, ...calcLevel(newXp) });
+        triggerReward(
+          {
+            xpGained: safeXp,
+            coinsGained: safeCoins,
+            streakUpdated: false,
+            newStreak: user.streakCount,
+            leveledUp: afterLvl > user.level,
+            newLevel: afterLvl,
+            completedQuests: [],
+          },
+          customTitle
+        );
+        return;
+      }
+
+      const res = await apiRequest<{ user: UserProfile; reward: RewardEvent }>('/api/arena/reward', {
+        method: 'POST',
+        body: JSON.stringify({ xpGained: safeXp, coinsGained: safeCoins }),
+      });
+      setUser(res.user);
+      triggerReward(res.reward, customTitle);
+      await loadLocalBackend();
+    },
+    [firebaseUser, user, completedFilesCount, localBackendAvailable, triggerReward, loadLocalBackend]
+  );
+
   return (
     <AppContext.Provider
       value={{
@@ -1240,6 +1291,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updateTownPresence,
         leaveTownPresence,
         cheerTownBuddy,
+        awardArenaReward,
       }}
     >
       {children}

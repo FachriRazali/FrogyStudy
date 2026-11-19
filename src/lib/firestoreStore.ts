@@ -740,6 +740,49 @@ export async function fsTriggerQuest(
   };
 }
 
+export async function fsAwardArenaReward(
+  uid: string,
+  xpGained: number,
+  coinsGained: number,
+  user: UserProfile,
+  completedFilesCount: number
+): Promise<RewardEvent> {
+  const safeXp = Math.max(0, Math.min(250, Math.round(xpGained)));
+  const safeCoins = Math.max(0, Math.min(150, Math.round(coinsGained)));
+  const streak = computeNextStreak(user);
+  const newXp = user.xp + safeXp;
+  const newCoins = user.coins + safeCoins;
+  const beforeLvl = calcLevel(user.xp).level;
+  const afterLvl = calcLevel(newXp).level;
+
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      xp: newXp,
+      coins: newCoins,
+      streakCount: streak.newStreak,
+      lastActiveDate: streak.today,
+      updatedAt: serverTimestamp(),
+    });
+    await syncLeaderboardDoc(
+      uid,
+      { ...user, xp: newXp, coins: newCoins, streakCount: streak.newStreak },
+      completedFilesCount
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+
+  return {
+    xpGained: safeXp,
+    coinsGained: safeCoins,
+    streakUpdated: streak.streakUpdated,
+    newStreak: streak.newStreak,
+    leveledUp: afterLvl > beforeLvl,
+    newLevel: afterLvl,
+    completedQuests: [],
+  };
+}
+
 export async function fsBuyShopItem(
   uid: string,
   item: ShopCatalogItem,

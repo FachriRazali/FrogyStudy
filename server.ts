@@ -25,6 +25,11 @@ import {
   runFrogyChat,
 } from './server/frogyAi';
 import {
+  ArenaGenerateMode,
+  ArenaQuizFormat,
+  generateArenaContent,
+} from './server/arenaAi';
+import {
   discoverMoodleSite,
   fetchStandardMoodleToken,
   MoodleApiError,
@@ -1231,6 +1236,83 @@ async function startServer() {
         error: error?.message || 'Gagal memuat tips Frogy dari Gemini.',
       });
     }
+  });
+
+  // --- STUDY ARENA (FLASHCARDS, 5-Q QUIZ, BOSS BATTLE RPG) ---
+  app.post('/api/arena/generate', attachUser, async (req: AuthedRequest, res) => {
+    try {
+      const { mode, quizFormat, topic, fileTitle, materialExcerpt, notesExcerpt } = req.body as {
+        mode?: ArenaGenerateMode;
+        quizFormat?: ArenaQuizFormat;
+        topic?: string;
+        fileTitle?: string;
+        materialExcerpt?: string;
+        notesExcerpt?: string;
+      };
+
+      const safeMode: ArenaGenerateMode =
+        mode === 'flashcards' || mode === 'boss' ? mode : 'quiz';
+
+      const result = await generateArenaContent({
+        mode: safeMode,
+        quizFormat,
+        topic,
+        fileTitle,
+        materialExcerpt,
+        notesExcerpt,
+      });
+
+      res.json(result);
+    } catch (error: any) {
+      const status =
+        typeof error?.statusCode === 'number'
+          ? error.statusCode
+          : typeof error?.status === 'number'
+            ? error.status
+            : 500;
+      res.status(status).json({
+        error: error?.message || 'Gagal membuat soal Arena dengan Gemini AI.',
+      });
+    }
+  });
+
+  app.post('/api/arena/reward', attachUser, (req: AuthedRequest, res) => {
+    const userId = req.userId!;
+    const { xpGained, coinsGained } = req.body as {
+      xpGained?: number;
+      coinsGained?: number;
+    };
+
+    const safeXp = Math.max(0, Math.min(250, Math.round(Number(xpGained) || 0)));
+    const safeCoins = Math.max(0, Math.min(150, Math.round(Number(coinsGained) || 0)));
+
+    const beforeUser = getUserProfile(userId);
+    if (!beforeUser) {
+      return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+    }
+
+    db.prepare('UPDATE users SET xp = xp + ?, coins = coins + ? WHERE id = ?').run(
+      safeXp,
+      safeCoins,
+      userId
+    );
+
+    const streakResult = touchUserStreak(userId);
+    const afterUser = getUserProfile(userId)!;
+    broadcastUpdate('arena_reward', { userId });
+
+    res.json({
+      user: afterUser,
+      reward: {
+        xpGained: afterUser.xp - beforeUser.xp,
+        coinsGained: afterUser.coins - beforeUser.coins,
+        streakUpdated: streakResult.streakUpdated,
+        newStreak: streakResult.newStreak,
+        leveledUp: afterUser.level > beforeUser.level,
+        newLevel: afterUser.level,
+        completedQuests: [],
+      },
+    });
   });
 
   // --- FOCUSTOWN LOBBY PRESENCE (Local Server-Authoritative State) ---
