@@ -25,7 +25,7 @@ export function ArenaBossVisual({ bossId, state, size = 'lg' }: ArenaBossVisualP
       <svg
         viewBox="0 0 120 120"
         className={`${sizeCls} transition-transform duration-200 ${motionCls}`}
-        aria-label="Boss Slime Prokrastinasi"
+        aria-label="Procrastination Slime Boss"
       >
         <ellipse cx="60" cy="105" rx="40" ry="7" fill="rgba(10,25,47,0.35)" />
         {/* Slime Body */}
@@ -74,7 +74,7 @@ export function ArenaBossVisual({ bossId, state, size = 'lg' }: ArenaBossVisualP
       <svg
         viewBox="0 0 120 120"
         className={`${sizeCls} transition-transform duration-200 ${motionCls}`}
-        aria-label="Boss Golem Ujian Tengah"
+        aria-label="Midterm Golem Boss"
       >
         <ellipse cx="60" cy="108" rx="42" ry="7" fill="rgba(10,25,47,0.4)" />
         {/* Shoulders / Arms */}
@@ -133,7 +133,7 @@ export function ArenaBossVisual({ bossId, state, size = 'lg' }: ArenaBossVisualP
     <svg
       viewBox="0 0 120 120"
       className={`${sizeCls} transition-transform duration-200 ${motionCls}`}
-      aria-label="Boss Naga Deadline Final"
+      aria-label="Final Deadline Dragon Boss"
     >
       <ellipse cx="60" cy="108" rx="44" ry="7" fill="rgba(10,25,47,0.42)" />
       {/* Wings */}

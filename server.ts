@@ -717,6 +717,7 @@ async function startServer() {
         coinsGained: afterUser.coins - beforeUser.coins,
         streakUpdated: streakResult.streakUpdated,
         newStreak: streakResult.newStreak,
+        streakFreezeUsed: streakResult.streakFreezeUsed,
         leveledUp: afterUser.level > beforeUser.level,
         newLevel: afterUser.level,
         completedQuests,
@@ -903,14 +904,16 @@ async function startServer() {
       .all()
       .map((item: any) => {
         const activeMascot = user.equippedMascot || 'frogy';
+        const isUtility = item.category === 'Utility';
         const equipped =
-          (item.category === 'Hat' && user.equippedHat === item.slug) ||
-          (item.category === 'Glasses' && user.equippedGlasses === item.slug) ||
-          (item.category === 'Background' && user.equippedBackground === item.slug) ||
-          (item.category === 'Mascot' && activeMascot === item.slug);
+          !isUtility &&
+          ((item.category === 'Hat' && user.equippedHat === item.slug) ||
+            (item.category === 'Glasses' && user.equippedGlasses === item.slug) ||
+            (item.category === 'Background' && user.equippedBackground === item.slug) ||
+            (item.category === 'Mascot' && activeMascot === item.slug));
         return {
           ...item,
-          owned: ownedSet.has(item.id) || item.slug === 'frogy',
+          owned: isUtility ? false : ownedSet.has(item.id) || item.slug === 'frogy',
           equipped,
         };
       });
@@ -927,42 +930,57 @@ async function startServer() {
 
     if (!item) return res.status(404).json({ error: 'Item toko tidak ditemukan.' });
 
-    const alreadyOwned = db
-      .prepare('SELECT id FROM user_inventory WHERE user_id = ? AND shop_item_id = ?')
-      .get(userId, item.id);
-    if (alreadyOwned) {
-      return res.status(400).json({ error: 'Kamu sudah memiliki aksesoris ini.' });
+    const isUtility = item.category === 'Utility';
+    if (!isUtility) {
+      const alreadyOwned = db
+        .prepare('SELECT id FROM user_inventory WHERE user_id = ? AND shop_item_id = ?')
+        .get(userId, item.id);
+      if (alreadyOwned) {
+        return res.status(400).json({ error: 'Kamu sudah memiliki aksesoris ini.' });
+      }
     }
 
-    const userRow = db.prepare('SELECT coins FROM users WHERE id = ?').get(userId) as {
+    const userRow = db.prepare('SELECT coins, streak_freezes FROM users WHERE id = ?').get(userId) as {
       coins: number;
+      streak_freezes?: number | null;
     };
+    if (isUtility && (userRow.streak_freezes ?? 0) >= 5) {
+      return res.status(400).json({ error: 'Stok Streak Freeze sudah penuh (maksimal 5).' });
+    }
     if (userRow.coins < item.price) {
       return res
         .status(400)
         .json({ error: `Koin belum cukup. Butuh ${item.price - userRow.coins} koin lagi.` });
     }
 
-    const col =
-      item.category === 'Hat'
-        ? 'equipped_hat'
-        : item.category === 'Glasses'
-          ? 'equipped_glasses'
-          : item.category === 'Mascot'
-            ? 'equipped_mascot'
-            : 'equipped_background';
-
     const beforeUser = getUserProfile(userId)!;
     const tx = db.transaction(() => {
-      db.prepare(`UPDATE users SET coins = coins - ?, equipped_item = ?, ${col} = ? WHERE id = ?`).run(
-        item.price,
-        item.slug,
-        item.slug,
-        userId
-      );
-      db.prepare(
-        'INSERT INTO user_inventory (id, user_id, shop_item_id, purchased_at) VALUES (?, ?, ?, ?)'
-      ).run(createId('inv'), userId, item.id, new Date().toISOString());
+      if (isUtility) {
+        db.prepare(
+          'UPDATE users SET coins = coins - ?, streak_freezes = COALESCE(streak_freezes, 0) + 1 WHERE id = ?'
+        ).run(item.price, userId);
+        db.prepare(
+          'INSERT OR IGNORE INTO user_inventory (id, user_id, shop_item_id, purchased_at) VALUES (?, ?, ?, ?)'
+        ).run(createId('inv'), userId, item.id, new Date().toISOString());
+      } else {
+        const col =
+          item.category === 'Hat'
+            ? 'equipped_hat'
+            : item.category === 'Glasses'
+              ? 'equipped_glasses'
+              : item.category === 'Mascot'
+                ? 'equipped_mascot'
+                : 'equipped_background';
+        db.prepare(`UPDATE users SET coins = coins - ?, equipped_item = ?, ${col} = ? WHERE id = ?`).run(
+          item.price,
+          item.slug,
+          item.slug,
+          userId
+        );
+        db.prepare(
+          'INSERT INTO user_inventory (id, user_id, shop_item_id, purchased_at) VALUES (?, ?, ?, ?)'
+        ).run(createId('inv'), userId, item.id, new Date().toISOString());
+      }
     });
     tx();
 
@@ -1110,6 +1128,7 @@ async function startServer() {
         coinsGained: afterUser.coins - beforeUser.coins,
         streakUpdated: streakResult.streakUpdated,
         newStreak: streakResult.newStreak,
+        streakFreezeUsed: streakResult.streakFreezeUsed,
         leveledUp: afterUser.level > beforeUser.level,
         newLevel: afterUser.level,
         completedQuests: [completed],
@@ -1173,6 +1192,7 @@ async function startServer() {
         materialImage: context?.materialImage,
         isCompleted: context?.isCompleted,
         activityHint: context?.activityHint,
+        preferredLanguage: context?.preferredLanguage,
       };
 
       const result = await runFrogyChat({
@@ -1217,6 +1237,7 @@ async function startServer() {
         materialImage: context?.materialImage,
         isCompleted: context?.isCompleted,
         activityHint: context?.activityHint,
+        preferredLanguage: context?.preferredLanguage,
       };
 
       const result = await generateFrogyTip({
@@ -1238,19 +1259,34 @@ async function startServer() {
     }
   });
 
-  // --- STUDY ARENA (FLASHCARDS, 5-Q QUIZ, BOSS BATTLE RPG) ---
+  // --- STUDY ARENA (FLASHCARDS, DYNAMIC RANDOM QUIZ, BOSS BATTLE RPG) ---
   app.post('/api/arena/generate', attachUser, async (req: AuthedRequest, res) => {
     try {
-      const { mode, quizFormat, topic, fileTitle, materialExcerpt, notesExcerpt, materialImage } =
-        req.body as {
-          mode?: ArenaGenerateMode;
-          quizFormat?: ArenaQuizFormat;
-          topic?: string;
-          fileTitle?: string;
-          materialExcerpt?: string;
-          notesExcerpt?: string;
-          materialImage?: { base64: string; mimeType: string } | null;
-        };
+      const {
+        mode,
+        quizFormat,
+        questionCount,
+        variationSeed,
+        avoidQuestions,
+        preferredLanguage,
+        topic,
+        fileTitle,
+        materialExcerpt,
+        notesExcerpt,
+        materialImage,
+      } = req.body as {
+        mode?: ArenaGenerateMode;
+        quizFormat?: ArenaQuizFormat;
+        questionCount?: number;
+        variationSeed?: string;
+        avoidQuestions?: string[];
+        preferredLanguage?: 'id' | 'en';
+        topic?: string;
+        fileTitle?: string;
+        materialExcerpt?: string;
+        notesExcerpt?: string;
+        materialImage?: { base64: string; mimeType: string } | null;
+      };
 
       const safeMode: ArenaGenerateMode =
         mode === 'flashcards' || mode === 'boss' ? mode : 'quiz';
@@ -1258,6 +1294,10 @@ async function startServer() {
       const result = await generateArenaContent({
         mode: safeMode,
         quizFormat,
+        questionCount,
+        variationSeed,
+        avoidQuestions,
+        preferredLanguage,
         topic,
         fileTitle,
         materialExcerpt,
@@ -1311,6 +1351,7 @@ async function startServer() {
         coinsGained: afterUser.coins - beforeUser.coins,
         streakUpdated: streakResult.streakUpdated,
         newStreak: streakResult.newStreak,
+        streakFreezeUsed: streakResult.streakFreezeUsed,
         leveledUp: afterUser.level > beforeUser.level,
         newLevel: afterUser.level,
         completedQuests: [],

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import DOMPurify from 'dompurify';
 import {
   AlertTriangle,
@@ -30,6 +31,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getStoredToken } from '../lib/api';
+import { APP_COPY } from '../lib/i18n';
+import { clearLmsCalendarSnapshot, saveLmsCalendarSnapshot } from '../lib/lmsSyncHelper';
 
 interface DiscoveryResponse {
   baseUrl: string;
@@ -159,7 +162,7 @@ const UNIVERSITY_PRESETS = [
     name: 'Universiti Malaya — SPeCTRUM',
     short: 'UM SPeCTRUM',
     url: 'https://spectrum.um.edu.my',
-    badge: 'SSO Kampus',
+    badgeKey: 'ssoTag' as const,
   },
   {
     id: 'ukm-folio',
@@ -177,27 +180,28 @@ const UNIVERSITY_PRESETS = [
   },
   {
     id: 'custom',
-    name: 'Kampus Moodle Lainnya',
-    short: 'URL Kustom',
+    nameKey: 'customCampusName' as const,
+    shortKey: 'customCampusShort' as const,
     url: '',
     badge: 'Universal',
   },
 ];
 
 type ActiveTab = 'deadlines' | 'announcements' | 'courses';
+type LmsCopy = (typeof APP_COPY)['id' | 'en']['lms'];
 
-function getDueBadge(dueDate: string | null, isCompleted: boolean) {
+function getDueBadge(dueDate: string | null, isCompleted: boolean, t: LmsCopy) {
   if (isCompleted) {
     return {
-      label: 'Selesai',
+      label: t.dueBadges.done,
       className:
         'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
     };
   }
   if (!dueDate) {
     return {
-      label: 'Tanpa Tenggat',
-      className: 'bg-slate-500/12 text-[#4a6285] dark:text-[#8892b0] border-slate-500/25',
+      label: t.dueBadges.noDue,
+      className: 'bg-slate-500/12 text-[#4a6285] dark:text-[#a8b2d1] border-slate-500/25',
     };
   }
   const dueMs = new Date(dueDate).getTime();
@@ -207,32 +211,32 @@ function getDueBadge(dueDate: string | null, isCompleted: boolean) {
 
   if (diffHours < 0) {
     return {
-      label: 'Terlambat',
+      label: t.dueBadges.overdue,
       className: 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/30',
     };
   }
   if (diffHours <= 24) {
     return {
-      label: diffHours <= 6 ? 'Segera (<6 jam)' : 'Hari Ini',
+      label: diffHours <= 6 ? t.dueBadges.soon : t.dueBadges.today,
       className: 'bg-[#FF4081]/15 text-[#D81B60] dark:text-[#FF8AB3] border-[#FF4081]/30',
     };
   }
   if (diffDays <= 2) {
     return {
-      label: 'Besok',
+      label: t.dueBadges.tomorrow,
       className: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
     };
   }
   return {
-    label: `${diffDays} hari lagi`,
+    label: t.dueBadges.inDays(diffDays),
     className:
       'bg-[#0f766e]/12 dark:bg-[#64ffda]/12 text-[#0f766e] dark:text-[#64ffda] border-[#0f766e]/25 dark:border-[#64ffda]/25',
   };
 }
 
-function formatDueDate(iso: string | null): string {
-  if (!iso) return 'Tidak ada tenggat waktu';
-  return new Date(iso).toLocaleString('id-ID', {
+function formatDueDate(iso: string | null, t: LmsCopy): string {
+  if (!iso) return t.noDueDate;
+  return new Date(iso).toLocaleString(t.locale, {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
@@ -248,8 +252,9 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function LmsIntegrationPage() {
-  const { user, firebaseUser, showToast } = useApp();
+export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } = {}) {
+  const { user, firebaseUser, language, showToast } = useApp();
+  const t = APP_COPY[language].lms;
   const activeUid = firebaseUser?.uid || user?.id || 'user_nadia_01';
   const statelessSessionRef = React.useRef<string | null>(null);
 
@@ -285,13 +290,13 @@ export function LmsIntegrationPage() {
         const contentType = res.headers.get('content-type') || 'unknown';
         throw new Error(
           res.status >= 500
-            ? `Server LMS sedang mengalami gangguan (${res.status}). Coba beberapa saat lagi.`
-            : `Server LMS belum merespons JSON yang valid (HTTP ${res.status}, ${contentType.split(';')[0]}).`
+            ? t.serverError(res.status)
+            : t.invalidJsonError(res.status, contentType.split(';')[0])
         );
       }
 
       if (!res.ok) {
-        const err = new Error(data?.error || `Permintaan LMS gagal (${res.status})`) as Error & {
+        const err = new Error(data?.error || t.requestFailedError(res.status)) as Error & {
           expired?: boolean;
           state?: LmsState;
         };
@@ -301,7 +306,7 @@ export function LmsIntegrationPage() {
       }
       return data as T;
     },
-    [activeUid]
+    [activeUid, t]
   );
 
   const [state, setState] = useState<LmsState | null>(null);
@@ -339,6 +344,32 @@ export function LmsIntegrationPage() {
   const [loadingCourseId, setLoadingCourseId] = useState<string | null>(null);
   const [courseLoadError, setCourseLoadError] = useState<Record<string, string>>({});
 
+  const syncCalendarCache = useCallback(
+    (nextState: LmsState) => {
+      if (!nextState.connected) return;
+      saveLmsCalendarSnapshot(activeUid, {
+        connected: true,
+        universityName: nextState.connection?.universityName,
+        baseUrl: nextState.connection?.baseUrl,
+        lastSyncedAt: nextState.connection?.lastSyncedAt,
+        courses: nextState.courses || [],
+        assignments: (nextState.assignments || []).map((a) => ({
+          id: a.id,
+          courseId: a.courseId,
+          courseShortname: a.courseShortname,
+          courseFullname: a.courseFullname,
+          title: a.title,
+          description: a.description,
+          dueDate: a.dueDate,
+          courseUrl: a.courseUrl,
+          isCompleted: a.isCompleted,
+          source: 'lms' as const,
+        })),
+      });
+    },
+    [activeUid]
+  );
+
   const applySyncedState = useCallback(
     (nextState: LmsState) => {
       if (nextState.stateless && nextState.sessionToken) {
@@ -347,12 +378,15 @@ export function LmsIntegrationPage() {
       } else if (!nextState.stateless && nextState.connected) {
         statelessSessionRef.current = null;
       }
+      if (nextState.connected) {
+        syncCalendarCache(nextState);
+      }
       setState(nextState);
       if (nextState.connected && nextState.courses.length > 0) {
         setExpandedCourseId((prev) => prev || nextState.courses[0].id);
       }
     },
-    [activeUid]
+    [activeUid, syncCalendarCache]
   );
 
   const loadStatus = useCallback(async () => {
@@ -377,16 +411,26 @@ export function LmsIntegrationPage() {
         statelessSessionRef.current = saved.sessionToken || null;
         setState(saved);
       } else {
-        showToast('Gagal memuat status LMS', err?.message || 'Coba muat ulang halaman.', 'error');
+        showToast(t.loadStatusErrToast, err?.message || t.tryAgainSub, 'error');
       }
     } finally {
       setLoadingInitial(false);
     }
-  }, [activeUid, applySyncedState, lmsFetch, showToast]);
+  }, [activeUid, applySyncedState, lmsFetch, showToast, t]);
 
   useEffect(() => {
     loadStatus();
   }, [loadStatus]);
+
+  const getPresetName = (preset: (typeof UNIVERSITY_PRESETS)[number]) =>
+    'name' in preset && preset.name
+      ? preset.name
+      : language === 'en'
+        ? 'Other Moodle University'
+        : 'Kampus Moodle Lainnya';
+
+  const getPresetBadge = (preset: (typeof UNIVERSITY_PRESETS)[number]) =>
+    'badgeKey' in preset && preset.badgeKey ? t[preset.badgeKey] : preset.badge || '';
 
   const handleSelectPreset = (preset: (typeof UNIVERSITY_PRESETS)[number]) => {
     setSelectedPreset(preset.id);
@@ -394,7 +438,7 @@ export function LmsIntegrationPage() {
     setWizardError(null);
     if (preset.url) {
       setBaseUrlInput(preset.url);
-      setUniversityNameInput(preset.name);
+      setUniversityNameInput(getPresetName(preset));
     } else {
       setBaseUrlInput('');
       setUniversityNameInput('');
@@ -405,7 +449,7 @@ export function LmsIntegrationPage() {
     if (e) e.preventDefault();
     setWizardError(null);
     if (!baseUrlInput.trim()) {
-      setWizardError('Masukkan URL e-Learning / Moodle kampus terlebih dahulu.');
+      setWizardError(t.enterUrlErr);
       return;
     }
     setDiscovering(true);
@@ -421,13 +465,13 @@ export function LmsIntegrationPage() {
         setUniversityNameInput(res.sitename);
       }
       showToast(
-        'Situs Moodle terdeteksi!',
-        `${res.sitename} (${res.authType === 'sso' ? 'SSO Kampus' : 'Login Standar'})`,
+        t.detectedToastTitle,
+        `${res.sitename} (${res.authType === 'sso' ? t.ssoTag : t.standardTag})`,
         'sage'
       );
     } catch (err: any) {
       setDiscovery(null);
-      setWizardError(err?.message || 'Gagal menghubungi situs LMS kampus.');
+      setWizardError(err?.message || t.detectedFailErr);
     } finally {
       setDiscovering(false);
     }
@@ -453,12 +497,12 @@ export function LmsIntegrationPage() {
       setReconnectingMode(false);
       setDiscovery(null);
       showToast(
-        'LMS Kampus Terhubung!',
-        `${nextState.courses.length} mata kuliah & ${nextState.assignments.length} tugas tersinkron.`,
+        t.connectedToastTitle,
+        t.connectedToastSub(nextState.courses.length, nextState.assignments.length),
         'pink'
       );
     } catch (err: any) {
-      setWizardError(err?.message || 'Username atau kata sandi LMS tidak cocok.');
+      setWizardError(err?.message || t.standardAuthErr);
     } finally {
       setConnecting(false);
     }
@@ -472,9 +516,7 @@ export function LmsIntegrationPage() {
     const trimmedToken = ssoTokenInput.trim();
     const collapsedToken = trimmedToken.replace(/\s+/g, '');
     if (/^(https?:\/\/|moodlemobile:\/\/)?(ws)?token=\/?$/i.test(collapsedToken)) {
-      setWizardError(
-        'Kamu baru menempelkan awalan "https://token=" tanpa kode token di belakangnya. Salin seluruh URL lengkap dari address bar (misal: https://token=nmrinzq4...) atau tempel token 32 karakter dari Security Keys.'
-      );
+      setWizardError(t.tokenPrefixErr);
       return;
     }
 
@@ -493,12 +535,12 @@ export function LmsIntegrationPage() {
       setReconnectingMode(false);
       setDiscovery(null);
       showToast(
-        'LMS Kampus Terhubung!',
-        `${nextState.courses.length} mata kuliah & ${nextState.assignments.length} tugas tersinkron.`,
+        t.connectedToastTitle,
+        t.connectedToastSub(nextState.courses.length, nextState.assignments.length),
         'pink'
       );
     } catch (err: any) {
-      setWizardError(err?.message || 'Token Web Service LMS tidak valid.');
+      setWizardError(err?.message || t.tokenInvalidErr);
     } finally {
       setConnecting(false);
     }
@@ -525,8 +567,8 @@ export function LmsIntegrationPage() {
       });
       applySyncedState(nextState);
       showToast(
-        'Sinkronisasi Selesai',
-        `${nextState.courses.length} mata kuliah · ${nextState.assignments.length} tugas · ${nextState.announcements.length} pengumuman`,
+        t.syncDoneToast,
+        t.syncDoneSub(nextState.courses.length, nextState.assignments.length, nextState.announcements.length),
         'sage'
       );
     } catch (err: any) {
@@ -540,7 +582,7 @@ export function LmsIntegrationPage() {
         setState(expiredState);
         writeStatelessLmsState(activeUid, expiredState);
       }
-      showToast('Sinkronisasi Gagal', err?.message || 'Silakan coba lagi.', 'error');
+      showToast(t.syncFailToast, err?.message || t.tryAgainSub, 'error');
     } finally {
       setSyncing(false);
     }
@@ -552,6 +594,7 @@ export function LmsIntegrationPage() {
       await lmsFetch('/api/lms/disconnect', { method: 'POST' });
       statelessSessionRef.current = null;
       writeStatelessLmsState(activeUid, null);
+      clearLmsCalendarSnapshot(activeUid);
       setState({
         connected: false,
         connection: null,
@@ -563,9 +606,9 @@ export function LmsIntegrationPage() {
       setConfirmDisconnect(false);
       setReconnectingMode(false);
       setDiscovery(null);
-      showToast('Koneksi LMS diputus', 'Data sinkronisasi lokal telah dibersihkan.', 'sage');
+      showToast(t.disconnectedToast, t.disconnectedSub, 'sage');
     } catch (err: any) {
-      showToast('Gagal memutus koneksi', err?.message || 'Coba ulangi.', 'error');
+      showToast(t.disconnectErrToast, err?.message || t.tryAgainSub, 'error');
     } finally {
       setDisconnecting(false);
     }
@@ -584,6 +627,7 @@ export function LmsIntegrationPage() {
       if (next.stateless && next.sessionToken) {
         writeStatelessLmsState(activeUid, next);
       }
+      syncCalendarCache(next);
       return next;
     });
     try {
@@ -604,9 +648,10 @@ export function LmsIntegrationPage() {
         if (reverted.stateless && reverted.sessionToken) {
           writeStatelessLmsState(activeUid, reverted);
         }
+        syncCalendarCache(reverted);
         return reverted;
       });
-      showToast('Gagal menyimpan status tugas', err?.message, 'error');
+      showToast(t.saveTaskErrToast, err?.message, 'error');
     }
   };
 
@@ -623,13 +668,13 @@ export function LmsIntegrationPage() {
       } catch (err: any) {
         setCourseLoadError((prev) => ({
           ...prev,
-          [courseId]: err?.message || 'Gagal memuat materi dari LMS.',
+          [courseId]: err?.message || t.loadModulesErr,
         }));
       } finally {
         setLoadingCourseId((curr) => (curr === courseId ? null : curr));
       }
     },
-    [courseSections, lmsFetch]
+    [courseSections, lmsFetch, t.loadModulesErr]
   );
 
   useEffect(() => {
@@ -706,7 +751,7 @@ export function LmsIntegrationPage() {
     return (
       <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3 text-[#4a6285] dark:text-[#a8b2d1]">
         <Loader2 className="w-8 h-8 animate-spin text-[#FF4081] dark:text-[#64ffda]" />
-        <p className="text-sm font-medium">Memuat status koneksi LMS kampus...</p>
+        <p className="text-sm font-medium">{t.loading}</p>
       </div>
     );
   }
@@ -716,39 +761,54 @@ export function LmsIntegrationPage() {
   return (
     <div className="space-y-5 sm:space-y-6">
       {/* Page Hero Banner */}
-      <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-6 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-[#0284c7]/12 dark:bg-[#64ffda]/15 border border-[#0284c7]/25 dark:border-[#64ffda]/30 flex items-center justify-center shrink-0">
-              <GraduationCap className="w-6 h-6 text-[#0284c7] dark:text-[#64ffda]" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                  Integrasi LMS Kampus
-                </h1>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#0f766e]/12 dark:bg-[#64ffda]/14 text-[#0f766e] dark:text-[#64ffda]">
-                  <Globe className="w-3 h-3" />
-                  Moodle Universal
-                </span>
+      {!embedded ? (
+        <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-6 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-[#0284c7]/12 dark:bg-[#64ffda]/15 border border-[#0284c7]/25 dark:border-[#64ffda]/30 flex items-center justify-center shrink-0">
+                <GraduationCap className="w-6 h-6 text-[#0284c7] dark:text-[#64ffda]" />
               </div>
-              <p className="text-xs sm:text-sm text-[#4a6285] dark:text-[#a8b2d1] mt-1 max-w-2xl">
-                Sinkronkan mata kuliah, tenggat tugas, pengumuman dosen, dan materi PDF dari SPeCTRUM UM atau LMS Moodle kampus mana pun langsung ke tema FrogyStudy.
-              </p>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="font-display text-xl sm:text-2xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                    {t.title}
+                  </h1>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#0f766e]/12 dark:bg-[#64ffda]/14 text-[#0f766e] dark:text-[#64ffda]">
+                    <Globe className="w-3 h-3" />
+                    {t.badge}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-[#4a6285] dark:text-[#a8b2d1] mt-1 max-w-2xl">
+                  {t.subtitle}
+                </p>
+              </div>
             </div>
-          </div>
 
-          {reconnectingMode && state?.connected && (
+            {reconnectingMode && state?.connected && (
+              <button
+                type="button"
+                onClick={() => setReconnectingMode(false)}
+                className="self-start sm:self-center min-h-[40px] px-4 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#172a45] dark:text-[#e6f1ff] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] transition-colors cursor-pointer"
+              >
+                {t.backToDashboard}
+              </button>
+            )}
+          </div>
+        </section>
+      ) : (
+        reconnectingMode &&
+        state?.connected && (
+          <div className="flex justify-end">
             <button
               type="button"
               onClick={() => setReconnectingMode(false)}
-              className="self-start sm:self-center min-h-[40px] px-4 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#172a45] dark:text-[#e6f1ff] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] transition-colors cursor-pointer"
+              className="min-h-[38px] px-4 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#172a45] dark:text-[#e6f1ff] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] transition-colors cursor-pointer"
             >
-              Kembali ke Dashboard LMS
+              {t.backToDashboard}
             </button>
-          )}
-        </div>
-      </section>
+          </div>
+        )
+      )}
 
       {/* STATE 1: ONBOARDING / RECONNECT WIZARD */}
       {showOnboardingWizard ? (
@@ -763,10 +823,10 @@ export function LmsIntegrationPage() {
                 </span>
                 <div>
                   <h2 className="font-display text-base sm:text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                    Pilih Kampus atau Masukkan URL Moodle
+                    {t.step1Title}
                   </h2>
-                  <p className="text-xs text-[#4a6285] dark:text-[#8892b0]">
-                    Sistem akan mendeteksi otomatis apakah kampus memakai Login Biasa atau SSO.
+                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                    {t.step1Sub}
                   </p>
                 </div>
               </div>
@@ -787,14 +847,14 @@ export function LmsIntegrationPage() {
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
-                          {preset.name}
+                          {getPresetName(preset)}
                         </p>
-                        <p className="text-[11px] font-mono text-[#4a6285] dark:text-[#8892b0] truncate mt-0.5">
-                          {preset.url || 'Masukkan domain e-learning sendiri'}
+                        <p className="text-[11px] font-mono text-[#4a6285] dark:text-[#a8b2d1] truncate mt-0.5">
+                          {preset.url || t.customDomainHint}
                         </p>
                       </div>
                       <span className="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-white dark:bg-[#172a45] border border-[#c5d6ec] dark:border-[#233554] text-[#324a6d] dark:text-[#a8b2d1] shrink-0">
-                        {preset.badge}
+                        {getPresetBadge(preset)}
                       </span>
                     </button>
                   );
@@ -805,10 +865,10 @@ export function LmsIntegrationPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
-                      URL LMS Kampus
+                      {t.urlLabel}
                     </label>
                     <div className="relative">
-                      <Link2 className="w-4 h-4 text-[#4a6285] dark:text-[#8892b0] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <Link2 className="w-4 h-4 text-[#4a6285] dark:text-[#a8b2d1] absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={baseUrlInput}
@@ -823,13 +883,13 @@ export function LmsIntegrationPage() {
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
-                      Nama Kampus (Opsional)
+                      {t.campusNameLabel}
                     </label>
                     <input
                       type="text"
                       value={universityNameInput}
                       onChange={(e) => setUniversityNameInput(e.target.value)}
-                      placeholder="Contoh: Universiti Malaya"
+                      placeholder={t.campusNamePlaceholder}
                       className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] placeholder-[#7a92b5] focus:outline-none focus:border-[#64ffda]"
                     />
                   </div>
@@ -844,12 +904,12 @@ export function LmsIntegrationPage() {
                     {discovering ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Mendeteksi Moodle...</span>
+                        <span>{t.detecting}</span>
                       </>
                     ) : (
                       <>
                         <Search className="w-4 h-4" />
-                        <span>Deteksi Metode Login LMS</span>
+                        <span>{t.detectBtn}</span>
                       </>
                     )}
                   </button>
@@ -875,18 +935,18 @@ export function LmsIntegrationPage() {
                     <div>
                       <h2 className="font-display text-base sm:text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
                         {discovery.authType === 'standard'
-                          ? 'Masuk dengan Akun LMS Kampus'
-                          : 'Hubungkan via SSO & Token Kampus'}
+                          ? t.step2StandardTitle
+                          : t.step2SsoTitle}
                       </h2>
-                      <p className="text-xs text-[#4a6285] dark:text-[#8892b0]">
-                        Terdeteksi: <strong className="text-[#0a192f] dark:text-[#e6f1ff]">{discovery.sitename}</strong> ({discovery.baseUrl})
+                      <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                        {t.detectedSite} <strong className="text-[#0a192f] dark:text-[#e6f1ff]">{discovery.sitename}</strong> ({discovery.baseUrl})
                       </p>
                     </div>
                   </div>
                   <span className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-[#0284c7]/12 dark:bg-[#38bdf8]/15 text-[#0284c7] dark:text-[#38bdf8]">
                     {discovery.authType === 'standard'
-                      ? 'Login Standar'
-                      : `SSO Kampus (Tipe ${discovery.typeoflogin})`}
+                      ? t.standardTag
+                      : t.ssoTypeBadge(discovery.typeoflogin)}
                   </span>
                 </div>
 
@@ -899,7 +959,7 @@ export function LmsIntegrationPage() {
                           onClick={() => setSsoAltMode('token')}
                           className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] hover:border-[#64ffda] cursor-pointer"
                         >
-                          ← Kembali ke Metode Token SSO
+                          {t.backToSsoToken}
                         </button>
                       </div>
                     )}
@@ -907,20 +967,20 @@ export function LmsIntegrationPage() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
-                            Username / NIM
+                            {t.usernameLabel}
                           </label>
                           <input
                             type="text"
                             required
                             value={usernameInput}
                             onChange={(e) => setUsernameInput(e.target.value)}
-                            placeholder="Username LMS kampus"
+                            placeholder={t.usernamePlaceholder}
                             className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
                           />
                         </div>
                         <div>
                           <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
-                            Kata Sandi
+                            {t.passwordLabel}
                           </label>
                           <div className="relative">
                             <input
@@ -934,8 +994,8 @@ export function LmsIntegrationPage() {
                             <button
                               type="button"
                               onClick={() => setShowPassword((p) => !p)}
-                              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#4a6285] dark:text-[#8892b0] cursor-pointer"
-                              aria-label="Tampilkan atau sembunyikan kata sandi"
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#4a6285] dark:text-[#a8b2d1] cursor-pointer"
+                              aria-label={t.togglePasswordAria}
                             >
                               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                             </button>
@@ -943,9 +1003,9 @@ export function LmsIntegrationPage() {
                         </div>
                       </div>
 
-                      <p className="text-xs text-[#4a6285] dark:text-[#8892b0] flex items-center gap-1.5">
+                      <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] flex items-center gap-1.5">
                         <Lock className="w-3.5 h-3.5 text-[#0f766e] dark:text-[#64ffda] shrink-0" />
-                        Kata sandi hanya dipakai satu kali untuk menukar token resmi Moodle dan langsung dibuang dari memori.
+                        {t.passwordPrivacyNote}
                       </p>
 
                       <button
@@ -956,12 +1016,12 @@ export function LmsIntegrationPage() {
                         {connecting ? (
                           <>
                             <Loader2 className="w-4 h-4 animate-spin" />
-                            <span>Menghubungkan & Sinkronisasi...</span>
+                            <span>{t.connectingBtn}</span>
                           </>
                         ) : (
                           <>
                             <CheckCircle2 className="w-4 h-4" />
-                            <span>Hubungkan & Sinkronkan LMS</span>
+                            <span>{t.connectStandardBtn}</span>
                           </>
                         )}
                       </button>
@@ -973,7 +1033,7 @@ export function LmsIntegrationPage() {
                     <div className="rounded-2xl border border-[#dbe7f7] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f]/75 p-4 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-bold uppercase tracking-wider text-[#0284c7] dark:text-[#38bdf8]">
-                          Panduan Token SSO ({discovery.sitename})
+                          {t.ssoGuideTitle(discovery.sitename)}
                         </p>
                         {discovery.showLoginForm && (
                           <button
@@ -981,7 +1041,7 @@ export function LmsIntegrationPage() {
                             onClick={() => setSsoAltMode('standard')}
                             className="px-3 py-1 rounded-lg bg-[#FF4081]/12 text-xs font-semibold text-[#D81B60] dark:text-[#FF8AB3] hover:bg-[#FF4081]/20 cursor-pointer"
                           >
-                            Pakai Username & Password →
+                            {t.usePasswordBtn}
                           </button>
                         )}
                       </div>
@@ -989,7 +1049,7 @@ export function LmsIntegrationPage() {
                       <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
                         <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
                         <span>
-                          <strong>Penting:</strong> Pada halaman <em>Security Keys</em> Moodle terdapat kunci <strong>RSS</strong> atau <strong>Calendar</strong> — kunci tersebut <u>tidak bisa</u> dipakai. Gunakan token <strong>Moodle mobile web service</strong> (jika kedaluwarsa, klik <em>Reset</em> di halaman Security Keys) atau salin URL <code>https://token=...</code>.
+                          <strong>{t.ssoWarningPrefix}</strong> {t.ssoWarningBody}
                         </span>
                       </div>
 
@@ -999,9 +1059,7 @@ export function LmsIntegrationPage() {
                             1
                           </span>
                           <div className="space-y-2 flex-1">
-                            <span>
-                              Klik tombol <strong>1. Ambil Token Mobile (SSO)</strong> dan login dengan SSO kampus{discovery.identityProviderName ? ` (${discovery.identityProviderName})` : ''}. Jika tab berakhir di halaman error bertuliskan alamat <code>https://token=...</code> di address bar, <strong>itu normal</strong> — artinya token berhasil dibuat!
-                            </span>
+                            <span>{t.ssoStep1Text(discovery.identityProviderName)}</span>
                             <div className="flex flex-wrap gap-2">
                               {discovery.launchUrl && (
                                 <a
@@ -1011,7 +1069,7 @@ export function LmsIntegrationPage() {
                                   className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs sm:text-sm font-semibold transition-colors"
                                 >
                                   <ExternalLink className="w-4 h-4" />
-                                  <span>1. Ambil Token Mobile (SSO)</span>
+                                  <span>{t.ssoBtn1}</span>
                                 </a>
                               )}
                               <a
@@ -1021,7 +1079,7 @@ export function LmsIntegrationPage() {
                                 className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl border border-[#0284c7] text-[#0284c7] dark:text-[#38bdf8] hover:bg-[#0284c7]/10 text-xs sm:text-sm font-semibold transition-colors"
                               >
                                 <KeyRound className="w-4 h-4" />
-                                <span>2. Buka Halaman Security Keys</span>
+                                <span>{t.ssoBtn2}</span>
                               </a>
                             </div>
                           </div>
@@ -1030,17 +1088,13 @@ export function LmsIntegrationPage() {
                           <span className="w-5 h-5 rounded-full bg-[#0284c7]/15 dark:bg-[#38bdf8]/20 text-[#0284c7] dark:text-[#38bdf8] font-mono text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
                             2
                           </span>
-                          <span>
-                            <strong>Salin dari Address Bar</strong> URL yang berawalan <code>https://token=...</code> dari Langkah 1, <strong>atau</strong> buka Langkah 2 (Security Keys) lalu salin Key pada baris <strong>Moodle mobile web service</strong>.
-                          </span>
+                          <span>{t.ssoStep2Text}</span>
                         </li>
                         <li className="flex items-start gap-2.5">
                           <span className="w-5 h-5 rounded-full bg-[#0284c7]/15 dark:bg-[#38bdf8]/20 text-[#0284c7] dark:text-[#38bdf8] font-mono text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
                             3
                           </span>
-                          <span>
-                            Tempel token atau URL <code>https://token=...</code> ke kolom di bawah ini lalu tekan <strong>Verifikasi & Hubungkan LMS</strong>.
-                          </span>
+                          <span>{t.ssoStep3Text}</span>
                         </li>
                       </ol>
                     </div>
@@ -1048,40 +1102,40 @@ export function LmsIntegrationPage() {
                     <form onSubmit={handleConnectToken} className="space-y-3">
                       <div>
                         <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
-                          Token <code>Moodle mobile web service</code> atau URL <code>https://token=...</code>
+                          {t.tokenInputLabel}
                         </label>
                         <div className="relative">
-                          <KeyRound className="w-4 h-4 text-[#4a6285] dark:text-[#8892b0] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          <KeyRound className="w-4 h-4 text-[#4a6285] dark:text-[#a8b2d1] absolute left-3.5 top-1/2 -translate-y-1/2" />
                           <input
                             type={showSsoToken ? 'text' : 'password'}
                             required
                             value={ssoTokenInput}
                             onChange={(e) => setSsoTokenInput(e.target.value)}
-                            placeholder="Tempel token 32 karakter atau https://token=..."
+                            placeholder={t.tokenInputPlaceholder}
                             className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] font-mono text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
                           />
                           <button
                             type="button"
                             onClick={() => setShowSsoToken((s) => !s)}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#4a6285] dark:text-[#8892b0] cursor-pointer"
-                            aria-label="Tampilkan atau sembunyikan token"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#4a6285] dark:text-[#a8b2d1] cursor-pointer"
+                            aria-label={t.toggleTokenAria}
                           >
                             {showSsoToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                           </button>
                         </div>
                         {ssoTokenInput.trim() && (
-                          <p className="mt-1.5 text-[11px] text-[#4a6285] dark:text-[#8892b0]">
+                          <p className="mt-1.5 text-[11px] text-[#4a6285] dark:text-[#a8b2d1]">
                             {/^(https?:\/\/|moodlemobile:\/\/)?(ws)?token=\/?$/i.test(
                               ssoTokenInput.replace(/\s+/g, '')
                             )
-                              ? '⚠ Baru terdeteksi awalan "https://token=" saja — pastikan kode token setelah "=" ikut tertempel.'
+                              ? t.tokenPrefixWarn
                               : /token=|^[A-Za-z0-9+/=_-]{48,}$/i.test(
                                     ssoTokenInput.replace(/\s+/g, '')
                                   )
-                                ? '✓ Format URL / payload token SSO Moodle terdeteksi — siap diverifikasi.'
+                                ? t.tokenPayloadOk
                                 : /^[a-f0-9]{32}$/i.test(ssoTokenInput.replace(/\s+/g, ''))
-                                  ? '✓ Format Security Key 32 karakter terdeteksi — siap diverifikasi.'
-                                  : 'Pastikan token merupakan 32 karakter Moodle mobile web service atau URL https://token=...'}
+                                  ? t.tokenHexOk
+                                  : t.tokenFormatHint}
                           </p>
                         )}
                       </div>
@@ -1094,12 +1148,12 @@ export function LmsIntegrationPage() {
                         {connecting ? (
                           <>
                             <Loader2 className="w-4 h-4 animate-spin" />
-                            <span>Memverifikasi Token & Sinkronisasi...</span>
+                            <span>{t.verifyingBtn}</span>
                           </>
                         ) : (
                           <>
                             <CheckCircle2 className="w-4 h-4" />
-                            <span>Verifikasi & Hubungkan LMS</span>
+                            <span>{t.verifyBtn}</span>
                           </>
                         )}
                       </button>
@@ -1116,21 +1170,21 @@ export function LmsIntegrationPage() {
               <div className="flex items-center gap-2 text-[#0f766e] dark:text-[#64ffda]">
                 <ShieldCheck className="w-5 h-5" />
                 <h3 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                  Keamanan & Privasi Token
+                  {t.securityTitle}
                 </h3>
               </div>
               <ul className="space-y-2.5 text-xs sm:text-sm text-[#4a6285] dark:text-[#a8b2d1]">
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda] shrink-0 mt-0.5" />
-                  <span>Token dienkripsi dengan standar AES-256-GCM sebelum disimpan di database.</span>
+                  <span>{t.secBullet1}</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda] shrink-0 mt-0.5" />
-                  <span>Seluruh panggilan Moodle REST API & unduhan berkas diproksikan lewat backend agar bebas CORS dan token tidak bocor ke browser.</span>
+                  <span>{t.secBullet2}</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda] shrink-0 mt-0.5" />
-                  <span>Tampilan native FrogyStudy tanpa iframe Moodle yang berat di layar HP.</span>
+                  <span>{t.secBullet3}</span>
                 </li>
               </ul>
             </div>
@@ -1139,11 +1193,11 @@ export function LmsIntegrationPage() {
               <div className="flex items-center gap-2 text-[#FF4081]">
                 <Sparkles className="w-4 h-4" />
                 <h3 className="font-display text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                  Kompatibel dengan Semua Moodle
+                  {t.compatTitle}
                 </h3>
               </div>
               <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] leading-relaxed">
-                Mendukung SPeCTRUM (UM), UKMFolio, EMAS2 (UI), maupun ribuan LMS universitas lain yang mengaktifkan Moodle Mobile Web Services.
+                {t.compatBody}
               </p>
             </div>
           </aside>
@@ -1158,10 +1212,10 @@ export function LmsIntegrationPage() {
                 <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5" />
                 <div>
                   <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                    Sesi LMS kedaluwarsa, silakan hubungkan ulang.
+                    {t.expiredBannerTitle}
                   </p>
                   <p className="text-xs text-[#4a6285] dark:text-[#ccd6f6] mt-0.5">
-                    Token Moodle tidak lagi aktif. Data sinkronisasi terakhirmu tetap aman ditampilkan sampai kamu memperbarui koneksi.
+                    {t.expiredBannerSub}
                   </p>
                 </div>
               </div>
@@ -1170,7 +1224,7 @@ export function LmsIntegrationPage() {
                 onClick={handleStartReconnect}
                 className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs sm:text-sm font-bold shrink-0 cursor-pointer"
               >
-                Hubungkan Ulang
+                {t.reconnectBtn}
               </button>
             </div>
           )}
@@ -1192,10 +1246,10 @@ export function LmsIntegrationPage() {
                         state.connection?.status === 'expired' ? 'bg-amber-500' : 'bg-emerald-500'
                       }`}
                     />
-                    {state.connection?.status === 'expired' ? 'Sesi Kedaluwarsa' : 'Terhubung'}
+                    {state.connection?.status === 'expired' ? t.statusExpired : t.statusConnected}
                   </span>
                   <span className="px-2.5 py-1 rounded-lg text-xs font-medium bg-[#e6f1ff] dark:bg-[#0a192f] text-[#324a6d] dark:text-[#a8b2d1] font-mono">
-                    {state.connection?.authType === 'sso' ? 'SSO Token' : 'Standard Login'}
+                    {state.connection?.authType === 'sso' ? t.authSsoLabel : t.authStandardLabel}
                   </span>
                 </div>
 
@@ -1218,9 +1272,9 @@ export function LmsIntegrationPage() {
                     <span className="truncate">{state.connection?.baseUrl}</span>
                   </a>
                   <span className="font-mono tabular-nums">
-                    Sync terakhir:{' '}
+                    {t.lastSync}{' '}
                     {state.connection?.lastSyncedAt
-                      ? new Date(state.connection.lastSyncedAt).toLocaleString('id-ID', {
+                      ? new Date(state.connection.lastSyncedAt).toLocaleString(t.locale, {
                           day: 'numeric',
                           month: 'short',
                           hour: '2-digit',
@@ -1233,6 +1287,14 @@ export function LmsIntegrationPage() {
 
               {/* Action Buttons */}
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Link
+                  to="/calendar"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] text-xs sm:text-sm font-semibold text-[#0a192f] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors"
+                >
+                  <CalendarClock className="w-4 h-4" />
+                  <span>{APP_COPY[language].nav.calendarFull}</span>
+                </Link>
+
                 <button
                   type="button"
                   onClick={handleSyncNow}
@@ -1240,7 +1302,7 @@ export function LmsIntegrationPage() {
                   className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs sm:text-sm font-bold hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
                 >
                   <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-                  <span>{syncing ? 'Menyinkronkan...' : 'Sync Sekarang'}</span>
+                  <span>{syncing ? t.syncingBtn : t.syncNowBtn}</span>
                 </button>
 
                 {!confirmDisconnect ? (
@@ -1250,7 +1312,7 @@ export function LmsIntegrationPage() {
                     className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs sm:text-sm font-semibold text-[#324a6d] dark:text-[#a8b2d1] hover:border-rose-500/50 hover:text-rose-600 dark:hover:text-rose-300 transition-colors cursor-pointer"
                   >
                     <Unlink className="w-4 h-4" />
-                    <span>Putuskan Koneksi</span>
+                    <span>{t.disconnectBtn}</span>
                   </button>
                 ) : (
                   <div className="inline-flex items-center gap-1.5 bg-rose-500/10 border border-rose-500/35 rounded-xl p-1">
@@ -1260,14 +1322,14 @@ export function LmsIntegrationPage() {
                       onClick={handleDisconnect}
                       className="min-h-[34px] px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
                     >
-                      {disconnecting ? 'Memutus...' : 'Ya, Putuskan'}
+                      {disconnecting ? t.disconnectingBtn : t.confirmDisconnectBtn}
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmDisconnect(false)}
                       className="min-h-[34px] px-2.5 rounded-lg text-xs font-semibold text-[#324a6d] dark:text-[#ccd6f6] hover:bg-white/60 dark:hover:bg-[#0a192f] cursor-pointer"
                     >
-                      Batal
+                      {t.cancelBtn}
                     </button>
                   </div>
                 )}
@@ -1277,24 +1339,24 @@ export function LmsIntegrationPage() {
             {/* Quick Summary KPI Row */}
             <div className="grid grid-cols-3 gap-2.5 pt-3 border-t border-[#dbe7f7] dark:border-[#233554]">
               <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#0a192f]/70 p-3">
-                <p className="text-[11px] font-medium text-[#4a6285] dark:text-[#8892b0]">
-                  Mata Kuliah
+                <p className="text-[11px] font-medium text-[#4a6285] dark:text-[#a8b2d1]">
+                  {t.kpiCourses}
                 </p>
                 <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff]">
                   {state.courses.length}
                 </p>
               </div>
               <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#0a192f]/70 p-3">
-                <p className="text-[11px] font-medium text-[#4a6285] dark:text-[#8892b0]">
-                  Tugas Aktif
+                <p className="text-[11px] font-medium text-[#4a6285] dark:text-[#a8b2d1]">
+                  {t.kpiPendingTasks}
                 </p>
                 <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#FF4081]">
                   {pendingAssignmentsCount}
                 </p>
               </div>
               <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#0a192f]/70 p-3">
-                <p className="text-[11px] font-medium text-[#4a6285] dark:text-[#8892b0]">
-                  Pengumuman
+                <p className="text-[11px] font-medium text-[#4a6285] dark:text-[#a8b2d1]">
+                  {t.kpiAnnouncements}
                 </p>
                 <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#0284c7] dark:text-[#38bdf8]">
                   {state.announcements.length}
@@ -1316,7 +1378,7 @@ export function LmsIntegrationPage() {
                 }`}
               >
                 <CalendarClock className="w-4 h-4" />
-                <span>Tenggat Tugas</span>
+                <span>{t.tabDeadlines}</span>
                 <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-md bg-black/15">
                   {pendingAssignmentsCount}
                 </span>
@@ -1332,7 +1394,7 @@ export function LmsIntegrationPage() {
                 }`}
               >
                 <Megaphone className="w-4 h-4" />
-                <span>Pengumuman</span>
+                <span>{t.tabAnnouncements}</span>
                 <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-md bg-black/15">
                   {state.announcements.length}
                 </span>
@@ -1348,7 +1410,7 @@ export function LmsIntegrationPage() {
                 }`}
               >
                 <BookOpen className="w-4 h-4" />
-                <span>Mata Kuliah & Materi</span>
+                <span>{t.tabCourses}</span>
                 <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-md bg-black/15">
                   {state.courses.length}
                 </span>
@@ -1356,12 +1418,12 @@ export function LmsIntegrationPage() {
             </div>
 
             <div className="relative w-full sm:w-64 shrink-0">
-              <Search className="w-4 h-4 text-[#4a6285] dark:text-[#8892b0] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#4a6285] dark:text-[#a8b2d1] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari mata kuliah / tugas..."
+                placeholder={t.searchPlaceholder}
                 className="w-full min-h-[40px] pl-9 pr-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-xs sm:text-sm text-[#0a192f] dark:text-[#e6f1ff] placeholder-[#7a92b5] focus:outline-none focus:border-[#64ffda]"
               />
             </div>
@@ -1371,8 +1433,8 @@ export function LmsIntegrationPage() {
           {activeTab === 'deadlines' && (
             <section className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-xs text-[#4a6285] dark:text-[#8892b0]">
-                  Diurutkan berdasarkan tenggat waktu terdekat. Centang tugas untuk melacak progres lokalmu.
+                <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                  {t.deadlinesSortHint}
                 </p>
                 <div className="inline-flex rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-0.5 shrink-0">
                   <button
@@ -1381,10 +1443,10 @@ export function LmsIntegrationPage() {
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                       assignmentFilter === 'pending'
                         ? 'bg-[#e6f1ff] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#64ffda]'
-                        : 'text-[#4a6285] dark:text-[#8892b0]'
+                        : 'text-[#4a6285] dark:text-[#a8b2d1]'
                     }`}
                   >
-                    Belum Selesai
+                    {t.filterPending}
                   </button>
                   <button
                     type="button"
@@ -1392,10 +1454,10 @@ export function LmsIntegrationPage() {
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                       assignmentFilter === 'all'
                         ? 'bg-[#e6f1ff] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#64ffda]'
-                        : 'text-[#4a6285] dark:text-[#8892b0]'
+                        : 'text-[#4a6285] dark:text-[#a8b2d1]'
                     }`}
                   >
-                    Semua
+                    {t.filterAll}
                   </button>
                 </div>
               </div>
@@ -1404,18 +1466,16 @@ export function LmsIntegrationPage() {
                 <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-8 text-center space-y-2">
                   <CheckCircle2 className="w-8 h-8 text-[#0f766e] dark:text-[#64ffda] mx-auto" />
                   <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                    {assignmentFilter === 'pending'
-                      ? 'Semua tugas yang tersinkron sudah ditandai selesai!'
-                      : 'Belum ada tugas ditemukan dari LMS.'}
+                    {assignmentFilter === 'pending' ? t.emptyPending : t.emptyAllTasks}
                   </p>
-                  <p className="text-xs text-[#4a6285] dark:text-[#8892b0]">
-                    Tekan "Sync Sekarang" untuk memperbarui daftar tugas terbaru dari kampus.
+                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                    {t.emptyTasksHint}
                   </p>
                 </div>
               ) : (
                 <div className="space-y-2.5">
                   {filteredAssignments.map((assign) => {
-                    const badge = getDueBadge(assign.dueDate, assign.isCompleted);
+                    const badge = getDueBadge(assign.dueDate, assign.isCompleted, t);
                     return (
                       <article
                         key={assign.id}
@@ -1431,9 +1491,13 @@ export function LmsIntegrationPage() {
                               type="button"
                               onClick={() => handleToggleAssignment(assign)}
                               aria-label={
-                                assign.isCompleted
-                                  ? `Tandai ${assign.title} belum selesai`
-                                  : `Tandai ${assign.title} selesai`
+                                language === 'en'
+                                  ? assign.isCompleted
+                                    ? `Mark ${assign.title} incomplete`
+                                    : `Mark ${assign.title} complete`
+                                  : assign.isCompleted
+                                    ? `Tandai ${assign.title} belum selesai`
+                                    : `Tandai ${assign.title} selesai`
                               }
                               className={`mt-0.5 w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                                 assign.isCompleted
@@ -1464,8 +1528,8 @@ export function LmsIntegrationPage() {
                                 {assign.title}
                               </h3>
 
-                              <p className="text-xs font-mono tabular-nums text-[#4a6285] dark:text-[#8892b0]">
-                                Tenggat: {formatDueDate(assign.dueDate)}
+                              <p className="text-xs font-mono tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
+                                {t.dueLabel} {formatDueDate(assign.dueDate, t)}
                               </p>
 
                               {assign.description && (
@@ -1482,7 +1546,7 @@ export function LmsIntegrationPage() {
                             rel="noopener noreferrer"
                             className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors shrink-0 self-start"
                           >
-                            <span>Buka di LMS</span>
+                            <span>{t.openInLms}</span>
                             <ExternalLink className="w-3.5 h-3.5" />
                           </a>
                         </div>
@@ -1501,10 +1565,10 @@ export function LmsIntegrationPage() {
                 <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-8 text-center space-y-2">
                   <Megaphone className="w-8 h-8 text-[#0284c7] dark:text-[#38bdf8] mx-auto" />
                   <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                    Belum ada pengumuman terbaru
+                    {t.emptyAnnouncements}
                   </p>
-                  <p className="text-xs text-[#4a6285] dark:text-[#8892b0]">
-                    Pengumuman dari forum berita ("Announcements") tiap mata kuliah akan muncul di sini.
+                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                    {t.emptyAnnouncementsSub}
                   </p>
                 </div>
               ) : (
@@ -1523,12 +1587,12 @@ export function LmsIntegrationPage() {
                             <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[#0284c7]/12 dark:bg-[#38bdf8]/15 text-[#0284c7] dark:text-[#38bdf8]">
                               {item.courseShortname}
                             </span>
-                            <span className="text-xs font-medium text-[#4a6285] dark:text-[#8892b0]">
-                              oleh <strong className="text-[#0a192f] dark:text-[#e6f1ff]">{item.author}</strong>
+                            <span className="text-xs font-medium text-[#4a6285] dark:text-[#a8b2d1]">
+                              {t.byAuthor} <strong className="text-[#0a192f] dark:text-[#e6f1ff]">{item.author}</strong>
                             </span>
                           </div>
-                          <span className="text-[11px] font-mono tabular-nums text-[#4a6285] dark:text-[#8892b0]">
-                            {new Date(item.postedAt).toLocaleString('id-ID', {
+                          <span className="text-[11px] font-mono tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
+                            {new Date(item.postedAt).toLocaleString(t.locale, {
                               day: 'numeric',
                               month: 'short',
                               year: 'numeric',
@@ -1563,7 +1627,7 @@ export function LmsIntegrationPage() {
                 <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-8 text-center space-y-2">
                   <FolderOpen className="w-8 h-8 text-[#0f766e] dark:text-[#64ffda] mx-auto" />
                   <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                    Tidak ada mata kuliah aktif ditemukan
+                    {t.emptyCourses}
                   </p>
                 </div>
               ) : (
@@ -1598,7 +1662,7 @@ export function LmsIntegrationPage() {
                               </span>
                               {courseAssignCount > 0 && (
                                 <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#FF4081]/12 text-[#D81B60] dark:text-[#FF8AB3]">
-                                  {courseAssignCount} tugas aktif
+                                  {t.activeTasksPill(courseAssignCount)}
                                 </span>
                               )}
                             </div>
@@ -1607,9 +1671,9 @@ export function LmsIntegrationPage() {
                             </h3>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0 text-[#4a6285] dark:text-[#8892b0]">
+                          <div className="flex items-center gap-2 shrink-0 text-[#4a6285] dark:text-[#a8b2d1]">
                             <span className="hidden sm:inline text-xs font-medium">
-                              {isExpanded ? 'Tutup Materi' : 'Lihat Materi'}
+                              {isExpanded ? t.hideMaterials : t.viewMaterials}
                             </span>
                             {isExpanded ? (
                               <ChevronDown className="w-5 h-5" />
@@ -1622,8 +1686,8 @@ export function LmsIntegrationPage() {
                         {isExpanded && (
                           <div className="border-t border-[#dbe7f7] dark:border-[#233554] bg-[#f8fbff] dark:bg-[#0a192f]/55 p-4 space-y-4">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-[#4a6285] dark:text-[#8892b0]">
-                                Modul & Berkas Perkuliahan
+                              <span className="text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1]">
+                                {t.courseModulesLabel}
                               </span>
                               <button
                                 type="button"
@@ -1632,22 +1696,22 @@ export function LmsIntegrationPage() {
                                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0284c7] dark:text-[#64ffda] hover:underline cursor-pointer"
                               >
                                 <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                                <span>Muat Ulang</span>
+                                <span>{t.reloadBtn}</span>
                               </button>
                             </div>
 
                             {isLoading && !sections ? (
-                              <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#4a6285] dark:text-[#8892b0]">
+                              <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#4a6285] dark:text-[#a8b2d1]">
                                 <Loader2 className="w-4 h-4 animate-spin" />
-                                <span>Mengambil daftar materi dari LMS...</span>
+                                <span>{t.loadingModules}</span>
                               </div>
                             ) : loadErr ? (
                               <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-600 dark:text-rose-300">
                                 {loadErr}
                               </div>
                             ) : !sections || sections.length === 0 ? (
-                              <p className="text-xs text-[#4a6285] dark:text-[#8892b0] py-3">
-                                Belum ada modul atau berkas yang tersedia pada mata kuliah ini.
+                              <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] py-3">
+                                {t.noModules}
                               </p>
                             ) : (
                               <div className="space-y-3">
@@ -1680,7 +1744,7 @@ export function LmsIntegrationPage() {
                                                 rel="noopener noreferrer"
                                                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0284c7] dark:text-[#38bdf8] hover:underline shrink-0"
                                               >
-                                                <span>Buka Modul</span>
+                                                <span>{t.openModule}</span>
                                                 <ExternalLink className="w-3 h-3" />
                                               </a>
                                             )}
@@ -1697,7 +1761,7 @@ export function LmsIntegrationPage() {
                                                     <p className="text-xs font-medium text-[#0a192f] dark:text-[#e6f1ff] truncate">
                                                       {file.filename}
                                                     </p>
-                                                    <p className="text-[10px] font-mono text-[#4a6285] dark:text-[#8892b0]">
+                                                    <p className="text-[10px] font-mono text-[#4a6285] dark:text-[#a8b2d1]">
                                                       {formatBytes(file.filesize)} · {file.mimetype}
                                                     </p>
                                                   </div>
@@ -1710,7 +1774,7 @@ export function LmsIntegrationPage() {
                                                       className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0f766e]/12 dark:bg-[#64ffda]/15 text-[#0f766e] dark:text-[#64ffda] text-[11px] font-semibold hover:opacity-85"
                                                     >
                                                       <ExternalLink className="w-3 h-3" />
-                                                      <span>Buka</span>
+                                                      <span>{t.openFile}</span>
                                                     </a>
                                                     <a
                                                       href={buildSecureProxyUrl(file.fileurl, true)}
@@ -1718,7 +1782,7 @@ export function LmsIntegrationPage() {
                                                       className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#FF4081]/12 text-[#D81B60] dark:text-[#FF8AB3] text-[11px] font-semibold hover:opacity-85"
                                                     >
                                                       <Download className="w-3 h-3" />
-                                                      <span>Unduh</span>
+                                                      <span>{t.downloadFile}</span>
                                                     </a>
                                                   </div>
                                                 </div>

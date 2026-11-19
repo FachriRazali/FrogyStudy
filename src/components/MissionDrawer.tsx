@@ -16,59 +16,63 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
+import { APP_COPY, localizeQuestTitle } from '../lib/i18n';
 import { DailyQuestItem } from '../types';
 import { FrogyMascot } from './FrogyMascot';
 
-function getQuestMeta(questKey: string) {
+function getQuestMeta(
+  questKey: string,
+  categories: (typeof APP_COPY)['id' | 'en']['missions']['categories']
+) {
   switch (questKey) {
     case 'daily_checkin':
       return {
         icon: Gift,
         accentBg: 'bg-[#FF4081]/12 text-[#D81B60] dark:bg-[#FF4081]/20 dark:text-[#FF8AB3]',
         barColor: 'bg-[#FF4081]',
-        category: 'Kehadiran Harian',
+        category: categories.daily_checkin,
       };
     case 'complete_file':
       return {
         icon: BookCheck,
         accentBg: 'bg-[#3E7B58]/14 text-[#2F6345] dark:bg-[#3E7B58]/25 dark:text-[#86CFA4]',
         barColor: 'bg-[#3E7B58]',
-        category: 'Target Utama',
+        category: categories.complete_file,
       };
     case 'upload_file':
       return {
         icon: UploadCloud,
         accentBg: 'bg-[#2B8A9E]/14 text-[#206B7B] dark:bg-[#2B8A9E]/25 dark:text-[#7CD0E2]',
         barColor: 'bg-[#2B8A9E]',
-        category: 'Study Drive',
+        category: categories.upload_file,
       };
     case 'save_notes':
       return {
         icon: Edit3,
         accentBg: 'bg-[#7C5CBF]/14 text-[#5F419B] dark:bg-[#7C5CBF]/25 dark:text-[#B9A4EB]',
         barColor: 'bg-[#7C5CBF]',
-        category: 'Mode Viewer',
+        category: categories.save_notes,
       };
     case 'create_folder':
       return {
         icon: FolderPlus,
         accentBg: 'bg-[#E59524]/15 text-[#B46E0D] dark:bg-[#E59524]/22 dark:text-[#F6C06B]',
         barColor: 'bg-[#E59524]',
-        category: 'Organisasi',
+        category: categories.create_folder,
       };
     case 'customize_frogy':
       return {
         icon: ShoppingBag,
         accentBg: 'bg-[#FF4081]/12 text-[#D81B60] dark:bg-[#FF4081]/20 dark:text-[#FF8AB3]',
         barColor: 'bg-[#FF4081]',
-        category: 'Frogy Shop',
+        category: categories.customize_frogy,
       };
     default:
       return {
         icon: Timer,
         accentBg: 'bg-[#839174]/18 text-[#4D5D40] dark:bg-[#839174]/25 dark:text-[#C5D4B5]',
         barColor: 'bg-[#839174]',
-        category: 'Fokus Sprint',
+        category: categories.focus_sprint,
       };
   }
 }
@@ -82,9 +86,11 @@ export function MissionDrawer() {
     triggerMission,
     showToast,
     setUploadModalOpen,
+    language,
   } = useApp();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const navigate = useNavigate();
+  const t = APP_COPY[language].missions;
 
   const completedCount = quests.filter((q) => q.isCompleted).length;
   const remainingXp = quests
@@ -99,7 +105,7 @@ export function MissionDrawer() {
     try {
       await triggerMission(questKey);
     } catch (err: any) {
-      showToast('Tidak dapat memproses misi', err.message, 'error');
+      showToast(t.cannotProcess, err.message, 'error');
     } finally {
       setBusyKey(null);
     }
@@ -163,18 +169,18 @@ export function MissionDrawer() {
                   />
                   <div>
                     <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                      Daftar Misi Belajar
+                      {t.title}
                     </h2>
                     <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5 font-mono tabular-nums">
-                      {completedCount} dari {quests.length} misi selesai hari ini
+                      {t.progress(completedCount, quests.length)}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setMissionDrawerOpen(false)}
-                  className="p-2 rounded-xl text-[#4a6285] dark:text-[#8892b0] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
-                  aria-label="Tutup daftar misi"
+                  className="p-2 rounded-xl text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
+                  aria-label={t.closeAria}
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -183,10 +189,10 @@ export function MissionDrawer() {
               {/* Earnable Today Summary Strip */}
               <div className="mt-4 p-3 rounded-xl bg-[#FFF3F7] dark:bg-[#2b172c] border border-[#FF4081]/30 flex items-center justify-between text-xs">
                 <span className="font-medium text-[#7A2845] dark:text-[#FFB3CD]">
-                  Potensi hadiah tersisa hari ini
+                  {t.remainingLabel}
                 </span>
                 <span className="font-mono font-bold tabular-nums text-[#D81B60] dark:text-[#FF79A8]">
-                  +{remainingXp} XP · +{remainingCoins} Koin
+                  {t.xpCoins(remainingXp, remainingCoins)}
                 </span>
               </div>
             </div>
@@ -194,7 +200,7 @@ export function MissionDrawer() {
             {/* Mission List */}
             <div className="flex-1 overflow-y-auto p-5 space-y-3">
               {sortedQuests.map((quest) => {
-                const meta = getQuestMeta(quest.questKey);
+                const meta = getQuestMeta(quest.questKey, t.categories);
                 const Icon = meta.icon;
                 const pct = Math.min(100, Math.round((quest.currentCount / quest.targetCount) * 100));
 
@@ -219,7 +225,7 @@ export function MissionDrawer() {
                       </div>
 
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#324a6d] dark:text-[#8892b0]">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#324a6d] dark:text-[#a8b2d1]">
                           <span className="font-medium">{meta.category}</span>
                           <span className="font-mono tabular-nums font-semibold">
                             {quest.currentCount}/{quest.targetCount}
@@ -229,11 +235,11 @@ export function MissionDrawer() {
                         <p
                           className={`text-sm font-semibold mt-0.5 ${
                             quest.isCompleted
-                              ? 'line-through text-[#4a6285] dark:text-[#8892b0]'
+                              ? 'line-through text-[#4a6285] dark:text-[#a8b2d1]'
                               : 'text-[#0a192f] dark:text-[#e6f1ff]'
                           }`}
                         >
-                          {quest.title}
+                          {localizeQuestTitle(quest.questKey, quest.title, language)}
                         </p>
 
                         <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#e2ecf8] dark:bg-[#0a192f] overflow-hidden">
@@ -257,7 +263,7 @@ export function MissionDrawer() {
 
                           {quest.isCompleted ? (
                             <span className="text-xs font-semibold text-[#15803d] dark:text-[#64ffda]">
-                              Tuntas ✓
+                              {t.done}
                             </span>
                           ) : (
                             <button
@@ -272,12 +278,12 @@ export function MissionDrawer() {
                             >
                               <span>
                                 {busyKey === quest.questKey
-                                  ? 'Memproses...'
+                                  ? t.processing
                                   : quest.questKey === 'daily_checkin'
-                                    ? 'Klaim Sekarang'
+                                    ? t.claimNow
                                     : quest.questKey === 'focus_sprint'
-                                      ? 'Mulai Timer'
-                                      : 'Kerjakan'}
+                                      ? t.startTimer
+                                      : t.doQuest}
                               </span>
                               <ArrowRight className="w-3.5 h-3.5" />
                             </button>

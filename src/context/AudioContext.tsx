@@ -15,6 +15,7 @@ interface AudioContextValue {
   beatEnabled: boolean;
   masterVolume: number;
   muted: boolean;
+  sfxMuted: boolean;
   ambientVolumes: Record<AmbientLayerKey, number>;
   dockExpanded: boolean;
   setDockExpanded: React.Dispatch<React.SetStateAction<boolean>>;
@@ -24,6 +25,7 @@ interface AudioContextValue {
   toggleBeat: () => void;
   setMasterVolume: (vol: number) => void;
   toggleMute: () => void;
+  toggleSfxMuted: () => void;
   setAmbientVolume: (key: AmbientLayerKey, vol: number) => void;
   applyWeatherPreset: (weather: TownWeather) => void;
   applyZonePreset: (zoneId: TownZoneId) => void;
@@ -37,6 +39,13 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const [beatEnabled, setBeatEnabled] = useState(true);
   const [masterVolume, setMasterVolumeState] = useState(0.7);
   const [muted, setMuted] = useState(false);
+  const [sfxMuted, setSfxMuted] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('frogystudy_sfx_muted_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [dockExpanded, setDockExpanded] = useState(false);
   const [ambientVolumes, setAmbientVolumes] = useState<Record<AmbientLayerKey, number>>({
     rain: 0,
@@ -106,6 +115,18 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const toggleSfxMuted = useCallback(() => {
+    setSfxMuted((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('frogystudy_sfx_muted_v1', String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
   const setAmbientVolume = useCallback((key: AmbientLayerKey, vol: number) => {
     const clamped = Math.max(0, Math.min(1, vol));
     setAmbientVolumes((prev) => ({ ...prev, [key]: clamped }));
@@ -169,6 +190,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         beatEnabled,
         masterVolume,
         muted,
+        sfxMuted,
         ambientVolumes,
         dockExpanded,
         setDockExpanded,
@@ -178,6 +200,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         toggleBeat,
         setMasterVolume,
         toggleMute,
+        toggleSfxMuted,
         setAmbientVolume,
         applyWeatherPreset,
         applyZonePreset,

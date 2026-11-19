@@ -641,7 +641,7 @@ export function FrogyMascot({
         interactive ? 'cursor-pointer' : ''
       } ${className}`}
       style={{ width: px, height: px }}
-      aria-label={`Maskot ${SPECIES_LABELS[species]} sedang ${mood}`}
+      aria-label={`${SPECIES_LABELS[species]} mascot (${mood})`}
     >
       <svg
         viewBox="0 0 200 200"
@@ -746,6 +746,39 @@ export function FrogyMascot({
  * Clean standalone icon preview for Frogy's Wardrobe shop cards
  */
 export function ShopItemPreview({ slug, category }: { slug: string; category: string }) {
+  if (category === 'Utility' || slug === 'streak-freeze') {
+    return (
+      <div className="w-[100px] h-[100px] rounded-3xl bg-gradient-to-br from-[#e0f2fe] via-[#bae6fd] to-[#a7f3d0] dark:from-[#0f2942] dark:via-[#163a59] dark:to-[#134e4a] border border-[#7dd3fc]/60 dark:border-[#38bdf8]/40 flex items-center justify-center shadow-inner">
+        <svg viewBox="0 0 120 120" className="w-20 h-20" fill="none" aria-hidden="true">
+          <path
+            d="M60 12 L98 28 V58 C98 82 80 100 60 108 C40 100 22 82 22 58 V28 L60 12 Z"
+            fill="#38bdf8"
+            fillOpacity="0.22"
+            stroke="#0284c7"
+            strokeWidth="3.5"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M60 22 L88 34 V57 C88 76 74 90 60 97 C46 90 32 76 32 57 V34 L60 22 Z"
+            fill="#64ffda"
+            fillOpacity="0.28"
+            stroke="#64ffda"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          {/* Crystal Flame + Snowflake motif */}
+          <path
+            d="M60 36 C68 48 73 56 73 65 C73 73 67 79 60 79 C53 79 47 73 47 65 C47 56 52 48 60 36 Z"
+            fill="#FF4081"
+            stroke="#FFFFFF"
+            strokeWidth="2.5"
+          />
+          <circle cx="88" cy="24" r="5" fill="#fbbf24" />
+          <path d="M29 22 L31 27 L36 29 L31 31 L29 36 L27 31 L22 29 L27 27 Z" fill="#0284c7" />
+        </svg>
+      </div>
+    );
+  }
   if (category === 'Mascot') {
     return (
       <FrogyMascot

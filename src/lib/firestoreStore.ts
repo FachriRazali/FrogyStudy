@@ -18,15 +18,21 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 import { deleteFileSubcollectionsInFirestore } from './fileBlobStore';
 import { SHOP_CATALOG, ShopCatalogItem } from './shopCatalog';
 import {
+  CalendarReminderItem,
   DailyQuestItem,
   FileStatus,
   FolderItem,
   FrogyMood,
   LeaderboardEntry,
+  ReferralClaimItem,
   RewardEvent,
   ShopCategory,
   ShopItemData,
   StudyFile,
+  StudyLogEntry,
+  StudyRoom,
+  StudyRoomMessage,
+  StudyRoomParticipant,
   TownPresenceEntry,
   TownZoneId,
   UserProfile,
@@ -110,13 +116,23 @@ const QUEST_TEMPLATES = [
 
 export function mapUserDoc(uid: string, data: Record<string, any>): UserProfile {
   const xp = typeof data.xp === 'number' ? data.xp : 0;
+  const streakCount = typeof data.streakCount === 'number' ? data.streakCount : 0;
   return {
     id: uid,
     name: data.name || 'Pelajar Frogy',
     email: data.email || '',
     xp,
     coins: typeof data.coins === 'number' ? data.coins : 100,
-    streakCount: typeof data.streakCount === 'number' ? data.streakCount : 0,
+    streakCount,
+    streakFreezes: typeof data.streakFreezes === 'number' ? data.streakFreezes : 0,
+    longestStreak:
+      typeof data.longestStreak === 'number' ? Math.max(data.longestStreak, streakCount) : streakCount,
+    totalFocusMinutes: typeof data.totalFocusMinutes === 'number' ? data.totalFocusMinutes : 0,
+    campus: data.campus ?? null,
+    classGroup: data.classGroup ?? null,
+    referralCode: data.referralCode ?? null,
+    referredBy: data.referredBy ?? null,
+    referralCount: typeof data.referralCount === 'number' ? data.referralCount : 0,
     lastActiveDate: data.lastActiveDate || getTodayStr(),
     equippedItem: data.equippedHat || data.equippedGlasses || data.equippedBackground || null,
     equippedHat: data.equippedHat ?? null,
@@ -127,11 +143,20 @@ export function mapUserDoc(uid: string, data: Record<string, any>): UserProfile 
   };
 }
 
-export async function syncLeaderboardDoc(uid: string, user: UserProfile, completedFiles: number) {
+export async function syncLeaderboardDoc(
+  uid: string,
+  user: UserProfile,
+  completedFiles: number,
+  weeklyFocusMinutes?: number
+) {
   const path = `leaderboard/${uid}`;
   try {
     const ref = doc(db, 'leaderboard', uid);
     const snap = await getDoc(ref);
+    const existingWeekly =
+      snap.exists() && typeof snap.data()?.weeklyFocusMinutes === 'number'
+        ? snap.data().weeklyFocusMinutes
+        : 0;
     const payload = {
       id: uid,
       name: user.name.slice(0, 100),
@@ -139,6 +164,12 @@ export async function syncLeaderboardDoc(uid: string, user: UserProfile, complet
       level: calcLevel(user.xp).level,
       streakCount: user.streakCount,
       completedFiles,
+      campus: user.campus ?? null,
+      classGroup: user.classGroup ?? null,
+      weeklyFocusMinutes:
+        typeof weeklyFocusMinutes === 'number'
+          ? Math.max(0, Math.min(10080, Math.round(weeklyFocusMinutes)))
+          : existingWeekly,
       equippedHat: user.equippedHat ?? null,
       equippedGlasses: user.equippedGlasses ?? null,
       equippedBackground: user.equippedBackground ?? null,
@@ -152,6 +183,9 @@ export async function syncLeaderboardDoc(uid: string, user: UserProfile, complet
         level: payload.level,
         streakCount: payload.streakCount,
         completedFiles: payload.completedFiles,
+        campus: payload.campus,
+        classGroup: payload.classGroup,
+        weeklyFocusMinutes: payload.weeklyFocusMinutes,
         equippedHat: payload.equippedHat,
         equippedGlasses: payload.equippedGlasses,
         equippedBackground: payload.equippedBackground,
@@ -222,6 +256,14 @@ export async function ensureUserSeededInFirestore(fbUser: FirebaseUser) {
         xp: 120,
         coins: 150,
         streakCount: 1,
+        streakFreezes: 0,
+        longestStreak: 1,
+        totalFocusMinutes: 0,
+        campus: null,
+        classGroup: null,
+        referralCode: null,
+        referredBy: null,
+        referralCount: 0,
         lastActiveDate: today,
         equippedHat: 'pita-pink',
         equippedGlasses: null,
@@ -327,6 +369,9 @@ export async function ensureUserSeededInFirestore(fbUser: FirebaseUser) {
         level: 1,
         streakCount: 1,
         completedFiles: 1,
+        campus: null,
+        classGroup: null,
+        weeklyFocusMinutes: 0,
         equippedHat: 'pita-pink',
         equippedGlasses: null,
         equippedBackground: 'bg-teratai',
@@ -387,15 +432,52 @@ function computeNextStreak(user: UserProfile): {
   streakUpdated: boolean;
   newStreak: number;
   today: string;
+  streakFreezeUsed: boolean;
+  nextStreakFreezes: number;
 } {
   const today = getTodayStr();
   const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const twoDaysAgo = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
   const lastDate = (user.lastActiveDate || '').slice(0, 10);
+  const currentFreezes = user.streakFreezes ?? 0;
+
   if (lastDate === today && user.streakCount > 0) {
-    return { streakUpdated: false, newStreak: user.streakCount, today };
+    return {
+      streakUpdated: false,
+      newStreak: user.streakCount,
+      today,
+      streakFreezeUsed: false,
+      nextStreakFreezes: currentFreezes,
+    };
   }
-  const newStreak = lastDate === yesterday ? user.streakCount + 1 : 1;
-  return { streakUpdated: true, newStreak, today };
+
+  if (lastDate === yesterday) {
+    return {
+      streakUpdated: true,
+      newStreak: user.streakCount + 1,
+      today,
+      streakFreezeUsed: false,
+      nextStreakFreezes: currentFreezes,
+    };
+  }
+
+  if (lastDate === twoDaysAgo && user.streakCount > 0 && currentFreezes > 0) {
+    return {
+      streakUpdated: true,
+      newStreak: user.streakCount + 1,
+      today,
+      streakFreezeUsed: true,
+      nextStreakFreezes: Math.max(0, currentFreezes - 1),
+    };
+  }
+
+  return {
+    streakUpdated: true,
+    newStreak: 1,
+    today,
+    streakFreezeUsed: false,
+    nextStreakFreezes: currentFreezes,
+  };
 }
 
 export async function fsCreateFolder(
@@ -603,6 +685,7 @@ export async function fsUpdateFileStatus(
       xp: newXp,
       coins: newCoins,
       streakCount: streak.newStreak,
+      streakFreezes: streak.nextStreakFreezes,
       lastActiveDate: streak.today,
       updatedAt: serverTimestamp(),
     });
@@ -620,6 +703,7 @@ export async function fsUpdateFileStatus(
     coinsGained,
     streakUpdated: streak.streakUpdated,
     newStreak: streak.newStreak,
+    streakFreezeUsed: streak.streakFreezeUsed,
     leveledUp: afterLvl > beforeLvl,
     newLevel: afterLvl,
     completedQuests: questDone ? [questDone] : [],
@@ -717,6 +801,7 @@ export async function fsTriggerQuest(
       xp: newXp,
       coins: newCoins,
       streakCount: streak.newStreak,
+      streakFreezes: streak.nextStreakFreezes,
       lastActiveDate: streak.today,
       updatedAt: serverTimestamp(),
     });
@@ -734,6 +819,7 @@ export async function fsTriggerQuest(
     coinsGained: questDone.coinReward,
     streakUpdated: streak.streakUpdated,
     newStreak: streak.newStreak,
+    streakFreezeUsed: streak.streakFreezeUsed,
     leveledUp: afterLvl > beforeLvl,
     newLevel: afterLvl,
     completedQuests: [questDone],
@@ -760,6 +846,7 @@ export async function fsAwardArenaReward(
       xp: newXp,
       coins: newCoins,
       streakCount: streak.newStreak,
+      streakFreezes: streak.nextStreakFreezes,
       lastActiveDate: streak.today,
       updatedAt: serverTimestamp(),
     });
@@ -777,6 +864,7 @@ export async function fsAwardArenaReward(
     coinsGained: safeCoins,
     streakUpdated: streak.streakUpdated,
     newStreak: streak.newStreak,
+    streakFreezeUsed: streak.streakFreezeUsed,
     leveledUp: afterLvl > beforeLvl,
     newLevel: afterLvl,
     completedQuests: [],
@@ -790,14 +878,19 @@ export async function fsBuyShopItem(
   quests: DailyQuestItem[],
   completedFilesCount: number
 ): Promise<RewardEvent | null> {
+  const isUtility = item.category === 'Utility';
+  if (isUtility && (user.streakFreezes ?? 0) >= 5) {
+    throw new Error('Stok Streak Freeze sudah penuh (maksimal 5).');
+  }
   if (user.coins < item.price) {
     throw new Error(`Koin belum cukup. Butuh ${item.price - user.coins} koin lagi.`);
   }
 
-  const invPath = `users/${uid}/inventory/${item.id}`;
+  const invDocId = isUtility ? `${item.id}_${Date.now().toString(36)}` : item.id;
+  const invPath = `users/${uid}/inventory/${invDocId}`;
   try {
-    await setDoc(doc(db, `users/${uid}/inventory`, item.id), {
-      id: item.id,
+    await setDoc(doc(db, `users/${uid}/inventory`, invDocId), {
+      id: invDocId,
       userId: uid,
       shopItemId: item.id,
       purchasedAt: serverTimestamp(),
@@ -812,32 +905,53 @@ export async function fsBuyShopItem(
   const beforeLvl = calcLevel(user.xp).level;
   const afterLvl = calcLevel(newXp).level;
 
-  const slotField =
-    item.category === 'Hat'
-      ? 'equippedHat'
-      : item.category === 'Glasses'
-        ? 'equippedGlasses'
-        : item.category === 'Mascot'
-          ? 'equippedMascot'
-          : 'equippedBackground';
+  if (isUtility) {
+    const nextFreezes = Math.min(5, (user.streakFreezes ?? 0) + 1);
+    const updatedUser: UserProfile = {
+      ...user,
+      xp: newXp,
+      coins: newCoins,
+      streakFreezes: nextFreezes,
+    };
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        xp: newXp,
+        coins: newCoins,
+        streakFreezes: nextFreezes,
+        updatedAt: serverTimestamp(),
+      });
+      await syncLeaderboardDoc(uid, updatedUser, completedFilesCount);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    }
+  } else {
+    const slotField =
+      item.category === 'Hat'
+        ? 'equippedHat'
+        : item.category === 'Glasses'
+          ? 'equippedGlasses'
+          : item.category === 'Mascot'
+            ? 'equippedMascot'
+            : 'equippedBackground';
 
-  const updatedUser: UserProfile = {
-    ...user,
-    xp: newXp,
-    coins: newCoins,
-    [slotField]: item.slug,
-  };
-
-  try {
-    await updateDoc(doc(db, 'users', uid), {
+    const updatedUser: UserProfile = {
+      ...user,
       xp: newXp,
       coins: newCoins,
       [slotField]: item.slug,
-      updatedAt: serverTimestamp(),
-    });
-    await syncLeaderboardDoc(uid, updatedUser, completedFilesCount);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    };
+
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        xp: newXp,
+        coins: newCoins,
+        [slotField]: item.slug,
+        updatedAt: serverTimestamp(),
+      });
+      await syncLeaderboardDoc(uid, updatedUser, completedFilesCount);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    }
   }
 
   if (!questDone) return null;
@@ -919,15 +1033,19 @@ export async function fsEquipShopItem(
 
 export function buildShopItems(user: UserProfile, ownedIds: Set<string>): ShopItemData[] {
   const activeMascot = user.equippedMascot || 'frogy';
-  return SHOP_CATALOG.map((item) => ({
-    ...item,
-    owned: ownedIds.has(item.id) || item.slug === 'frogy',
-    equipped:
-      (item.category === 'Hat' && user.equippedHat === item.slug) ||
-      (item.category === 'Glasses' && user.equippedGlasses === item.slug) ||
-      (item.category === 'Background' && user.equippedBackground === item.slug) ||
-      (item.category === 'Mascot' && activeMascot === item.slug),
-  }));
+  return SHOP_CATALOG.map((item) => {
+    const isUtility = item.category === 'Utility';
+    return {
+      ...item,
+      owned: isUtility ? false : ownedIds.has(item.id) || item.slug === 'frogy',
+      equipped:
+        !isUtility &&
+        ((item.category === 'Hat' && user.equippedHat === item.slug) ||
+          (item.category === 'Glasses' && user.equippedGlasses === item.slug) ||
+          (item.category === 'Background' && user.equippedBackground === item.slug) ||
+          (item.category === 'Mascot' && activeMascot === item.slug)),
+    };
+  });
 }
 
 export function sortLeaderboardEntries(
@@ -943,6 +1061,9 @@ export function sortLeaderboardEntries(
     level: r.level || calcLevel(r.xp || 0).level,
     streakCount: r.streakCount || 0,
     completedFiles: r.completedFiles || 0,
+    campus: r.campus ?? null,
+    classGroup: r.classGroup ?? null,
+    weeklyFocusMinutes: typeof r.weeklyFocusMinutes === 'number' ? r.weeklyFocusMinutes : 0,
     equippedHat: r.equippedHat ?? null,
     equippedGlasses: r.equippedGlasses ?? null,
     equippedBackground: r.equippedBackground ?? null,
@@ -1074,3 +1195,566 @@ export async function fsCheerTownBuddy(targetUid: string) {
   }
 }
 
+// --- PHASE 4 FIRESTORE HELPERS ---
+
+export function mapStudyLogDoc(data: Record<string, any>): StudyLogEntry {
+  let parsedBreakdown: Record<string, number> = {};
+  if (typeof data.subjectBreakdownJson === 'string' && data.subjectBreakdownJson.trim()) {
+    try {
+      const raw = JSON.parse(data.subjectBreakdownJson);
+      if (raw && typeof raw === 'object') {
+        for (const [k, v] of Object.entries(raw)) {
+          if (typeof v === 'number' && v > 0) parsedBreakdown[k] = v;
+        }
+      }
+    } catch {
+      parsedBreakdown = {};
+    }
+  }
+  return {
+    id: data.id,
+    userId: data.userId,
+    date: data.date,
+    minutes: typeof data.minutes === 'number' ? data.minutes : 0,
+    sessions: typeof data.sessions === 'number' ? data.sessions : 0,
+    subjectBreakdown: parsedBreakdown,
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapReminderDoc(data: Record<string, any>): CalendarReminderItem {
+  return {
+    id: data.id,
+    userId: data.userId,
+    title: data.title || '',
+    courseShortname: data.courseShortname || '',
+    dueDate: data.dueDate || '',
+    isCompleted: Boolean(data.isCompleted),
+    notes: data.notes ?? '',
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapReferralClaimDoc(data: Record<string, any>): ReferralClaimItem {
+  return {
+    id: data.id,
+    code: data.code,
+    ownerUid: data.ownerUid,
+    claimantUid: data.claimantUid,
+    claimantName: data.claimantName || 'Scholar',
+    rewardCoins: typeof data.rewardCoins === 'number' ? data.rewardCoins : 150,
+    claimedAt: tsToIso(data.claimedAt),
+  };
+}
+
+export function mapStudyRoomDoc(data: Record<string, any>): StudyRoom {
+  return {
+    id: data.id,
+    inviteCode: data.inviteCode,
+    name: data.name || 'Study Room',
+    subject: data.subject || '',
+    hostUid: data.hostUid,
+    hostName: data.hostName || 'Host',
+    focusMinutes: typeof data.focusMinutes === 'number' ? data.focusMinutes : 25,
+    isRunning: Boolean(data.isRunning),
+    timerEndsAt: data.timerEndsAt ?? null,
+    isActive: Boolean(data.isActive),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapStudyRoomParticipantDoc(
+  data: Record<string, any>,
+  currentUid: string
+): StudyRoomParticipant {
+  return {
+    id: data.id,
+    roomId: data.roomId,
+    userId: data.userId,
+    name: data.name || 'Scholar',
+    statusText: data.statusText || '',
+    isFocusing: Boolean(data.isFocusing),
+    equippedHat: data.equippedHat ?? null,
+    equippedGlasses: data.equippedGlasses ?? null,
+    equippedMascot: data.equippedMascot ?? 'frogy',
+    joinedAt: tsToIso(data.joinedAt),
+    updatedAt: tsToIso(data.updatedAt),
+    isCurrentUser: data.userId === currentUid,
+  };
+}
+
+export function mapStudyRoomMessageDoc(data: Record<string, any>): StudyRoomMessage {
+  return {
+    id: data.id,
+    roomId: data.roomId,
+    userId: data.userId,
+    userName: data.userName || 'Scholar',
+    text: data.text || '',
+    kind: data.kind === 'cheer' || data.kind === 'timer' ? data.kind : 'chat',
+    createdAt: tsToIso(data.createdAt),
+  };
+}
+
+export async function fsUpdateCampusProfile(
+  uid: string,
+  user: UserProfile,
+  campus: string | null,
+  classGroup: string | null,
+  completedFilesCount: number
+) {
+  const cleanCampus = campus && campus.trim() ? campus.trim().slice(0, 80) : null;
+  const cleanClass = classGroup && classGroup.trim() ? classGroup.trim().slice(0, 60) : null;
+  const userPath = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      campus: cleanCampus,
+      classGroup: cleanClass,
+      updatedAt: serverTimestamp(),
+    });
+    await syncLeaderboardDoc(
+      uid,
+      { ...user, campus: cleanCampus, classGroup: cleanClass },
+      completedFilesCount
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, userPath);
+  }
+}
+
+export async function fsLogStudyMinutes(
+  uid: string,
+  user: UserProfile,
+  minutes: number,
+  subjectName: string,
+  completedFilesCount: number,
+  currentLogs: StudyLogEntry[]
+) {
+  const safeMins = Math.max(1, Math.min(240, Math.round(minutes)));
+  const today = getTodayStr();
+  const safeSubject = (subjectName || 'Umum').trim().slice(0, 60) || 'Umum';
+  const logPath = `users/${uid}/studyLogs/${today}`;
+
+  try {
+    const ref = doc(db, `users/${uid}/studyLogs`, today);
+    const snap = await getDoc(ref);
+    let nextMinutes = safeMins;
+    let nextSessions = 1;
+    let breakdown: Record<string, number> = { [safeSubject]: safeMins };
+
+    if (snap.exists()) {
+      const existing = mapStudyLogDoc(snap.data());
+      nextMinutes = Math.min(1440, existing.minutes + safeMins);
+      nextSessions = Math.min(200, existing.sessions + 1);
+      breakdown = {
+        ...existing.subjectBreakdown,
+        [safeSubject]: (existing.subjectBreakdown[safeSubject] || 0) + safeMins,
+      };
+    }
+
+    const serialized = JSON.stringify(breakdown).slice(0, 3950);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        minutes: nextMinutes,
+        sessions: nextSessions,
+        subjectBreakdownJson: serialized,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: today,
+        userId: uid,
+        date: today,
+        minutes: nextMinutes,
+        sessions: nextSessions,
+        subjectBreakdownJson: serialized,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const nextLongest = Math.max(user.longestStreak ?? user.streakCount, user.streakCount);
+    const nextTotal = (user.totalFocusMinutes ?? 0) + safeMins;
+    await updateDoc(doc(db, 'users', uid), {
+      totalFocusMinutes: nextTotal,
+      longestStreak: nextLongest,
+      updatedAt: serverTimestamp(),
+    });
+
+    const sevenDaysAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+    const weeklyMins =
+      currentLogs
+        .filter((l) => l.date >= sevenDaysAgo && l.date !== today)
+        .reduce((acc, l) => acc + l.minutes, 0) + nextMinutes;
+
+    await syncLeaderboardDoc(uid, user, completedFilesCount, weeklyMins);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, logPath);
+  }
+}
+
+export async function fsEnsureReferralCode(uid: string, user: UserProfile): Promise<string> {
+  if (user.referralCode) return user.referralCode;
+  const suffix = uid
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(-6)
+    .toUpperCase()
+    .padEnd(6, 'X');
+  const code = `FRG-${suffix}`;
+  const refPath = `referrals/${code}`;
+  try {
+    const codeRef = doc(db, 'referrals', code);
+    const existing = await getDoc(codeRef);
+    if (!existing.exists()) {
+      await setDoc(codeRef, {
+        id: code,
+        ownerUid: uid,
+        ownerName: (user.name || 'Pelajar Frogy').slice(0, 100),
+        createdAt: serverTimestamp(),
+      });
+    }
+    await updateDoc(doc(db, 'users', uid), {
+      referralCode: code,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, refPath);
+  }
+  return code;
+}
+
+export async function fsApplyReferralCode(
+  uid: string,
+  user: UserProfile,
+  rawCode: string,
+  completedFilesCount: number
+) {
+  const code = rawCode.trim().toUpperCase();
+  if (!code || code.length < 4 || code.length > 24 || !/^[a-zA-Z0-9_-]+$/.test(code)) {
+    throw new Error('Format kode referral tidak valid.');
+  }
+  if (user.referredBy) {
+    throw new Error('Akunmu sudah pernah mengklaim kode referral.');
+  }
+
+  const codeRef = doc(db, 'referrals', code);
+  const codeSnap = await getDoc(codeRef);
+  if (!codeSnap.exists()) {
+    throw new Error('Kode referral tidak ditemukan.');
+  }
+  const ownerUid = codeSnap.data().ownerUid as string;
+  if (ownerUid === uid) {
+    throw new Error('Tidak dapat memakai kode referral milikmu sendiri.');
+  }
+
+  const claimPath = `referrals/${code}/claims/${uid}`;
+  try {
+    await setDoc(doc(db, `referrals/${code}/claims`, uid), {
+      id: uid,
+      code,
+      ownerUid,
+      claimantUid: uid,
+      claimantName: (user.name || 'Pelajar Frogy').slice(0, 100),
+      rewardCoins: 150,
+      claimedAt: serverTimestamp(),
+    });
+
+    const nextCoins = user.coins + 150;
+    const nextFreezes = Math.min(5, (user.streakFreezes ?? 0) + 1);
+    await updateDoc(doc(db, 'users', uid), {
+      coins: nextCoins,
+      streakFreezes: nextFreezes,
+      referredBy: code,
+      updatedAt: serverTimestamp(),
+    });
+    await syncLeaderboardDoc(uid, { ...user, coins: nextCoins }, completedFilesCount);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, claimPath);
+  }
+}
+
+export async function fsSyncPendingReferralCredits(
+  uid: string,
+  user: UserProfile,
+  claimsCount: number,
+  completedFilesCount: number
+) {
+  const alreadyCredited = user.referralCount ?? 0;
+  if (claimsCount <= alreadyCredited) return;
+  const delta = claimsCount - alreadyCredited;
+  const nextCoins = user.coins + delta * 150;
+  const userPath = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      coins: nextCoins,
+      referralCount: claimsCount,
+      updatedAt: serverTimestamp(),
+    });
+    await syncLeaderboardDoc(uid, { ...user, coins: nextCoins }, completedFilesCount);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, userPath);
+  }
+}
+
+export async function fsCreateReminder(
+  uid: string,
+  input: { title: string; courseShortname: string; dueDate: string; notes?: string }
+): Promise<string> {
+  const reminderId = makeFsId('rem');
+  const path = `users/${uid}/reminders/${reminderId}`;
+  try {
+    await setDoc(doc(db, `users/${uid}/reminders`, reminderId), {
+      id: reminderId,
+      userId: uid,
+      title: input.title.trim().slice(0, 140),
+      courseShortname: input.courseShortname.trim().slice(0, 40),
+      dueDate: input.dueDate.slice(0, 40),
+      isCompleted: false,
+      notes: (input.notes || '').slice(0, 500),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+  return reminderId;
+}
+
+export async function fsToggleReminder(uid: string, reminderId: string, nextCompleted: boolean) {
+  const path = `users/${uid}/reminders/${reminderId}`;
+  try {
+    await updateDoc(doc(db, `users/${uid}/reminders`, reminderId), {
+      isCompleted: nextCompleted,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function fsDeleteReminder(uid: string, reminderId: string) {
+  const path = `users/${uid}/reminders/${reminderId}`;
+  try {
+    await deleteDoc(doc(db, `users/${uid}/reminders`, reminderId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export function generateInviteCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = 'FROG-';
+  for (let i = 0; i < 4; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
+export async function fsCreateStudyRoom(
+  uid: string,
+  user: UserProfile,
+  input: { name: string; subject: string; focusMinutes: number }
+): Promise<StudyRoom> {
+  const roomId = makeFsId('room');
+  const inviteCode = generateInviteCode();
+  const safeMinutes = Math.max(5, Math.min(180, Math.round(input.focusMinutes || 25)));
+  const path = `studyRooms/${roomId}`;
+
+  try {
+    await setDoc(doc(db, 'studyRooms', roomId), {
+      id: roomId,
+      inviteCode,
+      name: input.name.trim().slice(0, 100),
+      subject: input.subject.trim().slice(0, 100),
+      hostUid: uid,
+      hostName: (user.name || 'Host').slice(0, 100),
+      focusMinutes: safeMinutes,
+      isRunning: false,
+      timerEndsAt: null,
+      isActive: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(doc(db, `studyRooms/${roomId}/participants`, uid), {
+      id: uid,
+      roomId,
+      userId: uid,
+      name: (user.name || 'Scholar').slice(0, 100),
+      statusText: input.subject.trim().slice(0, 120),
+      isFocusing: false,
+      equippedHat: user.equippedHat ?? null,
+      equippedGlasses: user.equippedGlasses ?? null,
+      equippedMascot: user.equippedMascot ?? 'frogy',
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    id: roomId,
+    inviteCode,
+    name: input.name.trim().slice(0, 100),
+    subject: input.subject.trim().slice(0, 100),
+    hostUid: uid,
+    hostName: user.name,
+    focusMinutes: safeMinutes,
+    isRunning: false,
+    timerEndsAt: null,
+    isActive: true,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function fsJoinStudyRoomById(
+  uid: string,
+  user: UserProfile,
+  roomId: string,
+  statusText = ''
+) {
+  const path = `studyRooms/${roomId}/participants/${uid}`;
+  try {
+    const pRef = doc(db, `studyRooms/${roomId}/participants`, uid);
+    const snap = await getDoc(pRef);
+    if (snap.exists()) {
+      await updateDoc(pRef, {
+        name: (user.name || 'Scholar').slice(0, 100),
+        equippedHat: user.equippedHat ?? null,
+        equippedGlasses: user.equippedGlasses ?? null,
+        equippedMascot: user.equippedMascot ?? 'frogy',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(pRef, {
+        id: uid,
+        roomId,
+        userId: uid,
+        name: (user.name || 'Scholar').slice(0, 100),
+        statusText: statusText.slice(0, 120),
+        isFocusing: false,
+        equippedHat: user.equippedHat ?? null,
+        equippedGlasses: user.equippedGlasses ?? null,
+        equippedMascot: user.equippedMascot ?? 'frogy',
+        joinedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function fsJoinStudyRoomByCode(
+  uid: string,
+  user: UserProfile,
+  rawCode: string
+): Promise<StudyRoom | null> {
+  const normalized = rawCode.trim().toUpperCase();
+  if (!normalized) return null;
+  const path = 'studyRooms';
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'studyRooms'), where('isActive', '==', true))
+    );
+    const matchedDoc = snap.docs.find(
+      (d) => String(d.data().inviteCode || '').toUpperCase() === normalized
+    );
+    if (!matchedDoc) return null;
+    const room = mapStudyRoomDoc(matchedDoc.data());
+    await fsJoinStudyRoomById(uid, user, room.id, room.subject);
+    return room;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return null;
+  }
+}
+
+export async function fsLeaveStudyRoom(uid: string, roomId: string) {
+  const path = `studyRooms/${roomId}/participants/${uid}`;
+  try {
+    await deleteDoc(doc(db, `studyRooms/${roomId}/participants`, uid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function fsCloseStudyRoom(roomId: string) {
+  const path = `studyRooms/${roomId}`;
+  try {
+    await updateDoc(doc(db, 'studyRooms', roomId), {
+      isActive: false,
+      isRunning: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function fsUpdateRoomTimer(
+  roomId: string,
+  input: { focusMinutes: number; isRunning: boolean; timerEndsAt: string | null }
+) {
+  const path = `studyRooms/${roomId}`;
+  try {
+    await updateDoc(doc(db, 'studyRooms', roomId), {
+      focusMinutes: Math.max(5, Math.min(180, Math.round(input.focusMinutes))),
+      isRunning: Boolean(input.isRunning),
+      timerEndsAt: input.timerEndsAt ? input.timerEndsAt.slice(0, 40) : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function fsUpdateParticipantStatus(
+  uid: string,
+  user: UserProfile,
+  roomId: string,
+  statusText: string,
+  isFocusing: boolean
+) {
+  const path = `studyRooms/${roomId}/participants/${uid}`;
+  try {
+    await updateDoc(doc(db, `studyRooms/${roomId}/participants`, uid), {
+      name: (user.name || 'Scholar').slice(0, 100),
+      statusText: statusText.trim().slice(0, 120),
+      isFocusing: Boolean(isFocusing),
+      equippedHat: user.equippedHat ?? null,
+      equippedGlasses: user.equippedGlasses ?? null,
+      equippedMascot: user.equippedMascot ?? 'frogy',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function fsSendRoomMessage(
+  uid: string,
+  userName: string,
+  roomId: string,
+  text: string,
+  kind: 'chat' | 'cheer' | 'timer' = 'chat'
+) {
+  const messageId = makeFsId('msg');
+  const path = `studyRooms/${roomId}/messages/${messageId}`;
+  try {
+    await setDoc(doc(db, `studyRooms/${roomId}/messages`, messageId), {
+      id: messageId,
+      roomId,
+      userId: uid,
+      userName: (userName || 'Scholar').slice(0, 100),
+      text: text.trim().slice(0, 300),
+      kind,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}

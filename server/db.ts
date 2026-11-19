@@ -109,6 +109,7 @@ export function initDatabase() {
       xp INTEGER NOT NULL DEFAULT 0,
       coins INTEGER NOT NULL DEFAULT 100,
       streak_count INTEGER NOT NULL DEFAULT 0,
+      streak_freezes INTEGER NOT NULL DEFAULT 0,
       last_active_date TEXT NOT NULL,
       equipped_item TEXT,
       equipped_hat TEXT,
@@ -248,6 +249,12 @@ export function initDatabase() {
 
   try {
     db.exec(`ALTER TABLE users ADD COLUMN equipped_mascot TEXT`);
+  } catch {
+    // Column already exists
+  }
+
+  try {
+    db.exec(`ALTER TABLE users ADD COLUMN streak_freezes INTEGER NOT NULL DEFAULT 0`);
   } catch {
     // Column already exists
   }
@@ -714,7 +721,7 @@ Jika \`|BF| > 1\`, lakukan salah satu dari 4 rotasi:
 export function getUserProfile(userId: string) {
   const row = db
     .prepare(
-      `SELECT id, name, email, xp, coins, streak_count, last_active_date,
+      `SELECT id, name, email, xp, coins, streak_count, streak_freezes, last_active_date,
               equipped_item, equipped_hat, equipped_glasses, equipped_background, equipped_mascot
        FROM users WHERE id = ?`
     )
@@ -726,6 +733,7 @@ export function getUserProfile(userId: string) {
         xp: number;
         coins: number;
         streak_count: number;
+        streak_freezes: number | null;
         last_active_date: string;
         equipped_item: string | null;
         equipped_hat: string | null;
@@ -745,6 +753,7 @@ export function getUserProfile(userId: string) {
     xp: row.xp,
     coins: row.coins,
     streakCount: row.streak_count,
+    streakFreezes: row.streak_freezes ?? 0,
     lastActiveDate: row.last_active_date,
     equippedItem: row.equipped_item,
     equippedHat: row.equipped_hat,
@@ -802,27 +811,43 @@ export function advanceDailyQuest(userId: string, questKey: string, amount = 1) 
   return null;
 }
 
-export function touchUserStreak(userId: string): { streakUpdated: boolean; newStreak: number } {
+export function touchUserStreak(userId: string): {
+  streakUpdated: boolean;
+  newStreak: number;
+  streakFreezeUsed: boolean;
+} {
   const today = getTodayDateStr();
   const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const twoDaysAgo = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
 
   const row = db
-    .prepare('SELECT streak_count, last_active_date FROM users WHERE id = ?')
-    .get(userId) as { streak_count: number; last_active_date: string } | undefined;
+    .prepare('SELECT streak_count, streak_freezes, last_active_date FROM users WHERE id = ?')
+    .get(userId) as
+    | { streak_count: number; streak_freezes: number | null; last_active_date: string }
+    | undefined;
 
-  if (!row) return { streakUpdated: false, newStreak: 0 };
+  if (!row) return { streakUpdated: false, newStreak: 0, streakFreezeUsed: false };
 
   const lastDate = row.last_active_date.slice(0, 10);
   if (lastDate === today) {
-    return { streakUpdated: false, newStreak: row.streak_count };
+    return { streakUpdated: false, newStreak: row.streak_count, streakFreezeUsed: false };
   }
 
-  const nextStreak = lastDate === yesterday ? row.streak_count + 1 : 1;
-  db.prepare('UPDATE users SET streak_count = ?, last_active_date = ? WHERE id = ?').run(
-    nextStreak,
-    today,
-    userId
-  );
+  let nextStreak = 1;
+  let nextFreezes = row.streak_freezes ?? 0;
+  let streakFreezeUsed = false;
 
-  return { streakUpdated: true, newStreak: nextStreak };
+  if (lastDate === yesterday) {
+    nextStreak = row.streak_count + 1;
+  } else if (lastDate === twoDaysAgo && row.streak_count > 0 && nextFreezes > 0) {
+    nextStreak = row.streak_count + 1;
+    nextFreezes -= 1;
+    streakFreezeUsed = true;
+  }
+
+  db.prepare(
+    'UPDATE users SET streak_count = ?, streak_freezes = ?, last_active_date = ? WHERE id = ?'
+  ).run(nextStreak, nextFreezes, today, userId);
+
+  return { streakUpdated: true, newStreak: nextStreak, streakFreezeUsed };
 }

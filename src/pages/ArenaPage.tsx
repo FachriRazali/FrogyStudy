@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Swords,
   Layers,
@@ -24,7 +24,9 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
+import { useLofiAudio } from '../context/AudioContext';
 import { apiRequest } from '../lib/api';
+import { APP_COPY } from '../lib/i18n';
 import {
   ARENA_BOSSES,
   ARENA_STARTER_PACKS,
@@ -32,7 +34,11 @@ import {
   ArenaFlashcard,
   ArenaQuizQuestion,
   BossId,
+  buildRandomizedStarterQuiz,
+  localizeArenaBoss,
+  localizeStarterPackMeta,
   playArenaSfx,
+  randomizeBossDeck,
 } from '../lib/arenaData';
 import { FrogyMascot } from '../components/FrogyMascot';
 import { ArenaBossVisual } from '../components/ArenaBossVisual';
@@ -49,35 +55,41 @@ interface QuizAnswerRecord {
   isCorrect: boolean;
 }
 
-function getHpStateLabel(hp: number, maxHp: number): { label: string; barColor: string; textColor: string } {
+function getHpStateLabel(
+  hp: number,
+  maxHp: number,
+  hpStates: { safe: string; warn: string; crit: string }
+): { label: string; barColor: string; textColor: string } {
   const ratio = maxHp > 0 ? hp / maxHp : 0;
   if (ratio > 0.55) {
     return {
-      label: 'AMAN',
+      label: hpStates.safe,
       barColor: 'bg-[#10b981] dark:bg-[#64ffda]',
       textColor: 'text-[#047857] dark:text-[#64ffda]',
     };
   }
   if (ratio > 0.25) {
     return {
-      label: 'WASPADA',
+      label: hpStates.warn,
       barColor: 'bg-[#f59e0b]',
       textColor: 'text-[#b45309] dark:text-[#fbbf24]',
     };
   }
   return {
-    label: 'KRITIS',
+    label: hpStates.crit,
     barColor: 'bg-[#ef4444]',
     textColor: 'text-[#dc2626] dark:text-[#fb7185]',
   };
 }
 
 export function ArenaPage() {
-  const { user, firebaseUser, files, awardArenaReward, showToast } = useApp();
+  const { user, firebaseUser, files, language, awardArenaReward, showToast, triggerCelebration } =
+    useApp();
+  const { sfxMuted: muted, toggleSfxMuted } = useLofiAudio();
+  const copy = APP_COPY[language].arena;
 
   // Primary Arena State
   const [activeTab, setActiveTab] = useState<ArenaTab>('flashcards');
-  const [muted, setMuted] = useState(false);
 
   // Source / Generator Controls
   const [sourceMode, setSourceMode] = useState<SourceMode>('starter');
@@ -85,7 +97,7 @@ export function ArenaPage() {
   const [selectedFileId, setSelectedFileId] = useState<string>('');
   const [customTopic, setCustomTopic] = useState<string>('');
   const [generating, setGenerating] = useState(false);
-  const [generatingStage, setGeneratingStage] = useState<string>('Menyusun Soal...');
+  const [generatingStage, setGeneratingStage] = useState<string>(copy.generatingStage);
   const [extractedPreviewLabel, setExtractedPreviewLabel] = useState<string>('');
   const [aiError, setAiError] = useState<string | null>(null);
 
@@ -95,11 +107,13 @@ export function ArenaPage() {
     [starterPackId]
   );
 
-  const [deckTitle, setDeckTitle] = useState<string>(starterPack.title);
+  const [deckTitle, setDeckTitle] = useState<string>(() => localizeStarterPackMeta(starterPack, language).title);
   const [flashcards, setFlashcards] = useState<ArenaFlashcard[]>(starterPack.flashcards);
 
-  // Quiz State
+  // Quiz State (supports 5, 10, 15, or 20 questions — always randomized)
   const [quizFormat, setQuizFormat] = useState<QuizFormat>('mcq');
+  const [quizCount, setQuizCount] = useState<5 | 10 | 15 | 20>(10);
+  const [quizShuffleTick, setQuizShuffleTick] = useState(0);
   const [customQuizQuestions, setCustomQuizQuestions] = useState<ArenaQuizQuestion[] | null>(null);
   const [quizIndex, setQuizIndex] = useState(0);
   const [quizSelected, setQuizSelected] = useState<number | null>(null);
@@ -107,6 +121,7 @@ export function ArenaPage() {
   const [quizFinished, setQuizFinished] = useState(false);
   const [quizCombo, setQuizCombo] = useState(0);
   const [quizRewardClaimed, setQuizRewardClaimed] = useState(false);
+  const recentQuestionStemsRef = useRef<string[]>([]);
 
   // Flashcard Interaction State
   const [cardIndex, setCardIndex] = useState(0);
@@ -129,7 +144,7 @@ export function ArenaPage() {
   const [bossCorrectCount, setBossCorrectCount] = useState(0);
   const [bossTurnsCount, setBossTurnsCount] = useState(0);
   const [missedBossQuestions, setMissedBossQuestions] = useState<ArenaQuizQuestion[]>([]);
-  const [combatLog, setCombatLog] = useState<string>('Pilih serangan jawaban yang tepat!');
+  const [combatLog, setCombatLog] = useState<string>(copy.combatInit);
   const [playerAnim, setPlayerAnim] = useState<'idle' | 'attack' | 'hurt'>('idle');
   const [bossAnim, setBossAnim] = useState<'idle' | 'hit' | 'attack' | 'defeated'>('idle');
   const [floatingPopup, setFloatingPopup] = useState<{
@@ -140,10 +155,10 @@ export function ArenaPage() {
   } | null>(null);
   const [bossRewardClaimed, setBossRewardClaimed] = useState(false);
 
-  const selectedBoss: ArenaBossProfile = useMemo(
-    () => ARENA_BOSSES.find((b) => b.id === selectedBossId) || ARENA_BOSSES[0],
-    [selectedBossId]
-  );
+  const selectedBoss: ArenaBossProfile = useMemo(() => {
+    const raw = ARENA_BOSSES.find((b) => b.id === selectedBossId) || ARENA_BOSSES[0];
+    return localizeArenaBoss(raw, language);
+  }, [selectedBossId, language]);
 
   // Ensure a default Study Drive file is preselected when switching to file mode
   useEffect(() => {
@@ -157,10 +172,11 @@ export function ArenaPage() {
     (packId: string) => {
       const pack = ARENA_STARTER_PACKS.find((p) => p.id === packId) || ARENA_STARTER_PACKS[0];
       setStarterPackId(pack.id);
-      setDeckTitle(pack.title);
+      setDeckTitle(localizeStarterPackMeta(pack, language).title);
       setFlashcards(pack.flashcards);
       setCustomQuizQuestions(null);
-      setBossDeck(pack.bossQuestions);
+      setBossDeck(randomizeBossDeck(pack.bossQuestions));
+      setQuizShuffleTick((t) => t + 1);
       setAiError(null);
 
       // Reset flashcard progress
@@ -182,28 +198,37 @@ export function ArenaPage() {
       // Reset boss back to menu if active
       setBattlePhase('TITLE_MENU');
     },
-    []
+    [language]
   );
 
-  // Active 5-question Quiz array
+  // Sync starter deck title & initial combat log when switching UI language
+  useEffect(() => {
+    if (sourceMode === 'starter' && !customQuizQuestions) {
+      setDeckTitle(localizeStarterPackMeta(starterPack, language).title);
+    }
+    if (battlePhase === 'TITLE_MENU') {
+      setCombatLog(copy.combatInit);
+    }
+  }, [language, sourceMode, starterPack, customQuizQuestions, battlePhase, copy.combatInit]);
+
+  // Active Randomized Quiz array (supports 5, 10, 15, or 20 questions)
   const quizQuestions: ArenaQuizQuestion[] = useMemo(() => {
     if (customQuizQuestions && customQuizQuestions.length > 0) {
       return customQuizQuestions;
     }
-    if (quizFormat === 'mcq') return starterPack.mcqQuestions;
-    if (quizFormat === 'true_false') return starterPack.tfQuestions;
-    // mixed 5: 3 MCQ + 2 True/False
-    return [
-      ...starterPack.mcqQuestions.slice(0, 3),
-      ...starterPack.tfQuestions.slice(0, 2),
-    ];
-  }, [customQuizQuestions, quizFormat, starterPack]);
+    return buildRandomizedStarterQuiz(starterPack, quizFormat, quizCount, ARENA_STARTER_PACKS);
+  }, [customQuizQuestions, quizFormat, quizCount, starterPack, quizShuffleTick]);
 
-  const resetQuiz = useCallback((nextFormat?: QuizFormat) => {
+  const resetQuiz = useCallback((nextFormat?: QuizFormat, nextCount?: 5 | 10 | 15 | 20) => {
     if (nextFormat) {
       setQuizFormat(nextFormat);
       setCustomQuizQuestions(null);
     }
+    if (nextCount) {
+      setQuizCount(nextCount);
+      setCustomQuizQuestions(null);
+    }
+    setQuizShuffleTick((t) => t + 1);
     setQuizIndex(0);
     setQuizSelected(null);
     setQuizRecords([]);
@@ -224,16 +249,16 @@ export function ArenaPage() {
       return;
     }
     let cancelled = false;
-    setExtractedPreviewLabel('Memindai isi file...');
-    extractStudyFileContext(chosenFile, firebaseUser?.uid)
+    setExtractedPreviewLabel(copy.scanningFile);
+    extractStudyFileContext(chosenFile, firebaseUser?.uid, language)
       .then((res) => {
         if (cancelled) return;
         if (res.detailLabel) {
           setExtractedPreviewLabel(res.detailLabel);
         } else if (chosenFile.notes?.trim()) {
-          setExtractedPreviewLabel('Catatan pribadi tersedia');
+          setExtractedPreviewLabel(copy.notesAvailable);
         } else {
-          setExtractedPreviewLabel('Buka file sekali di Study Drive agar teks dapat dibaca AI');
+          setExtractedPreviewLabel(copy.openInDriveFirst);
         }
       })
       .catch(() => {
@@ -242,10 +267,10 @@ export function ArenaPage() {
     return () => {
       cancelled = true;
     };
-  }, [sourceMode, selectedFileId, files, firebaseUser?.uid]);
+  }, [sourceMode, selectedFileId, files, firebaseUser?.uid, language, copy]);
 
-  // AI Deck Generation Handler
-  const handleGenerateWithAi = async () => {
+  // AI Deck Generation Handler (supports dynamic question counts & anti-repeat randomization)
+  const handleGenerateWithAi = async (modeOverride?: ArenaTab) => {
     setAiError(null);
     const chosenFile = sourceMode === 'file' ? files.find((f) => f.id === selectedFileId) : null;
     const topicText =
@@ -256,11 +281,11 @@ export function ArenaPage() {
           : '';
 
     if (sourceMode === 'file' && !chosenFile) {
-      setAiError('Pilih materi dari Study Drive terlebih dahulu.');
+      setAiError(copy.pickFileErr);
       return;
     }
     if (sourceMode === 'topic' && !topicText) {
-      setAiError('Ketik topik pelajaran yang ingin dibuatkan soal terlebih dahulu.');
+      setAiError(copy.typeTopicErr);
       return;
     }
 
@@ -271,22 +296,30 @@ export function ArenaPage() {
       const notesExcerpt = chosenFile?.notes || '';
 
       if (sourceMode === 'file' && chosenFile) {
-        setGeneratingStage('Membaca isi file...');
-        const extracted = await extractStudyFileContext(chosenFile, firebaseUser?.uid);
+        setGeneratingStage(copy.readingFileStage);
+        const extracted = await extractStudyFileContext(chosenFile, firebaseUser?.uid, language);
         materialExcerpt = extracted.text;
         materialImage = extracted.materialImage;
         if (extracted.detailLabel) {
           setExtractedPreviewLabel(extracted.detailLabel);
         }
         if (!materialExcerpt && !materialImage && notesExcerpt.trim().length < 25) {
-          throw new Error(
-            `Isi dokumen "${chosenFile.title}" belum dapat dibaca di perangkat ini. Buka file tersebut sebentar di Study Drive atau ketik topiknya di tab Topik Bebas.`
-          );
+          throw new Error(copy.docUnreadableErr(chosenFile.title));
         }
       }
 
-      setGeneratingStage('Menyusun Soal AI...');
-      const targetMode = activeTab === 'flashcards' ? 'flashcards' : activeTab === 'boss' ? 'boss' : 'quiz';
+      setGeneratingStage(copy.generatingStage);
+      const effectiveTab = modeOverride || activeTab;
+      const targetMode = effectiveTab === 'flashcards' ? 'flashcards' : effectiveTab === 'boss' ? 'boss' : 'quiz';
+      const requestedQuestionCount =
+        targetMode === 'flashcards'
+          ? 8
+          : targetMode === 'boss'
+            ? Math.max(10, quizCount)
+            : quizCount;
+
+      const variationSeed = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
       const data = await apiRequest<{
         deckTitle: string;
         flashcards?: ArenaFlashcard[];
@@ -296,6 +329,10 @@ export function ArenaPage() {
         body: JSON.stringify({
           mode: targetMode,
           quizFormat,
+          questionCount: requestedQuestionCount,
+          variationSeed,
+          avoidQuestions: recentQuestionStemsRef.current.slice(-15),
+          preferredLanguage: language,
           topic: topicText,
           fileTitle: chosenFile?.title,
           materialExcerpt,
@@ -304,9 +341,14 @@ export function ArenaPage() {
         }),
       });
 
-      setDeckTitle(data.deckTitle || chosenFile?.title || topicText);
+      const resolvedDeckTitle = data.deckTitle || chosenFile?.title || topicText;
+      setDeckTitle(resolvedDeckTitle);
 
       if (targetMode === 'flashcards' && data.flashcards && data.flashcards.length > 0) {
+        recentQuestionStemsRef.current = [
+          ...recentQuestionStemsRef.current,
+          ...data.flashcards.map((c) => c.front),
+        ].slice(-18);
         setFlashcards(data.flashcards);
         setCardIndex(0);
         setIsFlipped(false);
@@ -314,8 +356,12 @@ export function ArenaPage() {
         setKnownCardIds(new Set());
         setReviewCardIds(new Set());
         setFlashcardRewardClaimed(false);
-        showToast('Flashcard AI Siap!', `${data.flashcards.length} kartu hafalan dibuat untukmu`, 'sage');
+        showToast(copy.flashcardsReady, copy.flashcardsReadySub(data.flashcards.length), 'sage');
       } else if (targetMode === 'quiz' && data.questions && data.questions.length > 0) {
+        recentQuestionStemsRef.current = [
+          ...recentQuestionStemsRef.current,
+          ...data.questions.map((q) => q.question),
+        ].slice(-18);
         setCustomQuizQuestions(data.questions);
         setQuizIndex(0);
         setQuizSelected(null);
@@ -323,14 +369,22 @@ export function ArenaPage() {
         setQuizFinished(false);
         setQuizCombo(0);
         setQuizRewardClaimed(false);
-        showToast('Kuis 5 Soal AI Siap!', `Paket "${data.deckTitle}" siap dikerjakan`, 'sage');
+        showToast(
+          copy.quizReady(data.questions.length),
+          copy.quizReadySub(resolvedDeckTitle),
+          'sage'
+        );
       } else if (targetMode === 'boss' && data.questions && data.questions.length > 0) {
-        setBossDeck(data.questions);
+        recentQuestionStemsRef.current = [
+          ...recentQuestionStemsRef.current,
+          ...data.questions.map((q) => q.question),
+        ].slice(-18);
+        setBossDeck(randomizeBossDeck(data.questions));
         setBattlePhase('TITLE_MENU');
-        showToast('Dek Boss Battle AI Siap!', `${data.questions.length} soal serangan siap dipakai`, 'pink');
+        showToast(copy.bossReady, copy.bossReadySub(data.questions.length), 'pink');
       }
     } catch (err: any) {
-      setAiError(err?.message || 'Gagal membuat soal AI. Periksa koneksi atau konfigurasi server.');
+      setAiError(err?.message || copy.aiGenErr);
     } finally {
       setGenerating(false);
     }
@@ -458,7 +512,7 @@ export function ArenaPage() {
         const xp = 15 + quizCorrectCount * 8;
         const coins = 8 + quizCorrectCount * 4;
         setQuizRewardClaimed(true);
-        awardArenaReward(xp, coins, `Kuis ${deckTitle} Selesai!`).catch(() => {});
+        awardArenaReward(xp, coins, copy.quizCompleteToast(deckTitle)).catch(() => {});
       }
     } else {
       playArenaSfx('click', muted);
@@ -472,8 +526,10 @@ export function ArenaPage() {
     bossDeck.length > 0 ? bossDeck[bossQuestionIndex % bossDeck.length] : starterPack.bossQuestions[0];
 
   const startBossBattle = (bossOverride?: ArenaBossProfile) => {
-    const boss = bossOverride || selectedBoss;
+    const rawBoss = bossOverride || selectedBoss;
+    const boss = localizeArenaBoss(rawBoss, language);
     playArenaSfx('click', muted);
+    setBossDeck((prev) => randomizeBossDeck(prev.length > 0 ? prev : starterPack.bossQuestions));
     setPlayerHp(100);
     setBossHp(boss.maxHp);
     setBossQuestionIndex(0);
@@ -483,7 +539,7 @@ export function ArenaPage() {
     setBossCorrectCount(0);
     setBossTurnsCount(0);
     setMissedBossQuestions([]);
-    setCombatLog(`${boss.name} muncul! Jawab soal MCQ dengan tepat untuk melancarkan serangan.`);
+    setCombatLog(copy.combatAppear(boss.name));
     setPlayerAnim('idle');
     setBossAnim('idle');
     setBossRewardClaimed(false);
@@ -523,8 +579,8 @@ export function ArenaPage() {
       });
       setCombatLog(
         isCrit
-          ? `SERANGAN KRITIKAL x${nextCombo}! Frogy menghantam ${selectedBoss.name} sebesar ${dmg} DMG!`
-          : `Tepat sasaran! Serangan Frogy mengurangi ${dmg} HP ${selectedBoss.name}.`
+          ? copy.combatCrit(nextCombo, selectedBoss.name, dmg)
+          : copy.combatHit(dmg, selectedBoss.name)
       );
       playArenaSfx(isCrit ? 'crit' : 'hit', muted);
 
@@ -548,9 +604,7 @@ export function ArenaPage() {
         tone: 'hurt',
         key: Date.now(),
       });
-      setCombatLog(
-        `Meleset! ${selectedBoss.name} membalas menyerangmu (-${dmg} HP). Simak penjelasan di bawah!`
-      );
+      setCombatLog(copy.combatMiss(selectedBoss.name, dmg));
       playArenaSfx('hurt', muted);
 
       setTimeout(() => {
@@ -566,10 +620,16 @@ export function ArenaPage() {
       playArenaSfx('win', muted);
       if (!bossRewardClaimed) {
         setBossRewardClaimed(true);
+        triggerCelebration({
+          kind: 'bossDefeat',
+          bossName: selectedBoss.name,
+          xpGained: selectedBoss.rewardXp,
+          coinsGained: selectedBoss.rewardCoins,
+        });
         awardArenaReward(
           selectedBoss.rewardXp,
           selectedBoss.rewardCoins,
-          `${selectedBoss.name} Tumbang!`
+          copy.bossDefeatedToast(selectedBoss.name)
         ).catch(() => {});
       }
       return;
@@ -584,11 +644,11 @@ export function ArenaPage() {
     playArenaSfx('click', muted);
     setBossSelectedOpt(null);
     setBossQuestionIndex((prev) => prev + 1);
-    setCombatLog(`Giliran baru! Pilih jawaban MCQ untuk menyerang ${selectedBoss.name}.`);
+    setCombatLog(copy.combatNext(selectedBoss.name));
   };
 
-  const playerHpState = getHpStateLabel(playerHp, 100);
-  const bossHpState = getHpStateLabel(bossHp, selectedBoss.maxHp);
+  const playerHpState = getHpStateLabel(playerHp, 100, copy.hpStates);
+  const bossHpState = getHpStateLabel(bossHp, selectedBoss.maxHp, copy.hpStates);
 
   return (
     <div className="space-y-6">
@@ -598,32 +658,32 @@ export function ArenaPage() {
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#0f766e] dark:text-[#64ffda]">
               <Swords className="w-4 h-4" />
-              <span>FrogyStudy Battle & Active Recall</span>
+              <span>{copy.eyebrow}</span>
             </div>
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#0a192f] dark:text-[#e6f1ff]">
-              Arena Latihan &amp; Lawan Boss
+              {copy.heading}
             </h1>
             <p className="text-sm text-[#4a6285] dark:text-[#a8b2d1]">
-              Uji ingatan lewat Flashcard, taklukkan Kuis 5 Soal (MCQ &amp; Benar/Salah), atau kalahkan Boss RPG dari materimu.
+              {copy.subheading}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setMuted((m) => !m)}
+              onClick={toggleSfxMuted}
               className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#172a45] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer"
-              aria-label={muted ? 'Nyalakan efek suara' : 'Bisukan efek suara'}
+              aria-label={muted ? copy.soundOn : copy.soundOff}
             >
               {muted ? <VolumeX className="w-4 h-4 text-[#ef4444]" /> : <Volume2 className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda]" />}
-              <span>{muted ? 'Suara Mati' : 'Efek Suara'}</span>
+              <span>{muted ? copy.soundOff : copy.soundOn}</span>
             </button>
 
             <div className="inline-flex p-1 rounded-xl bg-[#e6f1ff] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554]">
               {[
-                { id: 'flashcards' as ArenaTab, label: 'Flashcards', icon: Layers },
-                { id: 'quiz' as ArenaTab, label: 'Kuis 5 Soal', icon: CheckCircle2 },
-                { id: 'boss' as ArenaTab, label: 'Boss RPG', icon: Swords },
+                { id: 'flashcards' as ArenaTab, label: copy.tabFlashcards, icon: Layers },
+                { id: 'quiz' as ArenaTab, label: copy.tabQuiz, icon: CheckCircle2 },
+                { id: 'boss' as ArenaTab, label: copy.tabBoss, icon: Swords },
               ].map(({ id, label, icon: Icon }) => {
                 const active = activeTab === id;
                 return (
@@ -656,13 +716,13 @@ export function ArenaPage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
             <div className="lg:col-span-3">
               <label className="block text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1.5">
-                Sumber Materi Latihan
+                {copy.sourceLabel}
               </label>
               <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#f4f8ff] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554]">
                 {[
-                  { id: 'starter' as SourceMode, label: 'Paket Siap' },
-                  { id: 'file' as SourceMode, label: 'Study Drive' },
-                  { id: 'topic' as SourceMode, label: 'Topik Bebas' },
+                  { id: 'starter' as SourceMode, label: copy.sourceStarter },
+                  { id: 'file' as SourceMode, label: copy.sourceFile },
+                  { id: 'topic' as SourceMode, label: copy.sourceTopic },
                 ].map((opt) => (
                   <button
                     key={opt.id}
@@ -687,7 +747,7 @@ export function ArenaPage() {
               {sourceMode === 'starter' && (
                 <div>
                   <label htmlFor="starter-select" className="block text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1.5">
-                    Pilih Paket Materi Bawaan (Langsung Main)
+                    {copy.starterLabel}
                   </label>
                   <select
                     id="starter-select"
@@ -695,11 +755,14 @@ export function ArenaPage() {
                     onChange={(e) => applyStarterPack(e.target.value)}
                     className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-sm font-medium text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
                   >
-                    {ARENA_STARTER_PACKS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.subject} — {p.title}
-                      </option>
-                    ))}
+                    {ARENA_STARTER_PACKS.map((p) => {
+                      const meta = localizeStarterPackMeta(p, language);
+                      return (
+                        <option key={p.id} value={p.id}>
+                          {meta.subject} — {meta.title}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
               )}
@@ -707,7 +770,7 @@ export function ArenaPage() {
               {sourceMode === 'file' && (
                 <div>
                   <label htmlFor="drive-file-select" className="block text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1.5">
-                    Pilih File dari Study Drive Kamu
+                    {copy.fileLabel}
                   </label>
                   <select
                     id="drive-file-select"
@@ -716,7 +779,7 @@ export function ArenaPage() {
                     className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-sm font-medium text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
                   >
                     {files.length === 0 ? (
-                      <option value="">Belum ada file di Study Drive</option>
+                      <option value="">{copy.noDriveFiles}</option>
                     ) : (
                       files.map((f) => (
                         <option key={f.id} value={f.id}>
@@ -731,7 +794,7 @@ export function ArenaPage() {
               {sourceMode === 'topic' && (
                 <div>
                   <label htmlFor="topic-input" className="block text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1.5">
-                    Masukkan Topik Kuliah / Pelajaran Apa Saja
+                    {copy.topicLabel}
                   </label>
                   <input
                     id="topic-input"
@@ -741,8 +804,8 @@ export function ArenaPage() {
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleGenerateWithAi();
                     }}
-                    placeholder="Contoh: Normalisasi Database 3NF, Sistem Operasi Deadlock, atau Hukum Faraday"
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] placeholder:text-[#8892b0] focus:outline-none focus:border-[#64ffda]"
+                    placeholder={copy.topicPlaceholder}
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] placeholder:text-[#a8b2d1] focus:outline-none focus:border-[#64ffda]"
                   />
                 </div>
               )}
@@ -751,7 +814,7 @@ export function ArenaPage() {
             <div className="lg:col-span-3 flex items-center gap-2">
               <button
                 type="button"
-                onClick={handleGenerateWithAi}
+                onClick={() => handleGenerateWithAi()}
                 disabled={generating}
                 className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-[#0f766e] hover:bg-[#0d5f59] dark:bg-[#64ffda] dark:hover:bg-[#4eeac5] text-white dark:text-[#0a192f] text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
               >
@@ -765,10 +828,10 @@ export function ArenaPage() {
                     <Sparkles className="w-4 h-4" />
                     <span>
                       {activeTab === 'flashcards'
-                        ? 'Buat Flashcard AI'
+                        ? copy.generateFlashcards
                         : activeTab === 'boss'
-                          ? 'Buat Soal Boss AI'
-                          : 'Buat 5 Soal AI'}
+                          ? copy.generateBoss
+                          : copy.generateQuiz(quizCount)}
                     </span>
                   </>
                 )}
@@ -783,10 +846,10 @@ export function ArenaPage() {
             </div>
           )}
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4a6285] dark:text-[#8892b0]">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4a6285] dark:text-[#a8b2d1]">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <BookOpen className="w-3.5 h-3.5 text-[#FF4081]" />
-              Dek aktif: <strong className="text-[#0a192f] dark:text-[#e6f1ff]">{deckTitle}</strong>
+              {copy.activeDeck} <strong className="text-[#0a192f] dark:text-[#e6f1ff]">{deckTitle}</strong>
               {sourceMode === 'file' && extractedPreviewLabel && (
                 <span className="ml-1 text-[#0f766e] dark:text-[#64ffda]">
                   · {extractedPreviewLabel}
@@ -795,10 +858,10 @@ export function ArenaPage() {
             </span>
             <span className="font-mono">
               {activeTab === 'flashcards'
-                ? `${flashcards.length} kartu hafalan`
+                ? copy.cardsCount(flashcards.length)
                 : activeTab === 'quiz'
-                  ? `${quizQuestions.length} soal aktif`
-                  : `${bossDeck.length} amunisi MCQ Boss`}
+                  ? copy.activeQuestions(quizQuestions.length)
+                  : copy.bossAmmo(bossDeck.length)}
             </span>
           </div>
         </div>
@@ -814,10 +877,10 @@ export function ArenaPage() {
             <div className="space-y-1.5 flex-1">
               <div className="flex items-center justify-between text-xs sm:text-sm font-semibold">
                 <span className="text-[#0a192f] dark:text-[#e6f1ff]">
-                  Kartu {Math.min(cardIndex + 1, flashcards.length)} dari {flashcards.length}
+                  {copy.cardOf(Math.min(cardIndex + 1, flashcards.length), flashcards.length)}
                 </span>
                 <span className="font-mono text-[#0f766e] dark:text-[#64ffda]">
-                  Hafal: {knownCardIds.size}/{flashcards.length} · Ulang: {reviewCardIds.size}
+                  {copy.knownSummary(knownCardIds.size, flashcards.length, reviewCardIds.size)}
                 </span>
               </div>
               <div className="w-full h-2.5 rounded-full bg-[#e6f1ff] dark:bg-[#0a192f] overflow-hidden">
@@ -837,7 +900,7 @@ export function ArenaPage() {
                 className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#172a45] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer"
               >
                 <Shuffle className="w-3.5 h-3.5" />
-                <span>Acak</span>
+                <span>{copy.shuffleBtn}</span>
               </button>
               <button
                 type="button"
@@ -845,7 +908,7 @@ export function ArenaPage() {
                 className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#172a45] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer"
               >
                 <RotateCw className="w-3.5 h-3.5" />
-                <span>Reset</span>
+                <span>{copy.resetBtn}</span>
               </button>
             </div>
           </div>
@@ -860,7 +923,7 @@ export function ArenaPage() {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') flipCard();
                 }}
-                aria-label="Klik untuk membalik kartu flashcard"
+                aria-label={copy.clickOrSpace}
                 className="group relative min-h-[270px] sm:min-h-[320px] rounded-3xl border-2 border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#172a45] p-6 sm:p-10 shadow-md hover:border-[#64ffda] transition-all cursor-pointer flex flex-col justify-between select-none"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -871,17 +934,17 @@ export function ArenaPage() {
                         : 'bg-[#FF4081]/12 text-[#D81B60] dark:text-[#FF8AB3]'
                     }`}
                   >
-                    {isFlipped ? 'JAWABAN & PENJELASAN' : 'PERTANYAAN / KONSEP'}
+                    {isFlipped ? copy.cardBackBadge : copy.cardFrontBadge}
                   </span>
 
                   <div className="flex items-center gap-2">
                     {knownCardIds.has(currentCard.id) && (
                       <span className="text-xs font-semibold text-[#0f766e] dark:text-[#64ffda] inline-flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Hafal
+                        <CheckCircle2 className="w-3.5 h-3.5" /> {copy.knownTag}
                       </span>
                     )}
-                    <span className="text-xs text-[#4a6285] dark:text-[#8892b0] inline-flex items-center gap-1">
-                      <RotateCw className="w-3.5 h-3.5" /> Klik / Spasi
+                    <span className="text-xs text-[#4a6285] dark:text-[#a8b2d1] inline-flex items-center gap-1">
+                      <RotateCw className="w-3.5 h-3.5" /> {copy.clickOrSpace}
                     </span>
                   </div>
                 </div>
@@ -907,7 +970,7 @@ export function ArenaPage() {
 
                     {!isFlipped && showHint && (
                       <p className="inline-block rounded-xl bg-[#e6f1ff] dark:bg-[#0a192f] px-4 py-2 text-xs sm:text-sm text-[#324a6d] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554]">
-                        💡 Petunjuk: {currentCard.hint}
+                        💡 {copy.hintPrefix} {currentCard.hint}
                       </p>
                     )}
                   </motion.div>
@@ -924,11 +987,11 @@ export function ArenaPage() {
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#64ffda] cursor-pointer py-1"
                   >
                     <HelpCircle className="w-4 h-4" />
-                    <span>{showHint ? 'Sembunyikan Petunjuk' : 'Lihat Petunjuk'}</span>
+                    <span>{showHint ? copy.hideHint : copy.showHint}</span>
                   </button>
 
-                  <span className="text-xs font-mono text-[#4a6285] dark:text-[#8892b0]">
-                    ← Sebelum · Berikut →
+                  <span className="text-xs font-mono text-[#4a6285] dark:text-[#a8b2d1]">
+                    {copy.navKeysHint}
                   </span>
                 </div>
               </div>
@@ -941,7 +1004,7 @@ export function ArenaPage() {
                   className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
-                  <span>Sebelumnya</span>
+                  <span>{copy.prevBtn}</span>
                 </button>
 
                 <button
@@ -950,7 +1013,7 @@ export function ArenaPage() {
                   className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3 rounded-xl border border-[#f59e0b]/45 bg-[#f59e0b]/12 hover:bg-[#f59e0b]/20 text-sm font-semibold text-[#b45309] dark:text-[#fbbf24] cursor-pointer"
                 >
                   <RotateCw className="w-4 h-4" />
-                  <span>Perlu Ulang</span>
+                  <span>{copy.needReviewBtn}</span>
                 </button>
 
                 <button
@@ -959,7 +1022,7 @@ export function ArenaPage() {
                   className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3 rounded-xl bg-[#0f766e] hover:bg-[#0d5f59] dark:bg-[#64ffda] dark:hover:bg-[#4ce6c2] text-white dark:text-[#0a192f] text-sm font-bold cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Sudah Hafal</span>
+                  <span>{copy.knownBtn}</span>
                 </button>
 
                 <button
@@ -967,7 +1030,7 @@ export function ArenaPage() {
                   onClick={() => goCard(1)}
                   className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer"
                 >
-                  <span>Berikutnya</span>
+                  <span>{copy.nextBtn}</span>
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
@@ -979,10 +1042,10 @@ export function ArenaPage() {
                     <Trophy className="w-6 h-6 text-[#0f766e] dark:text-[#64ffda] shrink-0 mt-0.5" />
                     <div>
                       <h3 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                        Semua {flashcards.length} Flashcard Sudah Hafal!
+                        {copy.allMasteredTitle(flashcards.length)}
                       </h3>
                       <p className="text-xs sm:text-sm text-[#324a6d] dark:text-[#a8b2d1]">
-                        Siap menguji pemahamanmu di Kuis 5 Soal atau langsung tantang Boss Battle?
+                        {copy.allMasteredSub}
                       </p>
                     </div>
                   </div>
@@ -993,12 +1056,12 @@ export function ArenaPage() {
                         onClick={() => {
                           setFlashcardRewardClaimed(true);
                           playArenaSfx('win', muted);
-                          awardArenaReward(20, 10, 'Semua Flashcard Dikuasai!').catch(() => {});
+                          awardArenaReward(20, 10, copy.masteredToast).catch(() => {});
                         }}
                         className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-[#FF4081] hover:bg-[#e73370] text-white text-xs sm:text-sm font-bold cursor-pointer"
                       >
                         <Coins className="w-4 h-4" />
-                        <span>Klaim +20 XP &amp; +10 Koin</span>
+                        <span>{copy.claimMasteryBtn}</span>
                       </button>
                     )}
                     <button
@@ -1006,7 +1069,7 @@ export function ArenaPage() {
                       onClick={() => setActiveTab('quiz')}
                       className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs sm:text-sm font-bold cursor-pointer"
                     >
-                      <span>Lanjut ke Kuis 5 Soal</span>
+                      <span>{copy.goToQuiz}</span>
                       <ChevronRight className="w-4 h-4" />
                     </button>
                   </div>
@@ -1018,64 +1081,110 @@ export function ArenaPage() {
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 2: 5-QUESTION INTERACTIVE QUIZ (MCQ / TRUE-FALSE / MIXED)         */}
+      {/* TAB 2: INTERACTIVE RANDOMIZED QUIZ (5 / 10 / 15 / 20 QUESTIONS)       */}
       {/* ===================================================================== */}
       {activeTab === 'quiz' && (
         <section className="max-w-3xl mx-auto space-y-5">
-          {/* Format Picker Bar */}
-          <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {[
-                { id: 'mcq' as QuizFormat, label: '5 Pilihan Ganda (MCQ)' },
-                { id: 'true_false' as QuizFormat, label: '5 Benar / Salah' },
-                { id: 'mixed' as QuizFormat, label: 'Campuran 5 Soal' },
-              ].map((fmt) => (
+          {/* Format & Question Count Picker Bar */}
+          <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'mcq' as QuizFormat, label: copy.formatMcq },
+                  { id: 'true_false' as QuizFormat, label: copy.formatTf },
+                  { id: 'mixed' as QuizFormat, label: copy.formatMixed },
+                ].map((fmt) => (
+                  <button
+                    key={fmt.id}
+                    type="button"
+                    onClick={() => resetQuiz(fmt.id)}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                      quizFormat === fmt.id
+                        ? 'bg-[#0a192f] dark:bg-[#64ffda] text-white dark:text-[#0a192f]'
+                        : 'bg-[#f4f8ff] dark:bg-[#0a192f] text-[#4a6285] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda]'
+                    }`}
+                  >
+                    {fmt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-3 text-xs font-mono">
+                {quizCombo >= 2 && (
+                  <span className="inline-flex items-center gap-1 text-[#FF4081] font-bold">
+                    <Flame className="w-3.5 h-3.5" /> Combo x{quizCombo}
+                  </span>
+                )}
                 <button
-                  key={fmt.id}
                   type="button"
-                  onClick={() => resetQuiz(fmt.id)}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                    quizFormat === fmt.id
-                      ? 'bg-[#0a192f] dark:bg-[#64ffda] text-white dark:text-[#0a192f]'
-                      : 'bg-[#f4f8ff] dark:bg-[#0a192f] text-[#4a6285] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda]'
-                  }`}
+                  disabled={generating}
+                  onClick={() => {
+                    if (sourceMode === 'starter') {
+                      playArenaSfx('click', muted);
+                      resetQuiz();
+                    } else {
+                      handleGenerateWithAi('quiz');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 text-[#0f766e] dark:text-[#64ffda] font-semibold cursor-pointer hover:underline disabled:opacity-50"
                 >
-                  {fmt.label}
+                  <Shuffle className="w-3.5 h-3.5" />
+                  <span>{sourceMode === 'starter' ? copy.replayQuiz : copy.reshuffleQuiz}</span>
                 </button>
-              ))}
+              </div>
             </div>
 
-            <div className="flex items-center gap-3 text-xs font-mono">
-              {quizCombo >= 2 && (
-                <span className="inline-flex items-center gap-1 text-[#FF4081] font-bold">
-                  <Flame className="w-3.5 h-3.5" /> Combo x{quizCombo}
+            {/* Question Count Selector (>5 options: 5, 10, 15, 20) */}
+            <div className="pt-2.5 border-t border-[#dbe7f7] dark:border-[#233554] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] mr-1">
+                  {copy.questionCountLabel}
                 </span>
+                {([5, 10, 15, 20] as const).map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    disabled={generating}
+                    onClick={() => resetQuiz(undefined, cnt)}
+                    className={`min-h-[34px] min-w-[44px] px-3 py-1 rounded-lg text-xs font-mono font-bold transition-colors cursor-pointer ${
+                      quizCount === cnt
+                        ? 'bg-[#FF4081] text-white shadow-xs'
+                        : 'bg-[#f4f8ff] dark:bg-[#0a192f] text-[#4a6285] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda]'
+                    }`}
+                  >
+                    {cnt}
+                  </button>
+                ))}
+              </div>
+
+              {sourceMode !== 'starter' && (
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={() => handleGenerateWithAi('quiz')}
+                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-lg bg-[#0f766e] hover:bg-[#0d5f59] dark:bg-[#64ffda] dark:hover:bg-[#4eeac5] text-white dark:text-[#0a192f] text-xs font-bold cursor-pointer disabled:opacity-55"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{copy.generateQuiz(quizCount)}</span>
+                </button>
               )}
-              <button
-                type="button"
-                onClick={() => resetQuiz()}
-                className="inline-flex items-center gap-1 text-[#0f766e] dark:text-[#64ffda] font-semibold cursor-pointer hover:underline"
-              >
-                <RotateCw className="w-3.5 h-3.5" />
-                <span>Ulangi Kuis</span>
-              </button>
             </div>
           </div>
 
           {!quizFinished && currentQuizQ ? (
             <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-8 shadow-sm space-y-6">
-              {/* Progress Bar */}
+              {/* Dynamic Progress Bar (supports 5, 10, 15, 20 questions cleanly) */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-semibold">
                   <span className="text-[#0f766e] dark:text-[#64ffda]">
-                    Soal {quizIndex + 1} / {quizQuestions.length} ·{' '}
-                    {currentQuizQ.type === 'true_false' ? 'Benar / Salah' : 'Pilihan Ganda'}
+                    {copy.questionProgress(quizIndex + 1, quizQuestions.length)} ·{' '}
+                    {currentQuizQ.type === 'true_false' ? copy.formatTf : copy.formatMcq}
                   </span>
-                  <span className="font-mono text-[#4a6285] dark:text-[#8892b0]">
-                    Benar: {quizCorrectCount}
+                  <span className="font-mono text-[#4a6285] dark:text-[#a8b2d1]">
+                    {copy.correctCounter} {quizCorrectCount}
                   </span>
                 </div>
-                <div className="grid grid-cols-5 gap-1.5">
+                <div className="flex items-center gap-1">
                   {quizQuestions.map((q, idx) => {
                     const record = quizRecords[idx];
                     const cls = record
@@ -1085,7 +1194,7 @@ export function ArenaPage() {
                       : idx === quizIndex
                         ? 'bg-[#FF4081]'
                         : 'bg-[#dbe7f7] dark:bg-[#0a192f]';
-                    return <div key={q.id} className={`h-2 rounded-full transition-colors ${cls}`} />;
+                    return <div key={q.id} className={`h-2 flex-1 rounded-full transition-colors ${cls}`} />;
                   })}
                 </div>
               </div>
@@ -1121,7 +1230,7 @@ export function ArenaPage() {
                         'border-[#ef4444] bg-[#ef4444]/14 text-[#b91c1c] dark:text-[#fca5a5]';
                     } else {
                       btnCls =
-                        'border-[#c5d6ec]/60 dark:border-[#233554]/60 bg-[#f4f8ff]/50 dark:bg-[#0a192f]/50 text-[#4a6285] dark:text-[#8892b0] opacity-70';
+                        'border-[#c5d6ec]/60 dark:border-[#233554]/60 bg-[#f4f8ff]/50 dark:bg-[#0a192f]/50 text-[#4a6285] dark:text-[#a8b2d1] opacity-70';
                     }
                   }
 
@@ -1162,8 +1271,8 @@ export function ArenaPage() {
                       }`}
                     >
                       {quizSelected === currentQuizQ.correctIndex
-                        ? 'Jawaban Tepat!'
-                        : 'Kurang Tepat — Catat Penjelasannya:'}
+                        ? copy.correctFeedback
+                        : copy.wrongFeedback}
                     </p>
                     <p className="text-sm text-[#172a45] dark:text-[#e6f1ff] leading-relaxed">
                       {currentQuizQ.explanation}
@@ -1176,7 +1285,7 @@ export function ArenaPage() {
                     className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#e73370] text-white text-sm font-bold shrink-0 cursor-pointer"
                   >
                     <span>
-                      {quizIndex + 1 >= quizQuestions.length ? 'Lihat Hasil Kuis' : 'Soal Berikutnya'}
+                      {quizIndex + 1 >= quizQuestions.length ? copy.seeResults : copy.nextQuestion}
                     </span>
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -1189,7 +1298,7 @@ export function ArenaPage() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#dbe7f7] dark:border-[#233554]">
                 <div className="flex items-center gap-4">
                   <FrogyMascot
-                    mood={quizCorrectCount >= 3 ? 'celebrating' : 'reminder'}
+                    mood={quizCorrectCount >= Math.ceil(quizQuestions.length * 0.6) ? 'celebrating' : 'reminder'}
                     equippedHat={user?.equippedHat ?? null}
                     equippedGlasses={user?.equippedGlasses ?? null}
                     equippedMascot={user?.equippedMascot ?? 'frogy'}
@@ -1197,16 +1306,19 @@ export function ArenaPage() {
                   />
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-wider text-[#0f766e] dark:text-[#64ffda]">
-                      Ringkasan Kuis 5 Soal
+                      {copy.quizSummaryLabel(quizQuestions.length)}
                     </p>
                     <h2 className="font-display text-2xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                      Skor: {quizCorrectCount} / {quizQuestions.length} Benar (
-                      {Math.round((quizCorrectCount / Math.max(1, quizQuestions.length)) * 100)}%)
+                      {copy.scoreLabel(
+                        quizCorrectCount,
+                        quizQuestions.length,
+                        Math.round((quizCorrectCount / Math.max(1, quizQuestions.length)) * 100)
+                      )}
                     </h2>
                     <p className="text-xs sm:text-sm text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
-                      {quizCorrectCount >= 3
-                        ? 'Mantap! Hadiah XP & Koin sudah otomatis masuk ke akunmu.'
-                        : 'Coba ulas pembahasan di bawah lalu main ulang atau buka Flashcard dulu!'}
+                      {quizCorrectCount >= Math.ceil(quizQuestions.length * 0.6)
+                        ? copy.quizPassNote
+                        : copy.quizRetryNote}
                     </p>
                   </div>
                 </div>
@@ -1214,11 +1326,18 @@ export function ArenaPage() {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => resetQuiz()}
-                    className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer"
+                    disabled={generating}
+                    onClick={() => {
+                      if (sourceMode === 'starter') {
+                        resetQuiz();
+                      } else {
+                        handleGenerateWithAi('quiz');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer disabled:opacity-55"
                   >
-                    <RotateCw className="w-4 h-4" />
-                    <span>Main Lagi</span>
+                    <Shuffle className="w-4 h-4" />
+                    <span>{sourceMode === 'starter' ? copy.playAgain : copy.reshuffleQuiz}</span>
                   </button>
                   <button
                     type="button"
@@ -1226,7 +1345,7 @@ export function ArenaPage() {
                     className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-[#FF4081] hover:bg-[#e73370] text-white text-sm font-bold cursor-pointer"
                   >
                     <Swords className="w-4 h-4" />
-                    <span>Tantang Boss!</span>
+                    <span>{copy.challengeBoss}</span>
                   </button>
                 </div>
               </div>
@@ -1255,12 +1374,12 @@ export function ArenaPage() {
                         )}
                       </div>
                       <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
-                        Jawaban benar:{' '}
+                        {copy.correctAnswerLabel}{' '}
                         <strong className="text-[#0f766e] dark:text-[#64ffda]">
                           {q.options[q.correctIndex]}
                         </strong>
                         {!ok && rec && (
-                          <span> · Pilihanmu: {q.options[rec.selectedIndex]}</span>
+                          <span> · {copy.yourChoiceLabel} {q.options[rec.selectedIndex]}</span>
                         )}
                       </p>
                       <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1]">{q.explanation}</p>
@@ -1284,13 +1403,13 @@ export function ArenaPage() {
               <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div>
                   <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#FF4081]">
-                    <Swords className="w-4 h-4" /> Boss Battle MCQ
+                    <Swords className="w-4 h-4" /> {copy.bossBadge}
                   </span>
                   <h2 className="font-display text-2xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-1">
-                    Pilih Boss Lawanmu
+                    {copy.chooseBoss}
                   </h2>
                   <p className="text-sm text-[#4a6285] dark:text-[#a8b2d1] mt-1">
-                    Jawab MCQ benar berturut-turut untuk memicu serangan Kritikal. Jawaban salah membuat Boss balik menyerang!
+                    {copy.chooseBossDesc}
                   </p>
                 </div>
 
@@ -1300,12 +1419,13 @@ export function ArenaPage() {
                   className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-2xl bg-[#FF4081] hover:bg-[#e73370] text-white font-display text-base font-bold shadow-md transition-transform active:scale-95 cursor-pointer shrink-0"
                 >
                   <Play className="w-5 h-5 fill-current" />
-                  <span>Mulai Pertarungan!</span>
+                  <span>{copy.startBattle}</span>
                 </button>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {ARENA_BOSSES.map((boss) => {
+                {ARENA_BOSSES.map((rawBoss) => {
+                  const boss = localizeArenaBoss(rawBoss, language);
                   const active = boss.id === selectedBossId;
                   return (
                     <button
@@ -1344,10 +1464,10 @@ export function ArenaPage() {
                           HP: <strong className="text-[#0a192f] dark:text-[#e6f1ff]">{boss.maxHp}</strong>
                         </div>
                         <div className="text-[#4a6285] dark:text-[#a8b2d1]">
-                          DMG Boss: <strong className="text-[#ef4444]">-{boss.bossAttackDamage}</strong>
+                          {copy.bossDmgLabel} <strong className="text-[#ef4444]">-{boss.bossAttackDamage}</strong>
                         </div>
                         <div className="col-span-2 text-[#0f766e] dark:text-[#64ffda] font-semibold">
-                          Hadiah: +{boss.rewardXp} XP · +{boss.rewardCoins} Koin
+                          {copy.rewardLabel(boss.rewardXp, boss.rewardCoins)}
                         </div>
                       </div>
                     </button>
@@ -1369,7 +1489,7 @@ export function ArenaPage() {
                     <div className="flex items-center justify-between text-xs font-semibold">
                       <span className="inline-flex items-center gap-1.5">
                         <Heart className="w-3.5 h-3.5 text-[#FF4081] fill-current" />
-                        <span>{user?.name?.split(' ')[0] || 'Pelajar Frogy'}</span>
+                        <span>{user?.name?.split(' ')[0] || copy.playerFallback}</span>
                       </span>
                       <span className="font-mono">
                         HP {playerHp}/100 · <span className={playerHpState.textColor}>{playerHpState.label}</span>
@@ -1386,14 +1506,14 @@ export function ArenaPage() {
                   {/* Center Round & Combo Badge */}
                   <div className="sm:col-span-2 flex sm:flex-col items-center justify-center gap-2 text-center">
                     <span className="px-2.5 py-0.5 rounded-lg bg-[#172a45] border border-[#2e4a72] font-mono text-[11px] font-bold">
-                      Ronde {bossTurnsCount + 1}
+                      {copy.round(bossTurnsCount + 1)}
                     </span>
                     {bossCombo >= 2 ? (
                       <span className="inline-flex items-center gap-1 text-xs font-bold text-[#fbbf24]">
                         <Zap className="w-3.5 h-3.5 fill-current" /> Combo x{bossCombo}
                       </span>
                     ) : (
-                      <span className="text-[11px] text-[#8892b0]">Combo x{bossCombo}</span>
+                      <span className="text-[11px] text-[#a8b2d1]">Combo x{bossCombo}</span>
                     )}
                   </div>
 
@@ -1484,19 +1604,18 @@ export function ArenaPage() {
               <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-7 space-y-5 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#e6f1ff] dark:bg-[#0a192f] text-xs font-bold text-[#0f766e] dark:text-[#64ffda]">
-                    Serangan MCQ · Level{' '}
                     {currentBossQuestion.difficulty === 'hard'
-                      ? 'Sulit (+10 Bonus DMG)'
+                      ? copy.attackMcqHard
                       : currentBossQuestion.difficulty === 'medium'
-                        ? 'Sedang (+5 Bonus DMG)'
-                        : 'Dasar'}
+                        ? copy.attackMcqMedium
+                        : copy.attackMcqEasy}
                   </span>
                   <button
                     type="button"
                     onClick={() => setBattlePhase('TITLE_MENU')}
-                    className="text-xs font-semibold text-[#4a6285] dark:text-[#8892b0] hover:text-[#ef4444] cursor-pointer"
+                    className="text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#ef4444] cursor-pointer"
                   >
-                    Mundur ke Pemilihan Boss
+                    {copy.backToBossSelect}
                   </button>
                 </div>
 
@@ -1553,7 +1672,7 @@ export function ArenaPage() {
                     className="rounded-2xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#e6f1ff]/70 dark:bg-[#0a192f] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
                   >
                     <p className="text-sm text-[#172a45] dark:text-[#e6f1ff] leading-relaxed">
-                      <strong className="text-[#0f766e] dark:text-[#64ffda]">Penjelasan: </strong>
+                      <strong className="text-[#0f766e] dark:text-[#64ffda]">{copy.explanationPrefix} </strong>
                       {currentBossQuestion.explanation}
                     </p>
                     <button
@@ -1563,10 +1682,10 @@ export function ArenaPage() {
                     >
                       <span>
                         {bossHp <= 0
-                          ? 'Klaim Kemenangan!'
+                          ? copy.claimVictory
                           : playerHp <= 0
-                            ? 'Lihat Hasil Pertarungan'
-                            : 'Giliran Berikutnya'}
+                            ? copy.viewBattleResult
+                            : copy.nextTurn}
                       </span>
                       <ChevronRight className="w-4 h-4" />
                     </button>
@@ -1596,17 +1715,17 @@ export function ArenaPage() {
                           : 'text-[#ef4444]'
                       }`}
                     >
-                      {battlePhase === 'VICTORY' ? 'Kemenangan Mutlak!' : 'HP Frogy Habis'}
+                      {battlePhase === 'VICTORY' ? copy.victoryTag : copy.defeatTag}
                     </span>
                     <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-1">
                       {battlePhase === 'VICTORY'
-                        ? `${selectedBoss.name} Berhasil Dikalahkan!`
-                        : `Ditaklukkan oleh ${selectedBoss.name}`}
+                        ? copy.bossDefeatedTitle(selectedBoss.name)
+                        : copy.bossDefeatedByTitle(selectedBoss.name)}
                     </h2>
                     <p className="text-sm text-[#4a6285] dark:text-[#a8b2d1] mt-1">
                       {battlePhase === 'VICTORY'
-                        ? `Hadiah +${selectedBoss.rewardXp} XP dan +${selectedBoss.rewardCoins} Koin telah ditambahkan ke akunmu!`
-                        : 'Jangan menyerah! Pelajari ulang materi yang terlewat di bawah lalu bangkit kembali.'}
+                        ? copy.victoryDesc(selectedBoss.rewardXp, selectedBoss.rewardCoins)
+                        : copy.defeatDesc}
                     </p>
                   </div>
                 </div>
@@ -1620,17 +1739,17 @@ export function ArenaPage() {
 
               <div className="grid grid-cols-3 gap-3 text-center">
                 <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554] p-3.5">
-                  <p className="text-xs text-[#4a6285] dark:text-[#8892b0]">Jawaban Benar</p>
+                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">{copy.correctAnsCount}</p>
                   <p className="font-mono text-xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-1">
                     {bossCorrectCount}/{bossTurnsCount}
                   </p>
                 </div>
                 <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554] p-3.5">
-                  <p className="text-xs text-[#4a6285] dark:text-[#8892b0]">Combo Tertinggi</p>
+                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">{copy.highestCombo}</p>
                   <p className="font-mono text-xl font-bold text-[#FF4081] mt-1">x{maxComboReached}</p>
                 </div>
                 <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554] p-3.5">
-                  <p className="text-xs text-[#4a6285] dark:text-[#8892b0]">Sisa HP Frogy</p>
+                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">{copy.remainingFrogyHp}</p>
                   <p className="font-mono text-xl font-bold text-[#0f766e] dark:text-[#64ffda] mt-1">
                     {playerHp}%
                   </p>
@@ -1640,7 +1759,7 @@ export function ArenaPage() {
               {missedBossQuestions.length > 0 && (
                 <div className="space-y-2.5">
                   <h3 className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                    Catatan Soal yang Sempat Terlewat ({missedBossQuestions.length}):
+                    {copy.missedHeading(missedBossQuestions.length)}
                   </h3>
                   {missedBossQuestions.map((mq) => (
                     <div
@@ -1649,7 +1768,7 @@ export function ArenaPage() {
                     >
                       <p className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">{mq.question}</p>
                       <p className="text-[#0f766e] dark:text-[#64ffda] font-semibold">
-                        Jawaban Benar: {mq.options[mq.correctIndex]}
+                        {copy.correctAnswerLabel} {mq.options[mq.correctIndex]}
                       </p>
                       <p className="text-[#4a6285] dark:text-[#a8b2d1]">{mq.explanation}</p>
                     </div>
@@ -1664,14 +1783,14 @@ export function ArenaPage() {
                   className="inline-flex items-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#e73370] text-white text-sm font-bold cursor-pointer"
                 >
                   <RotateCw className="w-4 h-4" />
-                  <span>{battlePhase === 'VICTORY' ? 'Lawan Lagi' : 'Bangkit & Coba Lagi'}</span>
+                  <span>{battlePhase === 'VICTORY' ? copy.fightAgain : copy.tryAgain}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setBattlePhase('TITLE_MENU')}
                   className="inline-flex items-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer"
                 >
-                  <span>Pilih Boss Lain</span>
+                  <span>{copy.chooseAnotherBoss}</span>
                 </button>
               </div>
             </div>

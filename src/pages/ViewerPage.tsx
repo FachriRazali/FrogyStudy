@@ -32,8 +32,9 @@ import {
   SlidersHorizontal,
   BookOpen,
 } from 'lucide-react';
-import { formatFileSize } from '../lib/api';
+import { apiRequest, formatFileSize } from '../lib/api';
 import { useApp } from '../context/AppContext';
+import { APP_COPY } from '../lib/i18n';
 import { ViewerMascotBuddy } from '../components/ViewerMascotBuddy';
 import { InkCanvas } from '../components/InkCanvas';
 import { MaterialRenderer, renderMarkdownBlocks } from '../components/MaterialRenderer';
@@ -67,25 +68,21 @@ import {
   MaterialEditDoc,
   PaperStyle,
   PdfTextBox,
+  StudyFile,
   WorkspacePage,
 } from '../types';
 
 const INK_COLORS = [
-  { label: 'Hitam Tinta', value: '#1F1D1A' },
-  { label: 'Biru Pena', value: '#2563EB' },
-  { label: 'Pink Frogy', value: '#FF4081' },
-  { label: 'Hijau Sage', value: '#3E7B58' },
-  { label: 'Oranye', value: '#EA580C' },
-  { label: 'Ungu', value: '#7C5CBF' },
-  { label: 'Kuning Stabilo', value: '#FACC15' },
+  { labelId: 'Hitam Tinta', labelEn: 'Ink Black', value: '#1F1D1A' },
+  { labelId: 'Biru Pena', labelEn: 'Pen Blue', value: '#2563EB' },
+  { labelId: 'Pink Frogy', labelEn: 'Frogy Pink', value: '#FF4081' },
+  { labelId: 'Hijau Sage', labelEn: 'Sage Green', value: '#3E7B58' },
+  { labelId: 'Oranye', labelEn: 'Orange', value: '#EA580C' },
+  { labelId: 'Ungu', labelEn: 'Purple', value: '#7C5CBF' },
+  { labelId: 'Kuning Stabilo', labelEn: 'Highlighter Yellow', value: '#FACC15' },
 ];
 
-const PAPER_STYLES: Array<{ key: PaperStyle; label: string }> = [
-  { key: 'blank', label: 'Polos' },
-  { key: 'lined', label: 'Bergaris' },
-  { key: 'grid', label: 'Kotak' },
-  { key: 'dot', label: 'Titik' },
-];
+const PAPER_STYLE_KEYS: PaperStyle[] = ['blank', 'lined', 'grid', 'dot'];
 
 type PageOrientation = 'portrait' | 'landscape';
 type NoteZoomScale = 'standard' | 'large' | 'xlarge';
@@ -154,15 +151,25 @@ export function ViewerPage() {
     user,
     files,
     loadingUser,
+    authReady,
     firebaseUser,
     localBackendAvailable,
+    language,
     saveFileNotes,
     toggleFileComplete,
     showToast,
   } = useApp();
 
-  const file = files.find((f) => f.id === fileId) || null;
+  const t = APP_COPY[language].viewer;
   const uid = firebaseUser?.uid || null;
+  const [directFile, setDirectFile] = useState<StudyFile | null>(null);
+  const [resolvingDirectFile, setResolvingDirectFile] = useState(false);
+
+  const listFile = useMemo(
+    () => (Array.isArray(files) ? files.find((f) => f.id === fileId) || null : null),
+    [files, fileId]
+  );
+  const file = listFile || (directFile && directFile.id === fileId ? directFile : null);
 
   // Text Notes (Left GDocs Pane)
   const [notes, setNotes] = useState('');
@@ -224,6 +231,76 @@ export function ViewerPage() {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const isLikelyIpad = useMemo(() => detectIsIpad(), []);
+
+  const materialExcerptForAi = useMemo(() => {
+    if (!file) return '';
+    if (file.fileType === 'MD') return notes || file.contentText || '';
+    if (materialEdit?.plainText) return materialEdit.plainText;
+    if (loadedPptxSlides.length > 0 && materialEdit?.kind === 'pptx') {
+      return loadedPptxSlides
+        .map(
+          (s) =>
+            `[Slide ${s.slideNumber}${s.title ? `: ${s.title}` : ''}]\n${s.paragraphs.join('\n')}${
+              s.notes ? `\n${language === 'en' ? 'Notes' : 'Catatan'}: ${s.notes}` : ''
+            }`
+        )
+        .join('\n\n');
+    }
+    if (materialEdit?.docxHtml) {
+      return extractHtmlPlainText(materialEdit.docxHtml);
+    }
+    if (extractedMaterialText.trim()) {
+      return extractedMaterialText;
+    }
+    if (loadedPptxSlides.length > 0) {
+      return loadedPptxSlides
+        .map((s) => `[Slide ${s.slideNumber}: ${s.title}]\n${s.paragraphs.join('\n')}`)
+        .join('\n\n');
+    }
+    if (loadedDocxHtml) {
+      return extractHtmlPlainText(loadedDocxHtml);
+    }
+    return file.contentText || '';
+  }, [
+    file,
+    notes,
+    materialEdit,
+    extractedMaterialText,
+    loadedPptxSlides,
+    loadedDocxHtml,
+  ]);
+
+  // Direct-URL / hard-refresh safety fetch if fileId is not yet in files list
+  useEffect(() => {
+    setDirectFile(null);
+    if (!fileId || listFile || !authReady || loadingUser) {
+      setResolvingDirectFile(false);
+      return;
+    }
+    if (uid || !localBackendAvailable) {
+      setResolvingDirectFile(false);
+      return;
+    }
+
+    let active = true;
+    setResolvingDirectFile(true);
+    apiRequest<{ file?: StudyFile }>(`/api/files/${encodeURIComponent(fileId)}`)
+      .then((res) => {
+        if (active && res?.file) {
+          setDirectFile(res.file);
+        }
+      })
+      .catch(() => {
+        // Not found; fallback UI handles cleanly
+      })
+      .finally(() => {
+        if (active) setResolvingDirectFile(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [fileId, listFile, authReady, loadingUser, uid, localBackendAvailable]);
 
   // Hydrate text notes, workspace pages & material edits when opening a file
   useEffect(() => {
@@ -406,7 +483,11 @@ export function ViewerPage() {
       if (file.fileType === 'DOCX' && (!materialEdit || materialEdit.kind !== 'docx')) {
         handleUpdateMaterialEdit({
           kind: 'docx',
-          docxHtml: loadedDocxHtml || '<p>Mulai mengedit dokumen DOCX di sini...</p>',
+          docxHtml:
+            loadedDocxHtml ||
+            (language === 'en'
+              ? '<p>Start editing the DOCX document here...</p>'
+              : '<p>Mulai mengedit dokumen DOCX di sini...</p>'),
         });
       } else if (file.fileType === 'PPTX' && (!materialEdit || materialEdit.kind !== 'pptx')) {
         handleUpdateMaterialEdit({
@@ -418,7 +499,7 @@ export function ViewerPage() {
                   {
                     slideNumber: 1,
                     title: file.title,
-                    paragraphs: ['Poin utama materi'],
+                    paragraphs: [language === 'en' ? 'Key material points' : 'Poin utama materi'],
                     notes: '',
                     images: [],
                   },
@@ -441,11 +522,7 @@ export function ViewerPage() {
       const next = !prev;
       if (next) {
         setTool('cursor');
-        showToast(
-          'Mode Tambah Teks PDF Aktif',
-          'Klik di bagian halaman PDF mana saja untuk menambahkan kotak teks.',
-          'sage'
-        );
+        showToast(t.toastPdfTextTitle, t.toastPdfTextSub, 'sage');
       }
       return next;
     });
@@ -610,7 +687,7 @@ export function ViewerPage() {
     });
 
     showToast(
-      `Ruang Catatan & isinya diputar ke ${nextOrientation === 'landscape' ? 'Landscape (Mendatar)' : 'Portrait (Tegak)'}`,
+      t.toastOrient(nextOrientation === 'landscape' ? t.orientLandscape : t.orientPortrait),
       undefined,
       'sage'
     );
@@ -644,7 +721,7 @@ export function ViewerPage() {
     if (tool === 'cursor') setTool('pen');
     if (leftSpaceMode === 'text') setLeftSpaceMode('canvas');
     schedulePageSave(newPage, nextPages);
-    showToast('Halaman kosong ditambahkan ke Ruang Catatan', undefined, 'sage');
+    showToast(t.toastBlankNote, undefined, 'sage');
   };
 
   const handleDeletePage = async (pageId: string) => {
@@ -662,7 +739,7 @@ export function ViewerPage() {
       setActivePageId(fallback?.id || null);
     }
     await deleteWorkspacePage(file.id, pageId, remaining, uid, localBackendAvailable);
-    showToast('Halaman dihapus', undefined, 'sage');
+    showToast(t.toastPageDeleted, undefined, 'sage');
   };
 
   const handleChangeNotePaperStyle = (nextStyle: PaperStyle) => {
@@ -699,7 +776,7 @@ export function ViewerPage() {
     setActivePageId(newPage.id);
     if (tool === 'cursor' && !pdfTextMode) setTool('pen');
     schedulePageSave(newPage, nextPages);
-    showToast(`Halaman PDF baru ditambahkan setelah Hal. ${afterPdfPage}`, undefined, 'sage');
+    showToast(t.toastPdfPageAdded(afterPdfPage), undefined, 'sage');
   };
 
   const handleUndo = () => {
@@ -721,7 +798,7 @@ export function ViewerPage() {
     const target = workspacePages.find((p) => p.id === activePageId);
     if (!target || target.strokes.length === 0) return;
     handleUpdatePageStrokes(target, []);
-    showToast('Coretan pada halaman aktif dibersihkan', undefined, 'sage');
+    showToast(t.toastCleared, undefined, 'sage');
   };
 
   const toggleIpadMode = () => {
@@ -732,13 +809,9 @@ export function ViewerPage() {
         setPdfTextMode(false);
         if (tool === 'cursor') setTool('pen');
         setApplePencilOnly(true);
-        showToast(
-          'Mode iPad (Apple Pencil) Aktif!',
-          'Tulis langsung dengan Apple Pencil · Anti-telapak aktif, 1 jari tetap bisa scroll',
-          'pink'
-        );
+        showToast(t.toastIpadOnTitle, t.toastIpadOnSub, 'pink');
       } else {
-        showToast('Mode iPad dimatikan', 'Kembali ke mode pointer standar', 'sage');
+        showToast(t.toastIpadOffTitle, t.toastIpadOffSub, 'sage');
       }
       return next;
     });
@@ -790,16 +863,12 @@ export function ViewerPage() {
               : undefined;
       const res = await downloadStudyFile(file, overrideText, uid);
       if (res.mode === 'fallback_markdown') {
-        showToast(
-          `Diunduh sebagai ${res.filename}`,
-          'File biner asli belum tersimpan di perangkat ini; catatan Markdown diekspor.',
-          'sage'
-        );
+        showToast(t.toastFallbackMd(res.filename), t.toastFallbackMdSub, 'sage');
       } else {
-        showToast(`Berhasil mengunduh ${res.filename}`, undefined, 'sage');
+        showToast(t.toastDownloaded(res.filename), undefined, 'sage');
       }
     } catch (err: any) {
-      showToast('Gagal mengunduh file', err?.message || 'Coba ulangi kembali', 'error');
+      showToast(t.toastDownloadErr, err?.message, 'error');
     } finally {
       setDownloading(false);
     }
@@ -808,10 +877,14 @@ export function ViewerPage() {
   const handleDownloadPersonalNotes = () => {
     if (!file) return;
     const mdContent =
-      notes.trim() || `# Catatan: ${file.title}\n\nBelum ada catatan teks yang ditulis.\n`;
-    const filename = makeSafeFilename(`${file.title}-catatan`, 'md');
+      notes.trim() ||
+      `# ${language === 'en' ? 'Notes' : 'Catatan'}: ${file.title}\n\n${t.noNotesYet}\n`;
+    const filename = makeSafeFilename(
+      `${file.title}-${language === 'en' ? 'notes' : 'catatan'}`,
+      'md'
+    );
     triggerBlobDownload(new Blob([mdContent], { type: 'text/markdown;charset=utf-8' }), filename);
-    showToast(`Catatan diunduh: ${filename}`, undefined, 'sage');
+    showToast(t.toastNotesDl(filename), undefined, 'sage');
   };
 
   const handleExportPdfWithExtras = async () => {
@@ -860,9 +933,9 @@ export function ViewerPage() {
       }
 
       const filename = await exportAnnotatedPdf(loadedPdfBuffer, file.title, plan);
-      showToast(`PDF Hasil Edit & Coretan diekspor: ${filename}`, undefined, 'pink');
+      showToast(t.toastPdfExp(filename), undefined, 'pink');
     } catch (err: any) {
-      showToast('Gagal mengekspor PDF', err?.message || 'Pastikan file PDF sudah termuat', 'error');
+      showToast(t.toastPdfExpErr, err?.message || t.toastPdfExpSub, 'error');
     } finally {
       setExportingMaterial(false);
     }
@@ -874,9 +947,9 @@ export function ViewerPage() {
     try {
       const html = materialEdit?.docxHtml || loadedDocxHtml || `<p>${file.contentText || file.title}</p>`;
       const filename = await exportDocxFromHtml(html, file.title);
-      showToast(`DOCX hasil edit diekspor: ${filename}`, undefined, 'pink');
+      showToast(t.toastDocxExp(filename), undefined, 'pink');
     } catch (err: any) {
-      showToast('Gagal mengekspor DOCX', err?.message || 'Coba ulangi kembali', 'error');
+      showToast(t.toastDocxExpErr, err?.message, 'error');
     } finally {
       setExportingMaterial(false);
     }
@@ -891,9 +964,9 @@ export function ViewerPage() {
           ? materialEdit.pptxSlides
           : loadedPptxSlides;
       const filename = await exportPptxFromSlides(slides, file.title);
-      showToast(`PPTX hasil edit diekspor: ${filename}`, undefined, 'pink');
+      showToast(t.toastPptxExp(filename), undefined, 'pink');
     } catch (err: any) {
-      showToast('Gagal mengekspor PPTX', err?.message || 'Coba ulangi kembali', 'error');
+      showToast(t.toastPptxExpErr, err?.message, 'error');
     } finally {
       setExportingMaterial(false);
     }
@@ -908,10 +981,10 @@ export function ViewerPage() {
       if (uid) {
         await saveFileBlobToFirestore(uid, file.id, buf, mime, picked.name);
       }
-      setMaterialReloadTick((t) => t + 1);
-      showToast(`File ${file.fileType} dimuat & disimpan permanen!`, picked.name, 'sage');
+      setMaterialReloadTick((tTick) => tTick + 1);
+      showToast(t.toastReuploaded(file.fileType), picked.name, 'sage');
     } catch (err: any) {
-      showToast('Gagal memuat file', err?.message, 'error');
+      showToast(t.toastReuploadErr, err?.message, 'error');
     }
   };
 
@@ -921,13 +994,13 @@ export function ViewerPage() {
     try {
       await toggleFileComplete(file);
     } catch (err: any) {
-      showToast('Gagal memperbarui status', err.message, 'error');
+      showToast(t.toastStatusErr, err.message, 'error');
     } finally {
       setCompleting(false);
     }
   };
 
-  if (loadingUser) {
+  if (!authReady || loadingUser || resolvingDirectFile) {
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 animate-pulse">
         <div className="lg:col-span-6 h-[75vh] rounded-2xl bg-[#d8e6f7] dark:bg-[#172a45]" />
@@ -940,14 +1013,14 @@ export function ViewerPage() {
     return (
       <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-12 text-center">
         <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-          File materi tidak ditemukan
+          {t.notFound}
         </h2>
         <Link
           to="/drive"
           className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0284c7] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-sm font-semibold"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Kembali ke Study Drive</span>
+          <span>{t.backToDrive}</span>
         </Link>
       </div>
     );
@@ -987,51 +1060,13 @@ export function ViewerPage() {
             ? 'flex lg:col-span-8'
             : 'flex lg:col-span-6';
 
-  const materialExcerptForAi = useMemo(() => {
-    if (file.fileType === 'MD') return notes || file.contentText || '';
-    if (materialEdit?.plainText) return materialEdit.plainText;
-    if (loadedPptxSlides.length > 0 && materialEdit?.kind === 'pptx') {
-      return loadedPptxSlides
-        .map(
-          (s) =>
-            `[Slide ${s.slideNumber}${s.title ? `: ${s.title}` : ''}]\n${s.paragraphs.join('\n')}${
-              s.notes ? `\nCatatan: ${s.notes}` : ''
-            }`
-        )
-        .join('\n\n');
-    }
-    if (materialEdit?.docxHtml) {
-      return extractHtmlPlainText(materialEdit.docxHtml);
-    }
-    if (extractedMaterialText.trim()) {
-      return extractedMaterialText;
-    }
-    if (loadedPptxSlides.length > 0) {
-      return loadedPptxSlides
-        .map((s) => `[Slide ${s.slideNumber}: ${s.title}]\n${s.paragraphs.join('\n')}`)
-        .join('\n\n');
-    }
-    if (loadedDocxHtml) {
-      return extractHtmlPlainText(loadedDocxHtml);
-    }
-    return file.contentText || '';
-  }, [
-    file.fileType,
-    file.contentText,
-    notes,
-    materialEdit,
-    extractedMaterialText,
-    loadedPptxSlides,
-    loadedDocxHtml,
-  ]);
-
   const activeHintForAi = isEditingMaterial
-    ? `Sedang mengedit langsung materi ${file.fileType}`
+    ? t.activityHints.editing(file.fileType)
     : pdfTextMode
-      ? 'Sedang menambahkan kotak teks pada PDF'
+      ? t.activityHints.pdfText
       : tool !== 'cursor'
-        ? `Sedang mencoret dengan alat ${tool}${ipadMode ? ' (Mode iPad/Pencil)' : ''}`
-        : 'Sedang membaca dan mencatat materi';
+        ? t.activityHints.drawing(t.tools[tool], ipadMode)
+        : t.activityHints.reading;
 
   return (
     <div className="space-y-3 sm:space-y-4 min-w-0 pb-24 sm:pb-28">
@@ -1043,14 +1078,14 @@ export function ViewerPage() {
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0284c7] dark:text-[#64ffda] hover:underline mb-1"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Kembali ke Study Drive</span>
+            <span>{t.backToDrive}</span>
           </Link>
           <h1 className="font-display text-lg sm:text-2xl font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
             {file.title}
           </h1>
           <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5 font-mono tabular-nums truncate">
-            {file.folderName || 'Tanpa Folder'} · {file.fileType} · {formatFileSize(file.fileSize)}
-            {pdfPageCount > 0 ? ` · ${pdfPageCount} hal PDF` : ''}
+            {file.folderName || t.noFolder} · {file.fileType} · {formatFileSize(file.fileSize)}
+            {pdfPageCount > 0 ? ` · ${t.pdfPages(pdfPageCount)}` : ''}
           </p>
         </div>
 
@@ -1069,7 +1104,7 @@ export function ViewerPage() {
               }`}
             >
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{isCompleted ? 'Tuntas ✓' : 'Selesai (+50 XP)'}</span>
+              <span>{isCompleted ? t.doneBadge : t.completeBtn}</span>
             </button>
 
             <button
@@ -1079,7 +1114,7 @@ export function ViewerPage() {
               className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>{downloading ? 'Menyiapkan...' : `Unduh ${file.fileType}`}</span>
+              <span>{downloading ? t.preparing : t.downloadBtn(file.fileType)}</span>
             </button>
 
             {/* Mobile Extra Tools Drawer Toggle (<sm) */}
@@ -1091,10 +1126,10 @@ export function ViewerPage() {
                   ? 'border-[#64ffda] bg-[#0a192f] text-[#64ffda]'
                   : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff]'
               }`}
-              aria-label="Opsi ekspor dan Mode iPad"
+              aria-label={t.optionsAria}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>Opsi</span>
+              <span>{t.optionsBtn}</span>
             </button>
 
             {/* Desktop/Tablet Inline Secondary Actions (sm+) */}
@@ -1111,24 +1146,17 @@ export function ViewerPage() {
                 <Tablet className="w-4 h-4 shrink-0" />
                 <span>
                   {ipadMode
-                    ? 'Apple Pencil: AKTIF'
+                    ? t.pencilActive
                     : isLikelyIpad
-                      ? 'Mode iPad (Pencil)'
-                      : 'Mode iPad'}
+                      ? t.ipadPencil
+                      : t.ipadMode}
                 </span>
               </button>
 
               {/* Split Ratio Control */}
               <div className="hidden lg:inline-flex items-center p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240]">
                 <Columns2 className="w-3.5 h-3.5 text-[#324a6d] dark:text-[#a8b2d1] mx-1.5" />
-                {(
-                  [
-                    ['even', '50:50'],
-                    ['notes-wide', 'Catatan Besar'],
-                    ['notes-full', 'Fokus Catatan'],
-                    ['material-wide', 'Lebar Materi'],
-                  ] as const
-                ).map(([key, label]) => (
+                {(['even', 'notes-wide', 'notes-full', 'material-wide'] as const).map((key) => (
                   <button
                     key={key}
                     type="button"
@@ -1139,7 +1167,7 @@ export function ViewerPage() {
                         : 'text-[#324a6d] dark:text-[#a8b2d1]'
                     }`}
                   >
-                    {label}
+                    {t.splitLabels[key]}
                   </button>
                 ))}
               </div>
@@ -1152,7 +1180,7 @@ export function ViewerPage() {
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <FileDown className="w-3.5 h-3.5" />
-                  <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor PDF (+Edit)'}</span>
+                  <span>{exportingMaterial ? t.exporting : t.exportPdf}</span>
                 </button>
               )}
 
@@ -1164,7 +1192,7 @@ export function ViewerPage() {
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <FileDown className="w-3.5 h-3.5" />
-                  <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor DOCX (Edit)'}</span>
+                  <span>{exportingMaterial ? t.exporting : t.exportDocx}</span>
                 </button>
               )}
 
@@ -1176,7 +1204,7 @@ export function ViewerPage() {
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#fbbf24]/45 bg-[#FEF7EA] dark:bg-[#232018] text-xs font-semibold text-[#9B5D08] dark:text-[#fbbf24] hover:border-[#fbbf24] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <FileDown className="w-3.5 h-3.5" />
-                  <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor PPTX (Edit)'}</span>
+                  <span>{exportingMaterial ? t.exporting : t.exportPptx}</span>
                 </button>
               )}
             </div>
@@ -1195,7 +1223,7 @@ export function ViewerPage() {
                 }`}
               >
                 <Tablet className="w-4 h-4 shrink-0" />
-                <span>{ipadMode ? 'Mode Stylus: AKTIF' : 'Mode Stylus / iPad'}</span>
+                <span>{ipadMode ? t.stylusActive : t.stylusMode}</span>
               </button>
 
               {file.fileType === 'PDF' && (
@@ -1206,7 +1234,7 @@ export function ViewerPage() {
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] whitespace-nowrap cursor-pointer"
                 >
                   <FileDown className="w-3.5 h-3.5" />
-                  <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor PDF (+Edit)'}</span>
+                  <span>{exportingMaterial ? t.exporting : t.exportPdf}</span>
                 </button>
               )}
 
@@ -1218,7 +1246,7 @@ export function ViewerPage() {
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] whitespace-nowrap cursor-pointer"
                 >
                   <FileDown className="w-3.5 h-3.5" />
-                  <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor DOCX (Edit)'}</span>
+                  <span>{exportingMaterial ? t.exporting : t.exportDocx}</span>
                 </button>
               )}
 
@@ -1230,7 +1258,7 @@ export function ViewerPage() {
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#fbbf24]/45 bg-[#FEF7EA] dark:bg-[#232018] text-xs font-semibold text-[#9B5D08] dark:text-[#fbbf24] whitespace-nowrap cursor-pointer"
                 >
                   <FileDown className="w-3.5 h-3.5" />
-                  <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor PPTX (Edit)'}</span>
+                  <span>{exportingMaterial ? t.exporting : t.exportPptx}</span>
                 </button>
               )}
             </div>
@@ -1242,9 +1270,9 @@ export function ViewerPage() {
       <div className="lg:hidden grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554]">
         {(
           [
-            { key: 'both', label: 'Semua', icon: Columns2 },
-            { key: 'material', label: 'File Materi', icon: BookOpen },
-            { key: 'notes', label: 'Ruang Catatan', icon: PenTool },
+            { key: 'both', label: t.mobileTabs.both, icon: Columns2 },
+            { key: 'material', label: t.mobileTabs.material, icon: BookOpen },
+            { key: 'notes', label: t.mobileTabs.notes, icon: PenTool },
           ] as const
         ).map(({ key, label, icon: Icon }) => (
           <button
@@ -1275,10 +1303,10 @@ export function ViewerPage() {
           <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar py-0.5">
             {(
               [
-                { key: 'cursor', label: 'Ketik / Geser', shortLabel: 'Geser', icon: MousePointer2 },
-                { key: 'pen', label: 'Pena', shortLabel: 'Pena', icon: PenTool },
-                { key: 'highlighter', label: 'Stabilo', shortLabel: 'Stabilo', icon: Highlighter },
-                { key: 'eraser', label: 'Hapus', shortLabel: 'Hapus', icon: Eraser },
+                { key: 'cursor', label: t.tools.cursor, shortLabel: t.tools.cursorShort, icon: MousePointer2 },
+                { key: 'pen', label: t.tools.pen, shortLabel: t.tools.penShort, icon: PenTool },
+                { key: 'highlighter', label: t.tools.highlighter, shortLabel: t.tools.highlighterShort, icon: Highlighter },
+                { key: 'eraser', label: t.tools.eraser, shortLabel: t.tools.eraserShort, icon: Eraser },
               ] as const
             ).map(({ key, label, shortLabel, icon: Icon }) => (
               <button
@@ -1310,10 +1338,10 @@ export function ViewerPage() {
                     ? 'border-[#38bdf8] bg-[#edf4fc] dark:bg-[#0a192f] text-[#0369a1] dark:text-[#64ffda]'
                     : 'border-[#c5d6ec] dark:border-[#233554] bg-transparent text-[#324a6d] dark:text-[#a8b2d1]'
                 }`}
-                title="Jika aktif, hanya Apple Pencil yang menggambar; jari tetap bisa menggulir halaman."
+                title={t.pencilOnlyTitle}
               >
                 <Tablet className="w-3.5 h-3.5" />
-                <span>{applePencilOnly ? 'Apple Pencil Only' : 'Semua Sentuhan'}</span>
+                <span>{applePencilOnly ? t.pencilOnly : t.allTouch}</span>
               </button>
             )}
           </div>
@@ -1328,13 +1356,13 @@ export function ViewerPage() {
                   ? 'border-[#FF4081] bg-[#fff0f6] dark:bg-[#1f3454] text-[#0a192f] dark:text-[#e6f1ff]'
                   : 'border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff]'
               }`}
-              aria-label="Pilih warna dan ketebalan tinta"
+              aria-label={t.inkAria}
             >
               <span
                 className="w-4 h-4 rounded-full border border-white dark:border-[#233554] shrink-0"
                 style={{ backgroundColor: inkColor }}
               />
-              <span>Tinta</span>
+              <span>{t.inkBtn}</span>
             </button>
 
             <button
@@ -1342,7 +1370,7 @@ export function ViewerPage() {
               disabled={undoHistory.length === 0}
               onClick={handleUndo}
               className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-[#0a192f] dark:text-[#e6f1ff] disabled:opacity-40 cursor-pointer"
-              aria-label="Urungkan coretan terakhir"
+              aria-label={t.undoAria}
             >
               <Undo2 className="w-4 h-4" />
             </button>
@@ -1350,7 +1378,7 @@ export function ViewerPage() {
               type="button"
               onClick={handleClearActivePage}
               className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-[#DC2626] dark:text-[#f87171] cursor-pointer"
-              aria-label="Bersihkan halaman aktif"
+              aria-label={t.clearAria}
             >
               <Trash2 className="w-4 h-4" />
             </button>
@@ -1359,34 +1387,37 @@ export function ViewerPage() {
           {/* Desktop/Tablet Inline Ink Colors, Width & Undo (sm+) */}
           <div className="hidden sm:flex items-center gap-2 flex-wrap">
             <div className="flex items-center gap-1.5">
-              {INK_COLORS.map((c) => (
-                <button
-                  key={c.value}
-                  type="button"
-                  onClick={() => {
-                    setInkColor(c.value);
-                    if (tool === 'cursor' || tool === 'eraser') setTool('pen');
-                  }}
-                  className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 transition-transform cursor-pointer ${
-                    inkColor === c.value
-                      ? 'scale-110 border-[#0a192f] dark:border-[#64ffda] ring-2 ring-offset-1 ring-[#FF4081]'
-                      : 'border-white dark:border-[#233554]'
-                  }`}
-                  style={{ backgroundColor: c.value }}
-                  aria-label={c.label}
-                  title={c.label}
-                />
-              ))}
+              {INK_COLORS.map((c) => {
+                const colorLabel = language === 'en' ? c.labelEn : c.labelId;
+                return (
+                  <button
+                    key={c.value}
+                    type="button"
+                    onClick={() => {
+                      setInkColor(c.value);
+                      if (tool === 'cursor' || tool === 'eraser') setTool('pen');
+                    }}
+                    className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 transition-transform cursor-pointer ${
+                      inkColor === c.value
+                        ? 'scale-110 border-[#0a192f] dark:border-[#64ffda] ring-2 ring-offset-1 ring-[#FF4081]'
+                        : 'border-white dark:border-[#233554]'
+                    }`}
+                    style={{ backgroundColor: c.value }}
+                    aria-label={colorLabel}
+                    title={colorLabel}
+                  />
+                );
+              })}
             </div>
 
             <div className="inline-flex items-center p-0.5 rounded-xl bg-[#d8e6f7] dark:bg-[#0a192f]">
               {[
-                { w: 1.8, label: 'Tipis' },
-                { w: 3.2, label: 'Sedang' },
-                { w: 5.5, label: 'Tebal' },
+                { w: 1.8, label: t.thickness.thin },
+                { w: 3.2, label: t.thickness.medium },
+                { w: 5.5, label: t.thickness.thick },
               ].map((sz) => (
                 <button
-                  key={sz.label}
+                  key={sz.w}
                   type="button"
                   onClick={() => setStrokeWidth(sz.w)}
                   className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
@@ -1406,27 +1437,27 @@ export function ViewerPage() {
                 disabled={undoHistory.length === 0}
                 onClick={handleUndo}
                 className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] disabled:opacity-40 cursor-pointer"
-                title="Urungkan coretan terakhir"
+                title={t.undoAria}
               >
                 <Undo2 className="w-3.5 h-3.5" />
-                <span>Undo</span>
+                <span>{t.undo}</span>
               </button>
               <button
                 type="button"
                 onClick={handleClearActivePage}
                 className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#DC2626] dark:text-[#f87171] hover:bg-[#FEE2E2]/50 dark:hover:bg-[#3b1c24] cursor-pointer"
-                title="Bersihkan coretan pada halaman yang terakhir disentuh"
+                title={t.clearTitle}
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Bersihkan</span>
+                <span>{t.clear}</span>
               </button>
             </div>
 
             {(inkSaveState !== 'idle' || editSaveState !== 'idle') && (
               <span className="text-[11px] font-mono text-[#324a6d] dark:text-[#64ffda]">
                 {inkSaveState === 'saving' || editSaveState === 'saving'
-                  ? 'Menyimpan...'
-                  : 'Perubahan tersimpan'}
+                  ? t.saving
+                  : t.changesSaved}
               </span>
             )}
           </div>
@@ -1436,34 +1467,37 @@ export function ViewerPage() {
         {mobileInkOptionsOpen && (
           <div className="sm:hidden pt-2 border-t border-[#e2ecf8] dark:border-[#233554] flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 flex-wrap">
-              {INK_COLORS.map((c) => (
-                <button
-                  key={c.value}
-                  type="button"
-                  onClick={() => {
-                    setInkColor(c.value);
-                    if (tool === 'cursor' || tool === 'eraser') setTool('pen');
-                  }}
-                  className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer ${
-                    inkColor === c.value
-                      ? 'scale-110 border-[#0a192f] dark:border-[#64ffda] ring-2 ring-offset-1 ring-[#FF4081]'
-                      : 'border-white dark:border-[#233554]'
-                  }`}
-                  style={{ backgroundColor: c.value }}
-                  aria-label={c.label}
-                />
-              ))}
+              {INK_COLORS.map((c) => {
+                const colorLabel = language === 'en' ? c.labelEn : c.labelId;
+                return (
+                  <button
+                    key={c.value}
+                    type="button"
+                    onClick={() => {
+                      setInkColor(c.value);
+                      if (tool === 'cursor' || tool === 'eraser') setTool('pen');
+                    }}
+                    className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer ${
+                      inkColor === c.value
+                        ? 'scale-110 border-[#0a192f] dark:border-[#64ffda] ring-2 ring-offset-1 ring-[#FF4081]'
+                        : 'border-white dark:border-[#233554]'
+                    }`}
+                    style={{ backgroundColor: c.value }}
+                    aria-label={colorLabel}
+                  />
+                );
+              })}
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
               <div className="inline-flex items-center p-0.5 rounded-xl bg-[#d8e6f7] dark:bg-[#0a192f]">
                 {[
-                  { w: 1.8, label: 'Tipis' },
-                  { w: 3.2, label: 'Sedang' },
-                  { w: 5.5, label: 'Tebal' },
+                  { w: 1.8, label: t.thickness.thin },
+                  { w: 3.2, label: t.thickness.medium },
+                  { w: 5.5, label: t.thickness.thick },
                 ].map((sz) => (
                   <button
-                    key={sz.label}
+                    key={sz.w}
                     type="button"
                     onClick={() => setStrokeWidth(sz.w)}
                     className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
@@ -1487,7 +1521,7 @@ export function ViewerPage() {
                       : 'border-[#c5d6ec] dark:border-[#233554] text-[#324a6d] dark:text-[#a8b2d1]'
                   }`}
                 >
-                  {applePencilOnly ? 'Stylus Only' : 'Semua Sentuhan'}
+                  {applePencilOnly ? t.stylusOnly : t.allTouch}
                 </button>
               )}
             </div>
@@ -1504,26 +1538,20 @@ export function ViewerPage() {
             <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 border-b border-[#e2ecf8] dark:border-[#233554] flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                  Ruang Catatan {isNotesFull ? '(Layar Penuh)' : ''}
+                  {t.notesSpace} {isNotesFull ? t.fullscreenTag : ''}
                 </span>
                 <span className="text-[11px] font-mono text-[#324a6d] dark:text-[#a8b2d1]">
                   {saveState === 'saving'
-                    ? '· Menyimpan...'
+                    ? `· ${t.saving}`
                     : saveState === 'saved'
-                      ? '· Tersimpan'
-                      : '· Auto-save'}
+                      ? t.savedState
+                      : t.autoSaveState}
                 </span>
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
                 <div className="inline-flex items-center p-0.5 rounded-lg bg-[#d8e6f7] dark:bg-[#0a192f]">
-                  {(
-                    [
-                      ['hybrid', 'Gabungan'],
-                      ['text', 'Teks'],
-                      ['canvas', 'Coret-Coret'],
-                    ] as const
-                  ).map(([key, label]) => (
+                  {(['hybrid', 'text', 'canvas'] as const).map((key) => (
                     <button
                       key={key}
                       type="button"
@@ -1534,12 +1562,12 @@ export function ViewerPage() {
                           : 'text-[#324a6d] dark:text-[#a8b2d1]'
                       }`}
                     >
-                      {label}
+                      {t.spaceModes[key]}
                     </button>
                   ))}
                 </div>
 
-                {/* Expand / Collapse Ruang Catatan (Desktop lg+) */}
+                {/* Expand / Collapse Notes Workspace (Desktop lg+) */}
                 <button
                   type="button"
                   onClick={() => setSplitRatio(isNotesFull ? 'even' : 'notes-full')}
@@ -1548,21 +1576,17 @@ export function ViewerPage() {
                       ? 'border-[#64ffda] bg-[#0a192f] text-[#64ffda]'
                       : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda]'
                   }`}
-                  title={
-                    isNotesFull
-                      ? 'Kembalikan ke tampilan split bersama File Materi'
-                      : 'Perluas Ruang Catatan hingga selebar layar penuh'
-                  }
+                  title={isNotesFull ? t.collapseTitle : t.expandTitle}
                 >
                   {isNotesFull ? (
                     <>
                       <Minimize2 className="w-3 h-3" />
-                      <span>Tampilkan Materi</span>
+                      <span>{t.showMaterial}</span>
                     </>
                   ) : (
                     <>
                       <Maximize2 className="w-3 h-3" />
-                      <span>Perbesar Ruang</span>
+                      <span>{t.expandSpace}</span>
                     </>
                   )}
                 </button>
@@ -1578,14 +1602,14 @@ export function ViewerPage() {
                   }`}
                 >
                   <SlidersHorizontal className="w-3 h-3" />
-                  <span>Atur Kertas</span>
+                  <span>{t.paperBtn}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleDownloadPersonalNotes}
                   className="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#233554] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer whitespace-nowrap shrink-0"
-                  title="Unduh catatan teks sebagai file Markdown (.md)"
+                  title={t.downloadMdTitle}
                 >
                   <Download className="w-3 h-3" />
                   <span>.MD</span>
@@ -1597,7 +1621,7 @@ export function ViewerPage() {
                   className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0ea5e9]/15 dark:bg-[#64ffda]/15 text-[#0369a1] dark:text-[#64ffda] hover:opacity-90 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Save className="w-3 h-3" />
-                  <span>Simpan</span>
+                  <span>{t.saveBtn}</span>
                 </button>
               </div>
             </div>
@@ -1630,7 +1654,7 @@ export function ViewerPage() {
                     type="button"
                     onClick={() => insertMarkdownFormat('**', '**')}
                     className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
-                    title="Tebal"
+                    title={language === 'en' ? 'Bold' : 'Tebal'}
                   >
                     <Bold className="w-3.5 h-3.5" />
                   </button>
@@ -1638,7 +1662,7 @@ export function ViewerPage() {
                     type="button"
                     onClick={() => insertMarkdownFormat('- ')}
                     className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
-                    title="Daftar Poin"
+                    title={language === 'en' ? 'Bullet List' : 'Daftar Poin'}
                   >
                     <List className="w-3.5 h-3.5" />
                   </button>
@@ -1652,25 +1676,25 @@ export function ViewerPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setTextTab((t) => (t === 'edit' ? 'preview' : 'edit'))}
+                    onClick={() => setTextTab((tab) => (tab === 'edit' ? 'preview' : 'edit'))}
                     className="ml-1 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#172a45] border border-[#c5d6ec] dark:border-[#233554] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer whitespace-nowrap shrink-0"
                   >
                     {textTab === 'edit' ? (
                       <>
                         <Eye className="w-3 h-3" />
-                        <span>Pratinjau</span>
+                        <span>{t.previewBtn}</span>
                       </>
                     ) : (
                       <>
                         <Edit3 className="w-3 h-3" />
-                        <span>Edit Teks</span>
+                        <span>{t.editTextBtn}</span>
                       </>
                     )}
                   </button>
                 </div>
               ) : (
                 <span className="text-[11px] font-medium text-[#324a6d] dark:text-[#a8b2d1]">
-                  Kertas Kanvas Bebas ({notePages.length} halaman)
+                  {t.freeCanvasPages(notePages.length)}
                 </span>
               )}
 
@@ -1679,7 +1703,7 @@ export function ViewerPage() {
                 {/* Orientation Toggle (Portrait / Landscape) */}
                 <div
                   className="inline-flex items-center p-0.5 rounded-lg bg-[#d8e6f7] dark:bg-[#0a192f]"
-                  title="Putar Ruang Catatan beserta isinya (Portrait / Landscape)"
+                  title={t.orientTitle}
                 >
                   <button
                     type="button"
@@ -1691,7 +1715,7 @@ export function ViewerPage() {
                     }`}
                   >
                     <RectangleVertical className="w-3 h-3" />
-                    <span>Portrait</span>
+                    <span>{t.portrait}</span>
                   </button>
                   <button
                     type="button"
@@ -1703,23 +1727,17 @@ export function ViewerPage() {
                     }`}
                   >
                     <RectangleHorizontal className="w-3 h-3" />
-                    <span>Landscape</span>
+                    <span>{t.landscape}</span>
                   </button>
                 </div>
 
                 {/* Paper Size / Zoom Control */}
                 <div
                   className="inline-flex items-center p-0.5 rounded-lg bg-[#d8e6f7] dark:bg-[#0a192f]"
-                  title="Perbesar ukuran kertas untuk ruang tulis lebih lega"
+                  title={t.zoomTitle}
                 >
                   <ZoomIn className="w-3 h-3 text-[#324a6d] dark:text-[#a8b2d1] mx-1.5" />
-                  {(
-                    [
-                      ['standard', 'Standar'],
-                      ['large', 'Besar'],
-                      ['xlarge', 'Ekstra'],
-                    ] as const
-                  ).map(([szKey, szLabel]) => (
+                  {(['standard', 'large', 'xlarge'] as const).map((szKey) => (
                     <button
                       key={szKey}
                       type="button"
@@ -1732,7 +1750,7 @@ export function ViewerPage() {
                           : 'text-[#324a6d] dark:text-[#a8b2d1]'
                       }`}
                     >
-                      {szLabel}
+                      {t.zoomLevels[szKey]}
                     </button>
                   ))}
                 </div>
@@ -1740,18 +1758,18 @@ export function ViewerPage() {
                 {/* Paper Texture Switcher */}
                 {leftSpaceMode !== 'text' && (
                   <div className="flex items-center gap-1 flex-wrap">
-                    {PAPER_STYLES.map((ps) => (
+                    {PAPER_STYLE_KEYS.map((styleKey) => (
                       <button
-                        key={ps.key}
+                        key={styleKey}
                         type="button"
-                        onClick={() => handleChangeNotePaperStyle(ps.key)}
+                        onClick={() => handleChangeNotePaperStyle(styleKey)}
                         className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
-                          paperStyle === ps.key
+                          paperStyle === styleKey
                             ? 'bg-[#0284c7] dark:bg-[#64ffda] text-white dark:text-[#0a192f]'
                             : 'bg-white dark:bg-[#172a45] text-[#324a6d] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554]'
                         }`}
                       >
-                        {ps.label}
+                        {t.paperStyles[styleKey]}
                       </button>
                     ))}
                   </div>
@@ -1763,7 +1781,7 @@ export function ViewerPage() {
                   className="md:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Download className="w-3 h-3" />
-                  <span>Unduh .MD</span>
+                  <span>{t.downloadMdBtn}</span>
                 </button>
               </div>
             </div>
@@ -1784,8 +1802,8 @@ export function ViewerPage() {
                       ref={textareaRef}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Ketik rangkuman, poin kuliah, atau catatan seperti Google Docs di sini (mendukung # judul, - daftar, dan - [ ] checklist)..."
-                      className={`w-full p-4 sm:p-5 bg-transparent text-sm sm:text-[15px] text-[#0a192f] dark:text-[#e6f1ff] placeholder:text-[#4a6285] dark:placeholder:text-[#8892b0] focus:outline-none resize-y leading-relaxed font-sans ${
+                      placeholder={t.notesPlaceholder}
+                      className={`w-full p-4 sm:p-5 bg-transparent text-sm sm:text-[15px] text-[#0a192f] dark:text-[#e6f1ff] placeholder:text-[#4a6285] dark:placeholder:text-[#a8b2d1] focus:outline-none resize-y leading-relaxed font-sans ${
                         leftSpaceMode === 'text'
                           ? isNotesFull
                             ? 'min-h-[68vh]'
@@ -1810,8 +1828,8 @@ export function ViewerPage() {
                       {notes.trim() ? (
                         renderMarkdownBlocks(notes)
                       ) : (
-                        <p className="text-sm text-[#4a6285] dark:text-[#8892b0]">
-                          Belum ada catatan teks yang ditulis.
+                        <p className="text-sm text-[#4a6285] dark:text-[#a8b2d1]">
+                          {t.noNotesYet}
                         </p>
                       )}
                     </div>
@@ -1862,9 +1880,11 @@ export function ViewerPage() {
                         >
                           <div className="absolute top-2.5 left-3 right-3 z-10 flex items-center justify-between gap-2 pointer-events-none">
                             <span className="px-2.5 py-1 rounded-lg bg-[#0a192f]/85 text-[#e6f1ff] font-mono text-[10px] sm:text-[11px] font-medium">
-                              Hal. {idx + 1} ·{' '}
-                              {PAPER_STYLES.find((p) => p.key === pg.paperStyle)?.label || 'Bergaris'} ·{' '}
-                              {isLandscape ? 'Landscape' : 'Portrait'}
+                              {t.pageLabel(
+                                idx + 1,
+                                t.paperStyles[pg.paperStyle || 'lined'],
+                                isLandscape ? t.landscape : t.portrait
+                              )}
                             </span>
 
                             <div className="flex items-center gap-1.5 pointer-events-auto">
@@ -1872,14 +1892,10 @@ export function ViewerPage() {
                                 type="button"
                                 onClick={() => handleToggleSinglePageOrientation(pg.id)}
                                 className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg bg-white/95 dark:bg-[#172a45]/95 text-[#0a192f] dark:text-[#64ffda] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda] text-[11px] font-semibold cursor-pointer shadow-xs whitespace-nowrap"
-                                title={
-                                  isLandscape
-                                    ? 'Putar halaman ini ke Portrait (Tegak)'
-                                    : 'Putar halaman ini ke Landscape (Mendatar)'
-                                }
+                                title={isLandscape ? t.rotateToPortrait : t.rotateToLandscape}
                               >
                                 <RotateCw className="w-3 h-3" />
-                                <span>{isLandscape ? 'Portrait' : 'Landscape'}</span>
+                                <span>{isLandscape ? t.portrait : t.landscape}</span>
                               </button>
 
                               {notePages.length > 1 && (
@@ -1887,7 +1903,7 @@ export function ViewerPage() {
                                   type="button"
                                   onClick={() => handleDeletePage(pg.id)}
                                   className="min-h-[30px] p-1.5 rounded-lg bg-white/95 dark:bg-[#172a45]/95 text-[#DC2626] border border-[#c5d6ec] dark:border-[#233554] hover:bg-[#FEE2E2] cursor-pointer shadow-xs"
-                                  title="Hapus halaman catatan ini"
+                                  title={t.deleteNotePageTitle}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -1920,7 +1936,7 @@ export function ViewerPage() {
                     className="w-full py-3 px-4 rounded-xl border border-dashed border-[#93b3db] dark:border-[#2e4a72] hover:border-[#FF4081] bg-[#edf4fc] dark:bg-[#0a192f] text-xs font-semibold text-[#324a6d] dark:text-[#e6f1ff] hover:text-[#FF4081] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <FilePlus className="w-4 h-4" />
-                    <span>+ Tambah Halaman Blank Space Baru</span>
+                    <span>{t.addBlankSpace}</span>
                   </button>
                 </div>
               )}
@@ -1935,21 +1951,21 @@ export function ViewerPage() {
           <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 border-b border-[#e2ecf8] dark:border-[#233554] flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                File Materi ({file.fileType})
+                {t.materialHeader(file.fileType)}
               </span>
               {tool !== 'cursor' && !isEditingMaterial && !pdfTextMode && (
                 <span className="text-[11px] font-mono text-[#FF4081]">
-                  · Coretan aktif
+                  {t.inkActive}
                 </span>
               )}
               {isEditingMaterial && (
                 <span className="text-[11px] font-mono text-[#0284c7] dark:text-[#64ffda]">
-                  · Mode Edit
+                  {t.editMode}
                 </span>
               )}
               {pdfTextMode && (
                 <span className="text-[11px] font-mono text-[#0284c7] dark:text-[#64ffda]">
-                  · Mode Teks PDF
+                  {t.pdfTextMode}
                 </span>
               )}
             </div>
@@ -1966,7 +1982,7 @@ export function ViewerPage() {
                   }`}
                 >
                   <Edit3 className="w-3.5 h-3.5" />
-                  <span>{isEditingMaterial ? 'Selesai Edit' : `Edit ${file.fileType}`}</span>
+                  <span>{isEditingMaterial ? t.finishEdit : t.editFile(file.fileType)}</span>
                 </button>
               )}
 
@@ -1982,7 +1998,7 @@ export function ViewerPage() {
                     }`}
                   >
                     <Type className="w-3.5 h-3.5" />
-                    <span>{pdfTextMode ? 'Selesai Teks' : '+ Tambah Teks PDF'}</span>
+                    <span>{pdfTextMode ? t.finishText : t.addPdfText}</span>
                   </button>
 
                   <button
@@ -1991,7 +2007,7 @@ export function ViewerPage() {
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0ea5e9]/15 dark:bg-[#64ffda]/15 hover:opacity-90 text-[#0369a1] dark:text-[#64ffda] text-xs font-semibold cursor-pointer whitespace-nowrap"
                   >
                     <FilePlus className="w-3.5 h-3.5" />
-                    <span>+ Halaman PDF</span>
+                    <span>{t.addPdfPage}</span>
                   </button>
                 </>
               )}

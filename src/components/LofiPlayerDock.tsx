@@ -13,24 +13,30 @@ import {
   ChevronUp,
   ChevronDown,
   Drum,
+  Bell,
+  BellOff,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { useApp } from '../context/AppContext';
 import { useLofiAudio } from '../context/AudioContext';
+import { APP_COPY } from '../lib/i18n';
 import { AmbientLayerKey, LOFI_TRACKS } from '../lib/lofiAudioEngine';
 
-const AMBIENT_CONTROLS: Array<{
+const AMBIENT_META: Array<{
   key: AmbientLayerKey;
-  label: string;
   icon: React.ComponentType<{ className?: string }>;
   accent: string;
 }> = [
-  { key: 'rain', label: 'Hujan Rintik', icon: CloudRain, accent: '#38bdf8' },
-  { key: 'pond', label: 'Kolam & Angin', icon: Wind, accent: '#64ffda' },
-  { key: 'cafe', label: 'Suasana Kafe', icon: Coffee, accent: '#fbbf24' },
-  { key: 'vinyl', label: 'Rekaman Vinyl', icon: Disc3, accent: '#FF4081' },
+  { key: 'rain', icon: CloudRain, accent: '#38bdf8' },
+  { key: 'pond', icon: Wind, accent: '#64ffda' },
+  { key: 'cafe', icon: Coffee, accent: '#fbbf24' },
+  { key: 'vinyl', icon: Disc3, accent: '#FF4081' },
 ];
 
 export function LofiMixerContent({ compact = false }: { compact?: boolean }) {
+  const { language } = useApp();
+  const copyNav = APP_COPY[language].nav;
+  const t = APP_COPY[language].lofi;
   const {
     isPlaying,
     currentTrackId,
@@ -38,6 +44,7 @@ export function LofiMixerContent({ compact = false }: { compact?: boolean }) {
     beatEnabled,
     masterVolume,
     muted,
+    sfxMuted,
     ambientVolumes,
     togglePlay,
     selectTrack,
@@ -45,6 +52,7 @@ export function LofiMixerContent({ compact = false }: { compact?: boolean }) {
     toggleBeat,
     setMasterVolume,
     toggleMute,
+    toggleSfxMuted,
     setAmbientVolume,
   } = useLofiAudio();
 
@@ -55,12 +63,12 @@ export function LofiMixerContent({ compact = false }: { compact?: boolean }) {
         <div className="flex items-center justify-between gap-2.5">
           <div className="min-w-0">
             <p className="text-[11px] font-semibold text-[#0f766e] dark:text-[#64ffda]">
-              Radio Lofi Fokus · {currentTrack.bpm} BPM
+              {t.radioLabel(currentTrack.bpm)}
             </p>
             <p className="font-display text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
               {currentTrack.title}
             </p>
-            <p className="text-[11px] text-[#4a6285] dark:text-[#8892b0] truncate">
+            <p className="text-[11px] text-[#4a6285] dark:text-[#a8b2d1] truncate">
               {currentTrack.subtitle}
             </p>
           </div>
@@ -70,7 +78,7 @@ export function LofiMixerContent({ compact = false }: { compact?: boolean }) {
               type="button"
               onClick={togglePlay}
               className="w-9 h-9 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-              aria-label={isPlaying ? 'Jeda musik lofi' : 'Putar musik lofi'}
+              aria-label={isPlaying ? t.pauseAria : t.playAria}
             >
               {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
             </button>
@@ -78,8 +86,8 @@ export function LofiMixerContent({ compact = false }: { compact?: boolean }) {
               type="button"
               onClick={nextTrack}
               className="w-8 h-8 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#172a45] dark:text-[#e6f1ff] hover:border-[#64ffda] flex items-center justify-center transition-colors cursor-pointer shrink-0"
-              aria-label="Lagu lofi berikutnya"
-              title="Ganti lagu"
+              aria-label={t.nextAria}
+              title={t.nextTitle}
             >
               <SkipForward className="w-3.5 h-3.5" />
             </button>
@@ -102,7 +110,7 @@ export function LofiMixerContent({ compact = false }: { compact?: boolean }) {
                 }`}
               >
                 <span className="block truncate">{track.title}</span>
-                <span className="block font-mono text-[10px] text-[#4a6285] dark:text-[#8892b0] mt-0.5">
+                <span className="block font-mono text-[10px] text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
                   {track.bpm} BPM
                 </span>
               </button>
@@ -110,27 +118,43 @@ export function LofiMixerContent({ compact = false }: { compact?: boolean }) {
           })}
         </div>
 
-        {/* Beat & Master Volume */}
-        <div className="mt-3 pt-2.5 border-t border-[#dbe7f7] dark:border-[#233554] flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={toggleBeat}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              beatEnabled
-                ? 'bg-[#0f766e]/15 dark:bg-[#64ffda]/15 text-[#0f766e] dark:text-[#64ffda]'
-                : 'bg-[#dbe7f7] dark:bg-[#172a45] text-[#4a6285] dark:text-[#8892b0]'
-            }`}
-          >
-            <Drum className="w-3.5 h-3.5" />
-            <span>{beatEnabled ? 'Beat Aktif' : 'Hanya Piano'}</span>
-          </button>
+        {/* Beat, Celebration SFX Mute & Master Volume */}
+        <div className="mt-3 pt-2.5 border-t border-[#dbe7f7] dark:border-[#233554] flex items-center justify-between gap-2 flex-wrap">
+          <div className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={toggleBeat}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                beatEnabled
+                  ? 'bg-[#0f766e]/15 dark:bg-[#64ffda]/15 text-[#0f766e] dark:text-[#64ffda]'
+                  : 'bg-[#dbe7f7] dark:bg-[#172a45] text-[#4a6285] dark:text-[#a8b2d1]'
+              }`}
+            >
+              <Drum className="w-3.5 h-3.5" />
+              <span>{beatEnabled ? t.beatOn : t.pianoOnly}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleSfxMuted}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                !sfxMuted
+                  ? 'bg-[#FF4081]/12 text-[#D81B60] dark:text-[#FF8AB3]'
+                  : 'bg-[#dbe7f7] dark:bg-[#172a45] text-[#4a6285] dark:text-[#a8b2d1]'
+              }`}
+              title={sfxMuted ? copyNav.sfxOff : copyNav.sfxOn}
+            >
+              {sfxMuted ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
+              <span>{sfxMuted ? copyNav.sfxOff : copyNav.sfxOn}</span>
+            </button>
+          </div>
 
           <div className="flex items-center gap-2 flex-1 max-w-[160px]">
             <button
               type="button"
               onClick={toggleMute}
               className="text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff] cursor-pointer shrink-0"
-              aria-label={muted ? 'Aktifkan suara' : 'Bisukan suara'}
+              aria-label={muted ? t.unmuteAria : t.muteAria}
             >
               {muted || masterVolume === 0 ? (
                 <VolumeX className="w-4 h-4 text-[#ef4444]" />
@@ -144,7 +168,7 @@ export function LofiMixerContent({ compact = false }: { compact?: boolean }) {
               max={100}
               value={muted ? 0 : Math.round(masterVolume * 100)}
               onChange={(e) => setMasterVolume(Number(e.target.value) / 100)}
-              aria-label="Volume utama lofi"
+              aria-label={t.masterVolAria}
               className="w-full accent-[#FF4081] cursor-pointer h-1.5"
             />
           </div>
@@ -154,11 +178,12 @@ export function LofiMixerContent({ compact = false }: { compact?: boolean }) {
       {/* Soundscape Ambient Mixer */}
       <div className="space-y-2">
         <p className="text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1]">
-          Lapisan Suara Alam & Fokus (Bisa digabung dengan musik)
+          {t.ambientHeader}
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {AMBIENT_CONTROLS.map(({ key, label, icon: Icon, accent }) => {
+          {AMBIENT_META.map(({ key, icon: Icon, accent }) => {
             const pct = Math.round((ambientVolumes[key] ?? 0) * 100);
+            const label = t.ambient[key];
             return (
               <div
                 key={key}
@@ -171,7 +196,7 @@ export function LofiMixerContent({ compact = false }: { compact?: boolean }) {
                     </span>
                     <span>{label}</span>
                   </span>
-                  <span className="font-mono text-[11px] tabular-nums text-[#4a6285] dark:text-[#8892b0]">
+                  <span className="font-mono text-[11px] tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
                     {pct}%
                   </span>
                 </div>
@@ -195,6 +220,8 @@ export function LofiMixerContent({ compact = false }: { compact?: boolean }) {
 }
 
 export function LofiPlayerDock() {
+  const { language } = useApp();
+  const t = APP_COPY[language].lofi;
   const {
     isPlaying,
     currentTrack,
@@ -225,14 +252,14 @@ export function LofiPlayerDock() {
                   <Headphones className="w-4 h-4" />
                 </span>
                 <span className="font-display text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                  Lofi & Suara Fokus
+                  {t.dockTitle}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setDockExpanded(false)}
                 className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] cursor-pointer"
-                aria-label="Perkecil pemutar lofi"
+                aria-label={t.minimizeAria}
               >
                 <ChevronDown className="w-4 h-4" />
               </button>
@@ -253,7 +280,7 @@ export function LofiPlayerDock() {
               ? 'bg-[#FF4081] text-white'
               : 'bg-[#0a192f]/10 dark:bg-[#0a192f] text-[#0a192f] dark:text-[#64ffda] hover:bg-[#FF4081] hover:text-white'
           }`}
-          aria-label={isPlaying ? 'Jeda musik lofi' : 'Putar musik lofi'}
+          aria-label={isPlaying ? t.pauseAria : t.playAria}
         >
           {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
         </button>
@@ -262,7 +289,7 @@ export function LofiPlayerDock() {
           type="button"
           onClick={() => setDockExpanded((v) => !v)}
           className="inline-flex items-center gap-1.5 sm:gap-2 px-1.5 py-1.5 text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer whitespace-nowrap"
-          aria-label="Buka mixer lagu lofi dan suara alam"
+          aria-label={t.openMixerAria}
         >
           {audioActive ? (
             <span className="inline-flex items-end gap-0.5 h-3" aria-hidden="true">
@@ -287,10 +314,10 @@ export function LofiPlayerDock() {
           )}
 
           <span className="hidden sm:inline max-w-[165px] truncate">
-            {isPlaying ? currentTrack.title : 'Lofi & Suara Fokus'}
+            {isPlaying ? currentTrack.title : t.dockTitle}
           </span>
           <ChevronUp
-            className={`w-3.5 h-3.5 text-[#4a6285] dark:text-[#8892b0] transition-transform ${
+            className={`w-3.5 h-3.5 text-[#4a6285] dark:text-[#a8b2d1] transition-transform ${
               dockExpanded ? 'rotate-180' : ''
             }`}
           />

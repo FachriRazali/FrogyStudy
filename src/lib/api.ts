@@ -56,16 +56,16 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function formatRelativeDate(iso: string): string {
+export function formatRelativeDate(iso: string, lang: 'id' | 'en' = 'id'): string {
   const diffMs = Date.now() - new Date(iso).getTime();
   const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return 'Baru saja';
-  if (diffMin < 60) return `${diffMin} mnt lalu`;
+  if (diffMin < 1) return lang === 'en' ? 'Just now' : 'Baru saja';
+  if (diffMin < 60) return lang === 'en' ? `${diffMin} min ago` : `${diffMin} mnt lalu`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} jam lalu`;
+  if (diffHr < 24) return lang === 'en' ? `${diffHr} hr ago` : `${diffHr} jam lalu`;
   const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 7) return `${diffDay} hari lalu`;
-  return new Date(iso).toLocaleDateString('id-ID', {
+  if (diffDay < 7) return lang === 'en' ? `${diffDay} d ago` : `${diffDay} hari lalu`;
+  return new Date(iso).toLocaleDateString(lang === 'en' ? 'en-US' : 'id-ID', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',

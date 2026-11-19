@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatFileSize, formatRelativeDate } from '../lib/api';
+import { APP_COPY } from '../lib/i18n';
 import { useApp } from '../context/AppContext';
 import { FileStatus, FolderItem, StudyFile } from '../types';
 
@@ -64,6 +65,7 @@ export function DrivePage() {
     folders,
     files: allFiles,
     loadingUser,
+    language,
     showToast,
     createFolder,
     deleteFolder,
@@ -74,6 +76,7 @@ export function DrivePage() {
     deleteStudyFile,
   } = useApp();
 
+  const t = APP_COPY[language].drive;
   const [searchParams, setSearchParams] = useSearchParams();
   const activeFolderId = searchParams.get('folder') || 'all';
   const navigate = useNavigate();
@@ -129,7 +132,7 @@ export function DrivePage() {
       setNewFolderName('');
       setAddingFolder(false);
     } catch (err: any) {
-      showToast('Gagal membuat folder', err.message, 'error');
+      showToast(t.createFolderErr, err.message, 'error');
     }
   };
 
@@ -139,7 +142,7 @@ export function DrivePage() {
       await deleteFolder(folder);
       if (activeFolderId === folder.id) selectFolder('all');
     } catch (err: any) {
-      showToast('Gagal menghapus folder', err.message, 'error');
+      showToast(t.deleteFolderErr, err.message, 'error');
     }
   };
 
@@ -153,7 +156,7 @@ export function DrivePage() {
         await uploadStudyFile(file, file.name.replace(/\.[^/.]+$/, ''), targetFolderId);
       }
     } catch (err: any) {
-      showToast('Gagal mengunggah file', err.message, 'error');
+      showToast(t.uploadErr, err.message, 'error');
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -177,7 +180,7 @@ export function DrivePage() {
         navigate(`/viewer/${created.id}`);
       }
     } catch (err: any) {
-      showToast('Gagal membuat catatan', err.message, 'error');
+      showToast(t.createNoteErr, err.message, 'error');
     } finally {
       setSavingNote(false);
     }
@@ -187,7 +190,7 @@ export function DrivePage() {
     try {
       await moveFileFolder(fileId, nextFolderId || null);
     } catch (err: any) {
-      showToast('Gagal memindahkan file', err.message, 'error');
+      showToast(t.moveErr, err.message, 'error');
     }
   };
 
@@ -196,7 +199,7 @@ export function DrivePage() {
     try {
       await toggleFileComplete(file);
     } catch (err: any) {
-      showToast('Gagal memperbarui status', err.message, 'error');
+      showToast(t.statusErr, err.message, 'error');
     } finally {
       setBusyFileId(null);
     }
@@ -207,7 +210,7 @@ export function DrivePage() {
     try {
       await deleteStudyFile(file);
     } catch (err: any) {
-      showToast('Gagal menghapus file', err.message, 'error');
+      showToast(t.deleteErr, err.message, 'error');
     } finally {
       setBusyFileId(null);
     }
@@ -220,10 +223,10 @@ export function DrivePage() {
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div>
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              Study Drive
+              {t.title}
             </h1>
             <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1]">
-              Pilih folder mata kuliah di bawah, buat catatan cepat, atau seret file untuk langsung menyimpan.
+              {t.subtitle}
             </p>
           </div>
 
@@ -233,7 +236,7 @@ export function DrivePage() {
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] hover:border-[#64ffda] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] transition-colors cursor-pointer whitespace-nowrap"
           >
             <FolderPlus className="w-4 h-4 text-[#0284c7] dark:text-[#64ffda]" />
-            <span>{addingFolder ? 'Tutup Form Folder' : '+ Folder Mata Kuliah'}</span>
+            <span>{addingFolder ? t.closeFolderForm : t.addFolderBtn}</span>
           </button>
         </div>
 
@@ -248,7 +251,7 @@ export function DrivePage() {
               autoFocus
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
-              placeholder="Nama folder baru, misal: Pemrograman Web..."
+              placeholder={t.folderPlaceholder}
               className="flex-1 px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
             />
             <div className="flex items-center gap-2">
@@ -261,7 +264,7 @@ export function DrivePage() {
                     newFolderColor === c ? 'scale-115 ring-2 ring-offset-2 ring-[#0a192f] dark:ring-[#64ffda]' : ''
                   }`}
                   style={{ backgroundColor: c }}
-                  aria-label={`Warna ${c}`}
+                  aria-label={t.colorAria(c)}
                 />
               ))}
             </div>
@@ -269,7 +272,7 @@ export function DrivePage() {
               type="submit"
               className="px-4 py-2 rounded-xl bg-[#0284c7] dark:bg-[#64ffda] hover:opacity-90 text-white dark:text-[#0a192f] text-xs font-bold cursor-pointer whitespace-nowrap"
             >
-              Simpan Folder (+30 XP)
+              {t.saveFolderBtn}
             </button>
           </form>
         )}
@@ -290,12 +293,12 @@ export function DrivePage() {
                 <Folder className="w-4 h-4" />
               </span>
               <span className="font-mono text-xs font-bold tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
-                {allFiles.length} file
+                {t.filesCount(allFiles.length)}
               </span>
             </div>
             <div>
               <p className="mt-2.5 text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
-                Semua Materi
+                {t.allMaterials}
               </p>
               <div className="mt-2 h-1 rounded-full bg-[#e2ecf8] dark:bg-[#0a192f] overflow-hidden">
                 <div className="h-full rounded-full bg-[#0a192f] dark:bg-[#64ffda] w-full opacity-35" />
@@ -340,9 +343,9 @@ export function DrivePage() {
                     <button
                       type="button"
                       onClick={(e) => handleDeleteFolder(folder, e)}
-                      className="opacity-75 sm:opacity-45 group-hover:opacity-100 hover:opacity-100 min-w-[30px] min-h-[30px] flex items-center justify-center rounded-md text-[#4a6285] dark:text-[#8892b0] hover:text-[#DC2626] transition-opacity cursor-pointer"
-                      aria-label={`Hapus folder ${folder.name}`}
-                      title={`Hapus folder ${folder.name}`}
+                      className="opacity-75 sm:opacity-45 group-hover:opacity-100 hover:opacity-100 min-w-[30px] min-h-[30px] flex items-center justify-center rounded-md text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#DC2626] transition-opacity cursor-pointer"
+                      aria-label={t.deleteFolderAria(folder.name)}
+                      title={t.deleteFolderAria(folder.name)}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -397,16 +400,16 @@ export function DrivePage() {
             </div>
             <div>
               <p className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                {uploading ? 'Sedang mengunggah file...' : 'Seret & Lepas File Materi ke Sini'}
+                {uploading ? t.uploading : t.dropTitle}
               </p>
               <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5">
-                PDF, DOCX, PPTX, Gambar, atau Markdown · Tersimpan otomatis ke folder yang aktif
+                {t.dropSub}
               </p>
             </div>
           </div>
 
           <span className="px-4 py-2 rounded-xl bg-[#FF4081] text-white text-xs font-semibold whitespace-nowrap self-start sm:self-center">
-            Pilih File
+            {t.chooseFile}
           </span>
         </div>
 
@@ -414,10 +417,10 @@ export function DrivePage() {
         <div className="lg:col-span-4 rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 flex flex-col justify-between">
           <div>
             <p className="font-display text-base font-bold text-[#0369a1] dark:text-[#64ffda]">
-              Tulis Catatan Langsung
+              {t.quickNoteTitle}
             </p>
             <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5">
-              Tidak punya file PDF? Buat catatan belajar Markdown instan dan buka Mode Split-Screen.
+              {t.quickNoteSub}
             </p>
           </div>
           <button
@@ -426,7 +429,7 @@ export function DrivePage() {
             className="mt-3 w-full py-2 px-4 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <FilePlus2 className="w-4 h-4" />
-            <span>{creatingNote ? 'Tutup Editor Cepat' : '+ Buat Catatan Baru'}</span>
+            <span>{creatingNote ? t.closeQuickEditor : t.newNoteBtn}</span>
           </button>
         </div>
       </section>
@@ -439,12 +442,12 @@ export function DrivePage() {
         >
           <div className="flex items-center justify-between">
             <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              Buat Catatan Belajar Baru (.md)
+              {t.newNoteModalTitle}
             </h2>
             <button
               type="button"
               onClick={() => setCreatingNote(false)}
-              className="p-1 rounded-lg text-[#4a6285] dark:text-[#8892b0] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
+              className="p-1 rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -455,14 +458,14 @@ export function DrivePage() {
             autoFocus
             value={noteTitle}
             onChange={(e) => setNoteTitle(e.target.value)}
-            placeholder="Judul catatan, misal: Ringkasan Bab 6 Basis Data Relasional"
+            placeholder={t.noteTitlePlaceholder}
             className="w-full px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
           />
           <textarea
             rows={3}
             value={noteContent}
             onChange={(e) => setNoteContent(e.target.value)}
-            placeholder="Isi awal catatan (opsional)..."
+            placeholder={t.noteContentPlaceholder}
             className="w-full px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
           />
           <div className="flex justify-end">
@@ -471,7 +474,7 @@ export function DrivePage() {
               disabled={savingNote}
               className="px-4 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold cursor-pointer"
             >
-              {savingNote ? 'Menyimpan...' : 'Simpan & Buka Mode Belajar'}
+              {savingNote ? t.saving : t.saveAndOpen}
             </button>
           </div>
         </form>
@@ -480,26 +483,19 @@ export function DrivePage() {
       {/* Section 3: Search, Filter Bar & Grid/List Toggle */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-[#4a6285] dark:text-[#8892b0] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[#4a6285] dark:text-[#a8b2d1] absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari judul materi, mata kuliah, atau PDF/DOCX..."
+            placeholder={t.searchPlaceholder}
             className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
           />
         </div>
 
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240] overflow-x-auto no-scrollbar max-w-full">
-            {(
-              [
-                ['ALL', 'Semua'],
-                ['UNREAD', 'Belum'],
-                ['IN_PROGRESS', 'Proses'],
-                ['COMPLETED', 'Selesai'],
-              ] as const
-            ).map(([key, label]) => (
+            {(['ALL', 'UNREAD', 'IN_PROGRESS', 'COMPLETED'] as const).map((key) => (
               <button
                 key={key}
                 type="button"
@@ -510,7 +506,7 @@ export function DrivePage() {
                     : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
                 }`}
               >
-                {label}
+                {t.filters[key]}
               </button>
             ))}
           </div>
@@ -524,7 +520,7 @@ export function DrivePage() {
                   ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
                   : 'text-[#324a6d] dark:text-[#a8b2d1]'
               }`}
-              aria-label="Tampilan Grid"
+              aria-label={t.gridAria}
             >
               <LayoutGrid className="w-4 h-4" />
             </button>
@@ -536,7 +532,7 @@ export function DrivePage() {
                   ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
                   : 'text-[#324a6d] dark:text-[#a8b2d1]'
               }`}
-              aria-label="Tampilan Daftar"
+              aria-label={t.listAria}
             >
               <List className="w-4 h-4" />
             </button>
@@ -555,10 +551,10 @@ export function DrivePage() {
         <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-12 text-center">
           <FileText className="w-10 h-10 text-[#64ffda] mx-auto" />
           <h3 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-3">
-            Folder ini masih kosong
+            {t.emptyTitle}
           </h3>
           <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1 max-w-sm mx-auto">
-            Seret file ke area unggah di atas atau klik "Buat Catatan Baru" untuk mulai mengisi materi.
+            {t.emptySub}
           </p>
         </div>
       ) : viewMode === 'grid' ? (
@@ -594,7 +590,7 @@ export function DrivePage() {
                           {file.title}
                         </Link>
                         <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-1 font-mono tabular-nums">
-                          {formatFileSize(file.fileSize)} · {formatRelativeDate(file.updatedAt)}
+                          {formatFileSize(file.fileSize)} · {formatRelativeDate(file.updatedAt, language)}
                         </p>
                       </div>
                     </div>
@@ -603,8 +599,8 @@ export function DrivePage() {
                       type="button"
                       onClick={() => handleDeleteFile(file)}
                       disabled={busyFileId === file.id}
-                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#4a6285] dark:text-[#8892b0] hover:text-[#DC2626] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] transition-colors shrink-0 cursor-pointer"
-                      aria-label={`Hapus ${file.title}`}
+                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#DC2626] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] transition-colors shrink-0 cursor-pointer"
+                      aria-label={t.deleteAria(file.title)}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -615,10 +611,10 @@ export function DrivePage() {
                     <select
                       value={file.folderId || ''}
                       onChange={(e) => handleMoveFolder(file.id, e.target.value)}
-                      aria-label={`Folder untuk ${file.title}`}
+                      aria-label={t.folderSelectAria(file.title)}
                       className="max-w-[165px] min-h-[36px] px-2.5 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs font-medium text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda] truncate cursor-pointer"
                     >
-                      <option value="">Tanpa Folder</option>
+                      <option value="">{t.noFolder}</option>
                       {folders.map((f) => (
                         <option key={f.id} value={f.id}>
                           {f.name}
@@ -630,17 +626,17 @@ export function DrivePage() {
                       {isCompleted ? (
                         <>
                           <CheckCircle2 className="w-3.5 h-3.5 text-[#15803d] dark:text-[#64ffda]" />
-                          <span className="text-[#15803d] dark:text-[#64ffda]">Selesai</span>
+                          <span className="text-[#15803d] dark:text-[#64ffda]">{t.statusDone}</span>
                         </>
                       ) : file.status === 'IN_PROGRESS' ? (
                         <>
                           <Clock className="w-3.5 h-3.5 text-[#E59524]" />
-                          <span className="text-[#B46E0D] dark:text-[#F6C06B]">Diproses</span>
+                          <span className="text-[#B46E0D] dark:text-[#F6C06B]">{t.statusProgress}</span>
                         </>
                       ) : (
                         <>
-                          <Circle className="w-3.5 h-3.5 text-[#4a6285] dark:text-[#8892b0]" />
-                          <span className="text-[#324a6d] dark:text-[#a8b2d1]">Baru</span>
+                          <Circle className="w-3.5 h-3.5 text-[#4a6285] dark:text-[#a8b2d1]" />
+                          <span className="text-[#324a6d] dark:text-[#a8b2d1]">{t.statusNew}</span>
                         </>
                       )}
                     </span>
@@ -653,7 +649,7 @@ export function DrivePage() {
                     className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] hover:text-[#0284c7] dark:hover:text-[#64ffda] transition-colors whitespace-nowrap"
                   >
                     <BookOpen className="w-3.5 h-3.5" />
-                    <span>Buka</span>
+                    <span>{t.open}</span>
                   </Link>
 
                   <button
@@ -667,7 +663,7 @@ export function DrivePage() {
                     }`}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{isCompleted ? 'Tuntas ✓' : 'Selesai (+50 XP)'}</span>
+                    <span>{isCompleted ? t.completedBadge : t.completeReward}</span>
                   </button>
                 </div>
               </article>
@@ -698,8 +694,8 @@ export function DrivePage() {
                         >
                           {file.title}
                         </Link>
-                        <p className="text-[11px] font-mono text-[#4a6285] dark:text-[#8892b0] mt-0.5">
-                          {formatFileSize(file.fileSize)} · {isCompleted ? 'Selesai' : file.status === 'IN_PROGRESS' ? 'Diproses' : 'Baru'}
+                        <p className="text-[11px] font-mono text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
+                          {formatFileSize(file.fileSize)} · {isCompleted ? t.statusDone : file.status === 'IN_PROGRESS' ? t.statusProgress : t.statusNew}
                         </p>
                       </div>
                     </div>
@@ -707,8 +703,8 @@ export function DrivePage() {
                       type="button"
                       disabled={busyFileId === file.id}
                       onClick={() => handleDeleteFile(file)}
-                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#4a6285] dark:text-[#8892b0] hover:text-[#DC2626] shrink-0"
-                      aria-label={`Hapus ${file.title}`}
+                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#DC2626] shrink-0"
+                      aria-label={t.deleteAria(file.title)}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -720,7 +716,7 @@ export function DrivePage() {
                       className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff]"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
-                      <span>Buka</span>
+                      <span>{t.open}</span>
                     </Link>
                     <button
                       type="button"
@@ -732,7 +728,7 @@ export function DrivePage() {
                           : 'bg-[#FF4081] text-white'
                       }`}
                     >
-                      {isCompleted ? 'Tuntas ✓' : 'Selesai +50 XP'}
+                      {isCompleted ? t.completedBadge : t.completeShortBadge}
                     </button>
                   </div>
                 </div>
@@ -744,11 +740,11 @@ export function DrivePage() {
             <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-[#e2ecf8] dark:border-[#233554] text-xs text-[#324a6d] dark:text-[#a8b2d1]">
-                <th className="py-3 px-4 font-semibold">Judul Materi</th>
-                <th className="py-3 px-4 font-semibold">Folder</th>
-                <th className="py-3 px-4 font-semibold">Status</th>
-                <th className="py-3 px-4 font-semibold text-right">Ukuran</th>
-                <th className="py-3 px-4 font-semibold text-right">Aksi</th>
+                <th className="py-3 px-4 font-semibold">{t.table.title}</th>
+                <th className="py-3 px-4 font-semibold">{t.table.folder}</th>
+                <th className="py-3 px-4 font-semibold">{t.table.status}</th>
+                <th className="py-3 px-4 font-semibold text-right">{t.table.size}</th>
+                <th className="py-3 px-4 font-semibold text-right">{t.table.actions}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e2ecf8] dark:divide-[#233554] text-sm">
@@ -779,7 +775,7 @@ export function DrivePage() {
                         onChange={(e) => handleMoveFolder(file.id, e.target.value)}
                         className="px-2 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff]"
                       >
-                        <option value="">Tanpa Folder</option>
+                        <option value="">{t.noFolder}</option>
                         {folders.map((f) => (
                           <option key={f.id} value={f.id}>
                             {f.name}
@@ -789,11 +785,11 @@ export function DrivePage() {
                     </td>
                     <td className="py-3 px-4 text-xs">
                       {isCompleted ? (
-                        <span className="text-[#15803d] dark:text-[#64ffda] font-semibold">Selesai</span>
+                        <span className="text-[#15803d] dark:text-[#64ffda] font-semibold">{t.statusDone}</span>
                       ) : file.status === 'IN_PROGRESS' ? (
-                        <span className="text-[#B46E0D] dark:text-[#F6C06B] font-semibold">Diproses</span>
+                        <span className="text-[#B46E0D] dark:text-[#F6C06B] font-semibold">{t.statusProgress}</span>
                       ) : (
-                        <span className="text-[#324a6d] dark:text-[#a8b2d1]">Baru</span>
+                        <span className="text-[#324a6d] dark:text-[#a8b2d1]">{t.statusNew}</span>
                       )}
                     </td>
                     <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
@@ -805,7 +801,7 @@ export function DrivePage() {
                           to={`/viewer/${file.id}`}
                           className="text-xs font-semibold text-[#0284c7] dark:text-[#64ffda] hover:underline"
                         >
-                          Buka
+                          {t.open}
                         </Link>
                         <button
                           type="button"
@@ -817,14 +813,14 @@ export function DrivePage() {
                               : 'bg-[#FF4081] text-white'
                           }`}
                         >
-                          {isCompleted ? 'Tuntas' : 'Selesai'}
+                          {isCompleted ? t.doneShort : t.completeShort}
                         </button>
                         <button
                           type="button"
                           disabled={busyFileId === file.id}
                           onClick={() => handleDeleteFile(file)}
-                          className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#8892b0] hover:text-[#DC2626] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
-                          aria-label={`Hapus ${file.title}`}
+                          className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#DC2626] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
+                          aria-label={t.deleteAria(file.title)}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Sun,
   Sunset,
@@ -21,20 +21,20 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useLofiAudio } from '../context/AudioContext';
-import { FocusTownCanvas, TOWN_ZONES } from '../components/FocusTownCanvas';
+import { FocusTownCanvas, TOWN_ZONES, localizeTownZone } from '../components/FocusTownCanvas';
 import { LofiMixerContent } from '../components/LofiPlayerDock';
 import { FrogyMascot } from '../components/FrogyMascot';
 import { TownPresenceEntry, TownWeather, TownZoneId } from '../types';
+import { APP_COPY } from '../lib/i18n';
 
-const WEATHER_OPTIONS: Array<{
+const WEATHER_ICONS: Array<{
   id: TownWeather;
-  label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'morning', label: 'Pagi', icon: Sun },
-  { id: 'sunset', label: 'Senja', icon: Sunset },
-  { id: 'night', label: 'Malam', icon: Moon },
-  { id: 'rain', label: 'Hujan', icon: CloudRain },
+  { id: 'morning', icon: Sun },
+  { id: 'sunset', icon: Sunset },
+  { id: 'night', icon: Moon },
+  { id: 'rain', icon: CloudRain },
 ];
 
 export function LobbyPage() {
@@ -44,13 +44,17 @@ export function LobbyPage() {
     quests,
     townPresence,
     isFirebaseMode,
+    language,
     setAuthModalOpen,
     triggerMission,
+    logFocusMinutes,
     updateTownPresence,
     leaveTownPresence,
     cheerTownBuddy,
     showToast,
   } = useApp();
+  const t = APP_COPY[language].lobby;
+  const navT = APP_COPY[language].nav;
 
   const { applyWeatherPreset, applyZonePreset } = useLofiAudio();
   const navigate = useNavigate();
@@ -58,7 +62,7 @@ export function LobbyPage() {
   const [weather, setWeather] = useState<TownWeather>('night');
   const [selectedZone, setSelectedZone] = useState<TownZoneId>('library');
   const [selectedSeat, setSelectedSeat] = useState<number>(0);
-  const [statusText, setStatusText] = useState<string>('Menyicil materi belajar');
+  const [statusText, setStatusText] = useState<string>(t.defaultStatus);
   const [activeFileId, setActiveFileId] = useState<string>('');
   const [focusMinutes, setFocusMinutes] = useState<number>(25);
   const [secondsLeft, setSecondsLeft] = useState<number>(25 * 60);
@@ -99,7 +103,7 @@ export function LobbyPage() {
       void updateTownPresence({
         zoneId: selectedZone,
         seatIndex: selectedSeat,
-        statusText: statusText || 'Belajar di FocusTown',
+        statusText: statusText || t.statusFallback,
         activeFileId: selectedFile?.id || null,
         activeFileTitle: selectedFile?.title || null,
         focusMinutes,
@@ -129,9 +133,14 @@ export function LobbyPage() {
     return () => window.clearInterval(id);
   }, [timerRunning]);
 
+  const localizedZones = useMemo(
+    () => TOWN_ZONES.map((z) => localizeTownZone(z, language)),
+    [language]
+  );
+
   const activeZoneDef = useMemo(
-    () => TOWN_ZONES.find((z) => z.id === selectedZone) || TOWN_ZONES[0],
-    [selectedZone]
+    () => localizedZones.find((z) => z.id === selectedZone) || localizedZones[0],
+    [localizedZones, selectedZone]
   );
 
   const selectedFile = useMemo(
@@ -166,7 +175,7 @@ export function LobbyPage() {
     await updateTownPresence({
       zoneId: selectedZone,
       seatIndex: selectedSeat,
-      statusText: statusText.trim() || 'Belajar di FocusTown',
+      statusText: statusText.trim() || t.statusFallback,
       activeFileId: selectedFile?.id || null,
       activeFileTitle: selectedFile?.title || null,
       focusMinutes,
@@ -176,7 +185,7 @@ export function LobbyPage() {
       isFocusing: timerRunning,
       mood: timerRunning ? 'studying' : 'happy',
     });
-    showToast('Status FocusTown diperbarui', activeZoneDef.name, 'sage');
+    showToast(t.toastStatusUpdated, activeZoneDef.name, 'sage');
   };
 
   const handleSelectPreset = (mins: number) => {
@@ -185,14 +194,22 @@ export function LobbyPage() {
     setSecondsLeft(mins * 60);
   };
 
+  useEffect(() => {
+    if (timerRunning && secondsLeft === 0) {
+      setTimerRunning(false);
+      void logFocusMinutes(focusMinutes, selectedFile?.folderName || 'Focus Town');
+    }
+  }, [timerRunning, secondsLeft, focusMinutes, selectedFile?.folderName, logFocusMinutes]);
+
   const handleCompleteFocusSprint = async () => {
     setClaimingFocus(true);
     try {
+      await logFocusMinutes(focusMinutes, selectedFile?.folderName || 'Focus Town');
       await triggerMission('focus_sprint');
       setTimerRunning(false);
       setSecondsLeft(focusMinutes * 60);
     } catch (err: any) {
-      showToast('Sesi fokus hari ini sudah diklaim', err.message, 'sage');
+      showToast(t.toastFocusClaimed, err.message, 'sage');
     } finally {
       setClaimingFocus(false);
     }
@@ -201,7 +218,7 @@ export function LobbyPage() {
   const handleLeaveSeat = async () => {
     setTimerRunning(false);
     await leaveTownPresence();
-    showToast('Keluar dari kursi FocusTown', 'Kamu bisa kembali duduk kapan saja', 'sage');
+    showToast(t.toastLeftSeat, t.toastLeftSeatSub, 'sage');
   };
 
   if (!user) {
@@ -221,21 +238,21 @@ export function LobbyPage() {
           <div className="flex items-center gap-2 text-xs font-semibold text-[#0f766e] dark:text-[#64ffda]">
             <MapPin className="w-3.5 h-3.5" />
             <span>
-              FocusTown Lobby · {Math.max(1, townPresence.length)} Pelajar di Kota
+              {t.eyebrow(Math.max(1, townPresence.length))}
             </span>
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-1">
-            Ruang Fokus Interaktif & Radio Lofi
+            {t.heading}
           </h1>
           <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-0.5">
-            Klik bangunan atau titik kursi untuk memindahkan maskotmu, pasang lagu lofi, dan mulai timer belajarmu.
+            {t.subheading}
           </p>
         </div>
 
         {/* Atmosphere Switcher + Audio Sync */}
         <div className="flex flex-col sm:flex-row sm:items-center gap-2">
           <div className="grid grid-cols-4 sm:inline-flex items-center p-1 rounded-xl bg-[#d6e4f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554]">
-            {WEATHER_OPTIONS.map(({ id, label, icon: Icon }) => {
+            {WEATHER_ICONS.map(({ id, icon: Icon }) => {
               const active = weather === id;
               return (
                 <button
@@ -249,7 +266,7 @@ export function LobbyPage() {
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{label}</span>
+                  <span>{t.weathers[id]}</span>
                 </button>
               );
             })}
@@ -261,17 +278,25 @@ export function LobbyPage() {
             className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               syncAudioWithScene
                 ? 'border-[#0f766e]/40 dark:border-[#64ffda]/40 bg-white dark:bg-[#172a45] text-[#0f766e] dark:text-[#64ffda]'
-                : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#4a6285] dark:text-[#8892b0]'
+                : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#4a6285] dark:text-[#a8b2d1]'
             }`}
-            title="Otomatis sesuaikan musik & suara alam saat pindah lokasi atau cuaca"
+            title={t.autoAudioTitle}
           >
             <Volume2 className="w-3.5 h-3.5" />
-            <span>Auto Suara Spot</span>
+            <span>{t.autoAudio}</span>
           </button>
+
+          <Link
+            to="/rooms"
+            className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>{navT.rooms}</span>
+          </Link>
         </div>
       </div>
 
-      {/* Mobile & Tablet (<lg) Quick Tab Switcher: Peta FocusTown vs Meja Pomodoro & Lofi */}
+      {/* Mobile & Tablet (<lg) Quick Tab Switcher */}
       <div className="lg:hidden grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#d6e4f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554]">
         <button
           type="button"
@@ -283,7 +308,7 @@ export function LobbyPage() {
           }`}
         >
           <MapPin className="w-3.5 h-3.5" />
-          <span>Peta & Teman ({townPresence.length})</span>
+          <span>{t.tabTown(townPresence.length)}</span>
         </button>
         <button
           type="button"
@@ -295,7 +320,7 @@ export function LobbyPage() {
           }`}
         >
           <Timer className="w-3.5 h-3.5" />
-          <span>Timer & Radio Lofi</span>
+          <span>{t.tabDesk}</span>
         </button>
       </div>
 
@@ -321,7 +346,7 @@ export function LobbyPage() {
 
           {/* Quick Zone & Seat Selector Row */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-            {TOWN_ZONES.map((zone) => {
+            {localizedZones.map((zone) => {
               const Icon = zone.icon;
               const active = zone.id === selectedZone;
               const count = townPresence.filter((p) => p.zoneId === zone.id).length;
@@ -344,7 +369,7 @@ export function LobbyPage() {
                       <Icon className="w-3.5 h-3.5" />
                     </span>
                     <span className="font-mono text-[11px] font-semibold tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
-                      {count} duduk
+                      {t.seated(count)}
                     </span>
                   </div>
                   <p className="mt-2 font-display text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
@@ -372,12 +397,12 @@ export function LobbyPage() {
                     {selectedBuddy.name}
                   </p>
                   <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] truncate">
-                    {TOWN_ZONES.find((z) => z.id === selectedBuddy.zoneId)?.name} ·{' '}
-                    {selectedBuddy.statusText || 'Sedang belajar tenang'}
+                    {localizedZones.find((z) => z.id === selectedBuddy.zoneId)?.name} ·{' '}
+                    {selectedBuddy.statusText || t.statusQuiet}
                   </p>
                   {selectedBuddy.activeFileTitle && (
                     <p className="text-[11px] font-medium text-[#0284c7] dark:text-[#38bdf8] mt-0.5 truncate">
-                      Materi: {selectedBuddy.activeFileTitle}
+                      {t.materialLabel} {selectedBuddy.activeFileTitle}
                     </p>
                   )}
                 </div>
@@ -390,14 +415,14 @@ export function LobbyPage() {
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
                 >
                   <Heart className="w-3.5 h-3.5 fill-current" />
-                  <span>Kirim Semangat ({selectedBuddy.cheerCount})</span>
+                  <span>{t.sendCheer(selectedBuddy.cheerCount)}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedBuddy(null)}
                   className="px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] cursor-pointer"
                 >
-                  Tutup
+                  {t.close}
                 </button>
               </div>
             </div>
@@ -409,7 +434,7 @@ export function LobbyPage() {
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda]" />
                 <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                  Pelajar Aktif di FocusTown ({townPresence.length})
+                  {t.residentsTitle(townPresence.length)}
                 </h2>
               </div>
 
@@ -420,19 +445,19 @@ export function LobbyPage() {
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0f766e] dark:text-[#64ffda] hover:underline cursor-pointer self-start sm:self-center"
                 >
                   <Cloud className="w-3.5 h-3.5" />
-                  <span>Masuk Google untuk belajar bareng real-time</span>
+                  <span>{t.signInRealtime}</span>
                 </button>
               )}
             </div>
 
             {townPresence.length === 0 ? (
-              <p className="text-xs text-[#4a6285] dark:text-[#8892b0]">
-                Klik salah satu spot di peta untuk duduk dan menandai kehadiran belajarmu.
+              <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                {t.emptyTown}
               </p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {townPresence.map((entry) => {
-                  const zone = TOWN_ZONES.find((z) => z.id === entry.zoneId) || TOWN_ZONES[0];
+                  const zone = localizedZones.find((z) => z.id === entry.zoneId) || localizedZones[0];
                   return (
                     <div
                       key={entry.id}
@@ -453,10 +478,10 @@ export function LobbyPage() {
                         />
                         <div className="min-w-0">
                           <p className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
-                            {entry.name} {entry.isCurrentUser ? '(Kamu)' : ''}
+                            {entry.name} {entry.isCurrentUser ? t.youSuffix : ''}
                           </p>
-                          <p className="text-[11px] text-[#4a6285] dark:text-[#8892b0] truncate">
-                            {zone.shortName} · {entry.statusText || 'Mode Fokus'}
+                          <p className="text-[11px] text-[#4a6285] dark:text-[#a8b2d1] truncate">
+                            {zone.shortName} · {entry.statusText || t.modeFocus}
                           </p>
                           {entry.activeFileTitle && (
                             <p className="text-[11px] text-[#0284c7] dark:text-[#38bdf8] truncate">
@@ -477,7 +502,7 @@ export function LobbyPage() {
                         </button>
                       ) : (
                         <span className="font-mono text-[11px] font-semibold text-[#FF4081] whitespace-nowrap shrink-0">
-                          {entry.cheerCount > 0 ? `${entry.cheerCount} semangat` : 'Di kursi'}
+                          {entry.cheerCount > 0 ? t.cheersCount(entry.cheerCount) : t.atSeat}
                         </span>
                       )}
                     </div>
@@ -487,10 +512,8 @@ export function LobbyPage() {
             )}
 
             {peers.length === 0 && (
-              <p className="mt-3 text-[11px] text-[#4a6285] dark:text-[#8892b0]">
-                {isFirebaseMode
-                  ? 'Semua pelajar yang sedang check-in di FocusTown akan otomatis muncul di peta secara langsung.'
-                  : 'Mode Solo aktif. Masuk dengan Google Firebase untuk melihat dan menyemangati teman belajar lainnya secara real-time.'}
+              <p className="mt-3 text-[11px] text-[#4a6285] dark:text-[#a8b2d1]">
+                {isFirebaseMode ? t.soloHintAuth : t.soloHintGuest}
               </p>
             )}
           </section>
@@ -506,7 +529,7 @@ export function LobbyPage() {
                   {activeZoneDef.name}
                 </p>
                 <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                  Meja Fokusmu
+                  {t.focusDeskTitle}
                 </h2>
                 <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
                   {activeZoneDef.description}
@@ -516,9 +539,9 @@ export function LobbyPage() {
                 <button
                   type="button"
                   onClick={handleLeaveSeat}
-                  className="p-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-[#4a6285] dark:text-[#8892b0] hover:text-[#ef4444] transition-colors cursor-pointer shrink-0"
-                  title="Tinggalkan kursi FocusTown"
-                  aria-label="Tinggalkan kursi"
+                  className="p-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#ef4444] transition-colors cursor-pointer shrink-0"
+                  title={t.leaveSeat}
+                  aria-label={t.leaveSeatAria}
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
@@ -528,7 +551,7 @@ export function LobbyPage() {
             {/* Seat selector */}
             <div>
               <span className="block text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1.5">
-                Pilih Kursi di {activeZoneDef.shortName}
+                {t.chooseSeat(activeZoneDef.shortName)}
               </span>
               <div className="grid grid-cols-2 gap-1.5">
                 {activeZoneDef.seats.map((seat, idx) => (
@@ -552,7 +575,7 @@ export function LobbyPage() {
             <form onSubmit={handleSaveStatus} className="space-y-3">
               <div>
                 <label className="block text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1">
-                  Target / Status Belajar
+                  {t.statusLabel}
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -560,21 +583,21 @@ export function LobbyPage() {
                     maxLength={120}
                     value={statusText}
                     onChange={(e) => setStatusText(e.target.value)}
-                    placeholder="Contoh: Merangkum Bab 4 Kalkulus..."
+                    placeholder={t.statusPlaceholder}
                     className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff] placeholder:text-[#64748b] focus:outline-none focus:border-[#64ffda]"
                   />
                   <button
                     type="submit"
                     className="px-3 py-2 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Pasang
+                    {t.applyBtn}
                   </button>
                 </div>
               </div>
 
               <div>
                 <label className="block text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1">
-                  Materi Study Drive yang Dibuka
+                  {t.activeMaterialLabel}
                 </label>
                 <div className="flex gap-2">
                   <select
@@ -582,7 +605,7 @@ export function LobbyPage() {
                     onChange={(e) => setActiveFileId(e.target.value)}
                     className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda] truncate cursor-pointer"
                   >
-                    <option value="">Tidak memilih materi</option>
+                    <option value="">{t.noMaterialSelected}</option>
                     {files.map((f) => (
                       <option key={f.id} value={f.id}>
                         [{f.fileType}] {f.title}
@@ -596,7 +619,7 @@ export function LobbyPage() {
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0284c7] dark:bg-[#38bdf8] text-white dark:text-[#0a192f] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
-                      <span>Buka</span>
+                      <span>{t.openBtn}</span>
                     </button>
                   )}
                 </div>
@@ -608,7 +631,7 @@ export function LobbyPage() {
               <div className="flex items-center justify-between gap-2 mb-2.5">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0284c7] dark:text-[#38bdf8]">
                   <Timer className="w-4 h-4" />
-                  <span>Pomodoro Fokus</span>
+                  <span>{t.pomodoroTitle}</span>
                 </span>
                 <div className="inline-flex items-center gap-1">
                   {[15, 25, 45, 60].map((m) => (
@@ -640,13 +663,13 @@ export function LobbyPage() {
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0284c7] dark:bg-[#38bdf8] text-white dark:text-[#0a192f] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
                   >
                     {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                    <span>{timerRunning ? 'Jeda' : 'Mulai'}</span>
+                    <span>{timerRunning ? t.pauseBtn : t.startBtn}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSelectPreset(focusMinutes)}
                     className="p-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors cursor-pointer"
-                    aria-label="Reset timer"
+                    aria-label={t.resetTimerAria}
                   >
                     <RotateCcw className="w-4 h-4" />
                   </button>
@@ -666,13 +689,13 @@ export function LobbyPage() {
                 {focusQuestDone ? (
                   <>
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Sesi Fokus Hari Ini Tuntas ✓</span>
+                    <span>{t.focusDone}</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4" />
                     <span>
-                      {claimingFocus ? 'Mengklaim...' : 'Tuntaskan Sesi (+55 XP · +25 Koin)'}
+                      {claimingFocus ? t.claiming : t.finishFocusBtn}
                     </span>
                   </>
                 )}
@@ -684,10 +707,10 @@ export function LobbyPage() {
           <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5">
             <div className="mb-3">
               <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                Musik Lofi & Suasana Fokus
+                {t.lofiTitle}
               </h2>
               <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
-                Musik tetap terputar saat kamu berpindah ke Study Drive atau Mode Viewer.
+                {t.lofiSub}
               </p>
             </div>
             <LofiMixerContent />

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import confetti from 'canvas-confetti';
 import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
@@ -14,23 +14,44 @@ import {
   buildShopItems,
   calcLevel,
   ensureUserSeededInFirestore,
+  fsApplyReferralCode,
   fsAwardArenaReward,
   fsBuyShopItem,
   fsCheerTownBuddy,
+  fsCloseStudyRoom,
   fsCreateFileRecord,
   fsCreateFolder,
+  fsCreateReminder,
+  fsCreateStudyRoom,
   fsDeleteFile,
   fsDeleteFolder,
+  fsDeleteReminder,
+  fsEnsureReferralCode,
   fsEquipShopItem,
+  fsJoinStudyRoomByCode,
+  fsJoinStudyRoomById,
+  fsLeaveStudyRoom,
   fsLeaveTownPresence,
+  fsLogStudyMinutes,
   fsMoveFileFolder,
   fsSaveFileNotes,
+  fsSendRoomMessage,
+  fsSyncPendingReferralCredits,
+  fsToggleReminder,
   fsTriggerQuest,
+  fsUpdateCampusProfile,
   fsUpdateFileStatus,
+  fsUpdateParticipantStatus,
+  fsUpdateRoomTimer,
   fsUpsertTownPresence,
+  generateInviteCode,
   getTodayStr,
   hydrateFoldersWithCounts,
   makeFsId,
+  mapReferralClaimDoc,
+  mapReminderDoc,
+  mapStudyLogDoc,
+  mapStudyRoomDoc,
   mapTownPresenceDoc,
   mapUserDoc,
   sortLeaderboardEntries,
@@ -43,18 +64,23 @@ import {
   saveFileBlobToIdb,
 } from '../lib/fileBlobStore';
 import { extractTextFromBuffer } from '../lib/studyTextExtractor';
-import { getStaticPreviewData } from '../lib/demoFallback';
+import { getDemoReminders, getDemoStudyLogs, getDemoStudyRooms, getStaticPreviewData } from '../lib/demoFallback';
 import { SHOP_CATALOG } from '../lib/shopCatalog';
+import { APP_COPY, AppLanguage, localizeShopItem } from '../lib/i18n';
 import {
+  CalendarReminderItem,
   DailyQuestItem,
   FileStatus,
   FolderItem,
   FrogyMood,
   LeaderboardEntry,
+  ReferralClaimItem,
   RewardEvent,
   ShopCategory,
   ShopItemData,
   StudyFile,
+  StudyLogEntry,
+  StudyRoom,
   TownPresenceEntry,
   TownZoneId,
   UserProfile,
@@ -67,6 +93,16 @@ interface ToastMessage {
   tone?: 'pink' | 'sage' | 'error';
 }
 
+export interface CelebrationEvent {
+  id: number;
+  kind: 'levelUp' | 'bossDefeat' | 'streakFreeze';
+  level?: number;
+  bossName?: string;
+  xpGained?: number;
+  coinsGained?: number;
+  newStreak?: number;
+}
+
 interface AppContextValue {
   user: UserProfile | null;
   quests: DailyQuestItem[];
@@ -75,6 +111,10 @@ interface AppContextValue {
   shopItems: ShopItemData[];
   leaderboard: LeaderboardEntry[];
   townPresence: TownPresenceEntry[];
+  studyLogs: StudyLogEntry[];
+  reminders: CalendarReminderItem[];
+  referralClaims: ReferralClaimItem[];
+  studyRooms: StudyRoom[];
   loadingUser: boolean;
   authReady: boolean;
   isFirebaseMode: boolean;
@@ -82,10 +122,16 @@ interface AppContextValue {
   firebaseUser: FirebaseUser | null;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
+  language: AppLanguage;
+  setLanguage: (lang: AppLanguage) => void;
+  toggleLanguage: () => void;
   refreshAll: () => Promise<void>;
   setUser: React.Dispatch<React.SetStateAction<UserProfile | null>>;
   syncTick: number;
   triggerReward: (reward: RewardEvent, customTitle?: string) => void;
+  celebrationEvent: CelebrationEvent | null;
+  triggerCelebration: (ev: Omit<CelebrationEvent, 'id'>) => void;
+  dismissCelebration: () => void;
   showToast: (title: string, subtitle?: string, tone?: 'pink' | 'sage' | 'error') => void;
   toast: ToastMessage | null;
   dismissToast: () => void;
@@ -124,9 +170,29 @@ interface AppContextValue {
   leaveTownPresence: () => Promise<void>;
   cheerTownBuddy: (targetUid: string) => Promise<void>;
   awardArenaReward: (xpGained: number, coinsGained: number, customTitle: string) => Promise<void>;
+  // Phase 4 actions
+  updateCampusProfile: (campus: string | null, classGroup: string | null) => Promise<void>;
+  logFocusMinutes: (minutes: number, subjectName?: string) => Promise<void>;
+  ensureReferralCode: () => Promise<string>;
+  applyReferralCode: (code: string) => Promise<void>;
+  addReminder: (input: { title: string; courseShortname: string; dueDate: string; notes?: string }) => Promise<void>;
+  toggleReminder: (reminderId: string, nextCompleted: boolean) => Promise<void>;
+  deleteReminder: (reminderId: string) => Promise<void>;
+  createStudyRoom: (input: { name: string; subject: string; focusMinutes: number }) => Promise<StudyRoom>;
+  joinStudyRoomByCode: (inviteCode: string) => Promise<StudyRoom | null>;
+  joinStudyRoomById: (roomId: string, statusText?: string) => Promise<void>;
+  leaveStudyRoom: (roomId: string) => Promise<void>;
+  closeStudyRoom: (roomId: string) => Promise<void>;
+  updateRoomTimer: (roomId: string, input: { focusMinutes: number; isRunning: boolean; timerEndsAt: string | null }) => Promise<void>;
+  updateRoomParticipantStatus: (roomId: string, statusText: string, isFocusing: boolean) => Promise<void>;
+  sendRoomMessage: (roomId: string, text: string, kind?: 'chat' | 'cheer' | 'timer') => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
+
+const PREVIEW_LOGS_KEY = 'frogystudy_preview_studylogs_v1';
+const PREVIEW_REMINDERS_KEY = 'frogystudy_preview_reminders_v1';
+const PREVIEW_PROFILE_KEY = 'frogystudy_preview_campus_v1';
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -140,16 +206,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [rawShopItems, setRawShopItems] = useState<ShopItemData[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [townPresence, setTownPresence] = useState<TownPresenceEntry[]>([]);
+  const [studyLogs, setStudyLogs] = useState<StudyLogEntry[]>([]);
+  const [reminders, setReminders] = useState<CalendarReminderItem[]>([]);
+  const [referralClaims, setReferralClaims] = useState<ReferralClaimItem[]>([]);
+  const [studyRooms, setStudyRooms] = useState<StudyRoom[]>([]);
 
   const [loadingUser, setLoadingUser] = useState(true);
   const [localBackendAvailable, setLocalBackendAvailable] = useState(false);
+  const [isExpressRealtime, setIsExpressRealtime] = useState(false);
   const [syncTick, setSyncTick] = useState(0);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [celebrationEvent, setCelebrationEvent] = useState<CelebrationEvent | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [missionDrawerOpen, setMissionDrawerOpen] = useState(false);
 
   const isFirebaseMode = Boolean(firebaseUser);
+  const userRef = useRef<UserProfile | null>(null);
+  userRef.current = user;
+  const referralCreditSyncRef = useRef<number>(-1);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -176,6 +251,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
+  const [language, setLanguageState] = useState<AppLanguage>(() => {
+    try {
+      const saved = localStorage.getItem('frogystudy_lang_v1');
+      if (saved === 'en' || saved === 'id') return saved;
+    } catch {
+      // ignore
+    }
+    return 'id';
+  });
+
+  const setLanguage = useCallback((lang: AppLanguage) => {
+    setLanguageState(lang);
+    try {
+      localStorage.setItem('frogystudy_lang_v1', lang);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const toggleLanguage = useCallback(() => {
+    setLanguageState((prev) => {
+      const next: AppLanguage = prev === 'id' ? 'en' : 'id';
+      try {
+        localStorage.setItem('frogystudy_lang_v1', next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
   const showToast = useCallback(
     (title: string, subtitle?: string, tone: 'pink' | 'sage' | 'error' = 'pink') => {
       const id = Date.now();
@@ -189,8 +295,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const dismissToast = useCallback(() => setToast(null), []);
 
+  const triggerCelebration = useCallback((ev: Omit<CelebrationEvent, 'id'>) => {
+    setCelebrationEvent({ ...ev, id: Date.now() });
+  }, []);
+
+  const dismissCelebration = useCallback(() => setCelebrationEvent(null), []);
+
   const triggerReward = useCallback(
     (reward: RewardEvent, customTitle?: string) => {
+      const tt = APP_COPY[language].toasts;
       try {
         confetti({
           particleCount: reward.leveledUp ? 110 : 65,
@@ -202,27 +315,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // ignore
       }
 
+      if (reward.leveledUp) {
+        triggerCelebration({
+          kind: 'levelUp',
+          level: reward.newLevel,
+          xpGained: reward.xpGained,
+          coinsGained: reward.coinsGained,
+        });
+      } else if (reward.streakFreezeUsed) {
+        triggerCelebration({
+          kind: 'streakFreeze',
+          newStreak: reward.newStreak,
+          xpGained: reward.xpGained,
+          coinsGained: reward.coinsGained,
+        });
+      }
+
       const parts: string[] = [];
       if (reward.xpGained > 0) parts.push(`+${reward.xpGained} XP`);
-      if (reward.coinsGained > 0) parts.push(`+${reward.coinsGained} Koin`);
-      if (reward.streakUpdated) parts.push(`Streak ${reward.newStreak} hari!`);
-      if (reward.leveledUp) parts.push(`Naik ke Level ${reward.newLevel}!`);
+      if (reward.coinsGained > 0) parts.push(`+${reward.coinsGained} ${tt.coinsUnit}`);
+      if (reward.streakFreezeUsed) parts.push(tt.streakFreezeUsedSub(reward.newStreak));
+      else if (reward.streakUpdated) parts.push(tt.streakToast(reward.newStreak));
+      if (reward.leveledUp) parts.push(tt.levelUpSub(reward.newLevel));
       if (reward.completedQuests.length > 0) {
-        parts.push(`Misi selesai: ${reward.completedQuests[0].title}`);
+        parts.push(tt.questDoneSub(reward.completedQuests[0].title));
       }
 
       showToast(
-        customTitle || (reward.leveledUp ? `Level Up! Level ${reward.newLevel}` : 'Materi Tuntas!'),
+        customTitle ||
+          (reward.leveledUp
+            ? tt.levelUpTitle(reward.newLevel)
+            : reward.streakFreezeUsed
+              ? tt.streakFreezeUsedTitle
+              : tt.materialDoneTitle),
         parts.join(' · '),
         'pink'
       );
     },
-    [showToast]
+    [language, showToast, triggerCelebration]
   );
 
   // Listen to Firebase Auth state
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      setLoadingUser(true);
       setFirebaseUser(fbUser);
       setAuthReady(true);
       if (fbUser) {
@@ -232,9 +368,69 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           console.error(err);
         }
       }
-      setLoadingUser(false);
+      // Note: loadingUser is cleared once loadLocalBackend() or Firestore initial snapshots resolve
     });
     return () => unsub();
+  }, []);
+
+  // Capture ?ref=CODE on initial mount for Referral attribution
+  useEffect(() => {
+    try {
+      const refCode = new URLSearchParams(window.location.search).get('ref');
+      if (refCode && refCode.trim().length >= 4) {
+        localStorage.setItem('frogystudy_pending_ref', refCode.trim().toUpperCase());
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const hydratePreviewPhase4 = useCallback((resolvedUser: UserProfile) => {
+    let finalUser = resolvedUser;
+    try {
+      const savedCampusRaw = localStorage.getItem(PREVIEW_PROFILE_KEY);
+      if (savedCampusRaw) {
+        const savedCampus = JSON.parse(savedCampusRaw);
+        finalUser = {
+          ...resolvedUser,
+          campus: savedCampus.campus ?? resolvedUser.campus ?? null,
+          classGroup: savedCampus.classGroup ?? resolvedUser.classGroup ?? null,
+          referredBy: savedCampus.referredBy ?? resolvedUser.referredBy ?? null,
+          referralCode: savedCampus.referralCode ?? resolvedUser.referralCode ?? 'FRG-NADIA1',
+        };
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
+      const rawLogs = localStorage.getItem(PREVIEW_LOGS_KEY);
+      if (rawLogs) {
+        setStudyLogs(JSON.parse(rawLogs));
+      } else {
+        const seed = getDemoStudyLogs(finalUser.id);
+        setStudyLogs(seed);
+        localStorage.setItem(PREVIEW_LOGS_KEY, JSON.stringify(seed));
+      }
+    } catch {
+      setStudyLogs(getDemoStudyLogs(finalUser.id));
+    }
+
+    try {
+      const rawRems = localStorage.getItem(PREVIEW_REMINDERS_KEY);
+      if (rawRems) {
+        setReminders(JSON.parse(rawRems));
+      } else {
+        const seedRems = getDemoReminders(finalUser.id);
+        setReminders(seedRems);
+        localStorage.setItem(PREVIEW_REMINDERS_KEY, JSON.stringify(seedRems));
+      }
+    } catch {
+      setReminders(getDemoReminders(finalUser.id));
+    }
+
+    setStudyRooms((prev) => (prev.length > 0 ? prev : getDemoStudyRooms(finalUser)));
+    return finalUser;
   }, []);
 
   // Local Express fallback fetcher (only active when NOT signed in with Firebase)
@@ -242,7 +438,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (firebaseUser) return;
     try {
       const [meRes, questRes, folderRes, fileRes, shopRes, lbRes] = await Promise.all([
-        apiRequest<{ user: UserProfile }>('/api/auth/me'),
+        apiRequest<{ user: UserProfile; serverless?: boolean }>('/api/auth/me'),
         apiRequest<{ quests: DailyQuestItem[] }>('/api/quests'),
         apiRequest<{ folders: FolderItem[] }>('/api/folders'),
         apiRequest<{ files: StudyFile[] }>('/api/files'),
@@ -251,7 +447,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ]);
       if (!meRes?.user) throw new Error('BACKEND_UNAVAILABLE');
       setLocalBackendAvailable(true);
-      setUser(meRes.user);
+      setIsExpressRealtime(!Boolean(meRes.serverless));
+      const hydratedUser = hydratePreviewPhase4(meRes.user);
+      setUser(hydratedUser);
       setQuests(questRes.quests);
       setRawFolders(folderRes.folders);
       setRawFiles(fileRes.files);
@@ -264,10 +462,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // ignore
       }
     } catch {
-      // Static / serverless deployment (e.g. Vercel): hydrate instant preview state cleanly
+      // Static / serverless deployment fallback: hydrate instant preview state cleanly
       setLocalBackendAvailable(false);
+      setIsExpressRealtime(false);
       const preview = getStaticPreviewData();
-      setUser((prev) => prev || preview.user);
+      const hydratedUser = hydratePreviewPhase4(preview.user);
+      setUser((prev) => prev || hydratedUser);
       setQuests((prev) => (prev.length > 0 ? prev : preview.quests));
       setRawFolders((prev) => (prev.length > 0 ? prev : preview.folders));
       setRawFiles((prev) => (prev.length > 0 ? prev : preview.files));
@@ -276,7 +476,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoadingUser(false);
     }
-  }, [firebaseUser]);
+  }, [firebaseUser, hydratePreviewPhase4]);
 
   // Attach real-time Firestore onSnapshot listeners when authenticated with Firebase
   useEffect(() => {
@@ -288,6 +488,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const uid = firebaseUser.uid;
     const today = getTodayStr();
+    let userSnapReady = false;
+    let filesSnapReady = false;
+    const markReadyIfHydrated = () => {
+      if (userSnapReady && filesSnapReady) {
+        setLoadingUser(false);
+      }
+    };
+    const safetyTimer = window.setTimeout(() => {
+      setLoadingUser(false);
+    }, 4000);
 
     const unsubUser = onSnapshot(
       doc(db, 'users', uid),
@@ -295,8 +505,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (snap.exists()) {
           setUser(mapUserDoc(uid, snap.data()));
         }
+        userSnapReady = true;
+        markReadyIfHydrated();
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+      (err) => {
+        userSnapReady = true;
+        markReadyIfHydrated();
+        handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+      }
     );
 
     const unsubFolders = onSnapshot(
@@ -329,8 +545,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         list.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
         setRawFiles(list);
+        filesSnapReady = true;
+        markReadyIfHydrated();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/files`)
+      (err) => {
+        filesSnapReady = true;
+        markReadyIfHydrated();
+        handleFirestoreError(err, OperationType.LIST, `users/${uid}/files`);
+      }
     );
 
     const questsQ = query(collection(db, `users/${uid}/dailyQuests`), where('userId', '==', uid));
@@ -371,7 +593,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (err) => handleFirestoreError(err, OperationType.LIST, 'townPresence')
     );
 
+    const unsubStudyLogs = onSnapshot(
+      query(collection(db, `users/${uid}/studyLogs`), where('userId', '==', uid)),
+      (snap) => {
+        const list = snap.docs.map((d) => mapStudyLogDoc(d.data()));
+        list.sort((a, b) => a.date.localeCompare(b.date));
+        setStudyLogs(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/studyLogs`)
+    );
+
+    const unsubReminders = onSnapshot(
+      query(collection(db, `users/${uid}/reminders`), where('userId', '==', uid)),
+      (snap) => {
+        const list = snap.docs.map((d) => mapReminderDoc(d.data()));
+        list.sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+        setReminders(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/reminders`)
+    );
+
+    const unsubStudyRooms = onSnapshot(
+      query(collection(db, 'studyRooms'), where('isActive', '==', true)),
+      (snap) => {
+        const list = snap.docs.map((d) => mapStudyRoomDoc(d.data()));
+        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setStudyRooms(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'studyRooms')
+    );
+
     return () => {
+      window.clearTimeout(safetyTimer);
       unsubUser();
       unsubFolders();
       unsubFiles();
@@ -379,12 +632,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       unsubInventory();
       unsubLeaderboard();
       unsubTownPresence();
+      unsubStudyLogs();
+      unsubReminders();
+      unsubStudyRooms();
     };
   }, [authReady, firebaseUser, loadLocalBackend]);
 
-  // Local SSE listener only when an actual Express backend is running
+  // Listen to Referral Claims for the user's generated referral code and auto-credit owner coins
+  const activeReferralCode = firebaseUser && user?.referralCode ? user.referralCode : null;
+  const completedFilesForRefSync = useMemo(
+    () => rawFiles.filter((f) => f.status === 'COMPLETED').length,
+    [rawFiles]
+  );
+
   useEffect(() => {
-    if (firebaseUser || !localBackendAvailable) return;
+    if (!firebaseUser || !activeReferralCode) {
+      setReferralClaims([]);
+      return;
+    }
+    const uid = firebaseUser.uid;
+    const unsubClaims = onSnapshot(
+      query(collection(db, `referrals/${activeReferralCode}/claims`), where('ownerUid', '==', uid)),
+      (snap) => {
+        const claims = snap.docs.map((d) => mapReferralClaimDoc(d.data()));
+        setReferralClaims(claims);
+        const latestUser = userRef.current;
+        if (
+          latestUser &&
+          claims.length > (latestUser.referralCount ?? 0) &&
+          referralCreditSyncRef.current !== claims.length
+        ) {
+          referralCreditSyncRef.current = claims.length;
+          void fsSyncPendingReferralCredits(
+            uid,
+            latestUser,
+            claims.length,
+            completedFilesForRefSync
+          );
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `referrals/${activeReferralCode}/claims`)
+    );
+    return () => unsubClaims();
+  }, [firebaseUser, activeReferralCode, completedFilesForRefSync]);
+
+  // Local SSE listener only when an actual Express backend is running (disabled on serverless)
+  useEffect(() => {
+    if (firebaseUser || !localBackendAvailable || !isExpressRealtime) return;
     const es = new EventSource('/api/events');
     const onSync = () => {
       setSyncTick((t) => t + 1);
@@ -395,7 +689,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       es.removeEventListener('sync', onSync);
       es.close();
     };
-  }, [firebaseUser, localBackendAvailable, loadLocalBackend]);
+  }, [firebaseUser, localBackendAvailable, isExpressRealtime, loadLocalBackend]);
 
   // Derived hydrated folders & files with folderName/color
   const files = useMemo<StudyFile[]>(() => {
@@ -434,47 +728,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [firebaseUser, loadLocalBackend]);
 
   const signInWithGoogle = useCallback(async () => {
+    const tt = APP_COPY[language].toasts;
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       await ensureUserSeededInFirestore(cred.user);
       setAuthModalOpen(false);
       showToast(
-        `Terhubung ke Firebase sebagai ${cred.user.displayName || 'Pelajar'}`,
-        'Data kini tersinkron real-time ke Cloud Firestore',
+        tt.connectedFirebase(cred.user.displayName || (language === 'en' ? 'Scholar' : 'Pelajar')),
+        tt.connectedFirebaseSub,
         'sage'
       );
     } catch (err: any) {
       if (err?.code === 'auth/unauthorized-domain') {
         const host = window.location.hostname;
-        showToast(
-          `Domain ${host} belum diizinkan di Firebase Auth`,
-          'Tambahkan domain ini di Firebase Console → Authentication → Settings → Authorized domains',
-          'error'
-        );
+        showToast(tt.domainUnauthorized(host), tt.domainUnauthorizedSub, 'error');
         return;
       }
-      showToast('Gagal masuk dengan Google', err.message || 'Coba ulangi kembali', 'error');
+      showToast(tt.signInFail, err.message || undefined, 'error');
     }
-  }, [showToast]);
+  }, [language, showToast]);
 
   const signOutFirebase = useCallback(async () => {
+    const tt = APP_COPY[language].toasts;
     await signOut(auth);
     setAuthModalOpen(false);
-    showToast('Keluar dari akun Google', 'Kembali ke mode pratinjau lokal', 'sage');
-  }, [showToast]);
+    showToast(tt.signedOut, tt.signedOutSub, 'sage');
+  }, [language, showToast]);
 
   const logoutToDemo = useCallback(async () => {
+    const tt = APP_COPY[language].toasts;
     if (firebaseUser) {
       await signOut(auth);
     }
     setStoredToken(null);
     await loadLocalBackend();
-    showToast('Kembali ke akun demo Nadia Putri', undefined, 'sage');
-  }, [firebaseUser, loadLocalBackend, showToast]);
+    showToast(tt.backToDemo, undefined, 'sage');
+  }, [firebaseUser, language, loadLocalBackend, showToast]);
 
   // --- UNIFIED MUTATIONS ---
   const createFolder = useCallback(
     async (name: string, color: string) => {
+      const tt = APP_COPY[language].toasts;
       if (firebaseUser && user) {
         const reward = await fsCreateFolder(
           firebaseUser.uid,
@@ -484,8 +778,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           quests,
           completedFilesCount
         );
-        if (reward) triggerReward(reward, 'Folder Baru & Misi Tuntas!');
-        else showToast('Folder mata kuliah ditambahkan', name, 'sage');
+        if (reward) triggerReward(reward, tt.folderAndQuest);
+        else showToast(tt.folderAdded, name, 'sage');
         return;
       }
 
@@ -503,7 +797,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             completedCount: 0,
           },
         ]);
-        showToast('Folder dibuat (Mode Pratinjau)', 'Masuk Google untuk simpan ke Cloud Firestore', 'sage');
+        showToast(tt.folderPreview, tt.folderPreviewSub, 'sage');
         return;
       }
 
@@ -516,31 +810,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ name, color }),
       });
       if (res.user) setUser(res.user);
-      if (res.reward) triggerReward(res.reward, 'Folder Baru & Misi Tuntas!');
-      else showToast('Folder mata kuliah ditambahkan', res.folder.name, 'sage');
+      if (res.reward) triggerReward(res.reward, tt.folderAndQuest);
+      else showToast(tt.folderAdded, res.folder.name, 'sage');
       await loadLocalBackend();
     },
-    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, language, triggerReward, showToast, loadLocalBackend]
   );
 
   const deleteFolder = useCallback(
     async (folder: FolderItem) => {
+      const tt = APP_COPY[language].toasts;
       if (firebaseUser) {
         await fsDeleteFolder(firebaseUser.uid, folder.id);
-        showToast(`Folder "${folder.name}" dihapus`, undefined, 'sage');
+        showToast(tt.folderDeleted(folder.name), undefined, 'sage');
         return;
       }
       if (!localBackendAvailable) {
         setRawFolders((prev) => prev.filter((f) => f.id !== folder.id));
         setRawFiles((prev) => prev.map((f) => (f.folderId === folder.id ? { ...f, folderId: null } : f)));
-        showToast(`Folder "${folder.name}" dihapus`, undefined, 'sage');
+        showToast(tt.folderDeleted(folder.name), undefined, 'sage');
         return;
       }
       await apiRequest(`/api/folders/${folder.id}`, { method: 'DELETE' });
-      showToast(`Folder "${folder.name}" dihapus`, undefined, 'sage');
+      showToast(tt.folderDeleted(folder.name), undefined, 'sage');
       await loadLocalBackend();
     },
-    [firebaseUser, localBackendAvailable, showToast, loadLocalBackend]
+    [firebaseUser, localBackendAvailable, language, showToast, loadLocalBackend]
   );
 
   const uploadStudyFile = useCallback(
@@ -639,8 +934,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        if (reward) triggerReward(reward, 'Unggahan Berhasil & Misi Tuntas!');
-        else showToast('Materi berhasil diunggah & siap dibuka', finalTitle, 'sage');
+        const tt = APP_COPY[language].toasts;
+        if (reward) triggerReward(reward, tt.uploadAndQuest);
+        else showToast(tt.uploadReady, finalTitle, 'sage');
         return {
           id: fileId,
           title: finalTitle,
@@ -658,6 +954,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!localBackendAvailable && user) {
+        const tt = APP_COPY[language].toasts;
         const meta = await buildClientFallbackMeta();
         const now = new Date().toISOString();
         const previewId = makeFsId('file');
@@ -677,10 +974,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           updatedAt: now,
         };
         setRawFiles((prev) => [previewFile, ...prev]);
-        showToast('Materi siap dibuka (Pratinjau)', 'Masuk Google untuk sinkron antar perangkat via Firebase', 'sage');
+        showToast(tt.uploadPreview, tt.uploadPreviewSub, 'sage');
         return previewFile;
       }
 
+      const tt = APP_COPY[language].toasts;
       const fd = new FormData();
       fd.append('file', file);
       fd.append('title', title?.trim() || file.name.replace(/\.[^/.]+$/, ''));
@@ -692,17 +990,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }>('/api/files/upload', { method: 'POST', body: fd });
       await saveFileBlobToIdb(res.file.id, fileBuffer, mimeType, file.name);
       setUser(res.user);
-      if (res.reward) triggerReward(res.reward, 'Unggahan Berhasil & Misi Tuntas!');
-      else showToast('Materi berhasil diunggah', res.file.title, 'sage');
+      if (res.reward) triggerReward(res.reward, tt.uploadAndQuest);
+      else showToast(tt.uploadSuccess, res.file.title, 'sage');
       await loadLocalBackend();
       return res.file;
     },
-    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, language, triggerReward, showToast, loadLocalBackend]
   );
 
   const createQuickNote = useCallback(
     async (title: string, content: string, folderId?: string | null): Promise<StudyFile | null> => {
-      const bodyText = content.trim() || `# ${title.trim()}\n\n## Poin Penting\n- `;
+      const tt = APP_COPY[language].toasts;
+      const bodyText =
+        content.trim() ||
+        (language === 'en' ? `# ${title.trim()}\n\n## Key Takeaways\n- ` : `# ${title.trim()}\n\n## Poin Penting\n- `);
       if (firebaseUser && user) {
         const { fileId, reward } = await fsCreateFileRecord(
           firebaseUser.uid,
@@ -720,8 +1021,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           quests,
           completedFilesCount
         );
-        if (reward) triggerReward(reward, 'Catatan Baru & Misi Tuntas!');
-        else showToast('Catatan disimpan di Firestore!', undefined, 'sage');
+        if (reward) triggerReward(reward, tt.noteAndQuest);
+        else showToast(tt.noteSavedCloud, undefined, 'sage');
         return {
           id: fileId,
           title,
@@ -755,7 +1056,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           updatedAt: now,
         };
         setRawFiles((prev) => [previewNote, ...prev]);
-        showToast('Catatan dibuat (Pratinjau)', 'Masuk Google untuk menyimpan ke Firebase', 'sage');
+        showToast(tt.notePreview, tt.uploadPreviewSub, 'sage');
         return previewNote;
       }
 
@@ -768,38 +1069,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ title, content: bodyText, folderId: folderId || null }),
       });
       setUser(res.user);
-      if (res.reward) triggerReward(res.reward, 'Catatan Baru & Misi Tuntas!');
-      else showToast('Catatan baru dibuat!', undefined, 'sage');
+      if (res.reward) triggerReward(res.reward, tt.noteAndQuest);
+      else showToast(tt.noteSaved, undefined, 'sage');
       await loadLocalBackend();
       return res.file;
     },
-    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, language, triggerReward, showToast, loadLocalBackend]
   );
 
   const moveFileFolder = useCallback(
     async (fileId: string, folderId: string | null) => {
+      const tt = APP_COPY[language].toasts;
       if (firebaseUser) {
         await fsMoveFileFolder(firebaseUser.uid, fileId, folderId);
-        showToast('File dipindahkan ke folder baru', undefined, 'sage');
+        showToast(tt.fileMoved, undefined, 'sage');
         return;
       }
       if (!localBackendAvailable) {
         setRawFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, folderId } : f)));
-        showToast('File dipindahkan (Pratinjau)', undefined, 'sage');
+        showToast(tt.fileMovedPreview, undefined, 'sage');
         return;
       }
       await apiRequest(`/api/files/${fileId}/folder`, {
         method: 'PATCH',
         body: JSON.stringify({ folderId }),
       });
-      showToast('File dipindahkan ke folder baru', undefined, 'sage');
+      showToast(tt.fileMoved, undefined, 'sage');
       await loadLocalBackend();
     },
-    [firebaseUser, localBackendAvailable, showToast, loadLocalBackend]
+    [firebaseUser, localBackendAvailable, language, showToast, loadLocalBackend]
   );
 
   const toggleFileComplete = useCallback(
     async (file: StudyFile): Promise<StudyFile | null> => {
+      const tt = APP_COPY[language].toasts;
       const nextStatus: FileStatus = file.status === 'COMPLETED' ? 'IN_PROGRESS' : 'COMPLETED';
       if (firebaseUser && user) {
         const reward = await fsUpdateFileStatus(
@@ -810,8 +1113,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           quests,
           completedFilesCount
         );
-        if (reward) triggerReward(reward, `"${file.title}" Selesai!`);
-        else showToast('Status materi diperbarui', `${file.title} → Sedang diproses`, 'sage');
+        if (reward) triggerReward(reward, tt.fileDoneTitle(file.title));
+        else showToast(tt.fileStatusUpdated, tt.fileStatusProcessing(file.title), 'sage');
         return { ...file, status: nextStatus };
       }
 
@@ -833,10 +1136,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               newLevel: calcLevel(newXp).level,
               completedQuests: [],
             },
-            `"${file.title}" Selesai (Pratinjau)!`
+            tt.fileDonePreview(file.title)
           );
         } else {
-          showToast('Status materi diperbarui', `${file.title} → Sedang diproses`, 'sage');
+          showToast(tt.fileStatusUpdated, tt.fileStatusProcessing(file.title), 'sage');
         }
         return { ...file, status: nextStatus };
       }
@@ -850,16 +1153,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ status: nextStatus }),
       });
       setUser(res.user);
-      if (res.reward) triggerReward(res.reward, `"${file.title}" Selesai!`);
-      else showToast('Status materi diperbarui', `${file.title} → Sedang diproses`, 'sage');
+      if (res.reward) triggerReward(res.reward, tt.fileDoneTitle(file.title));
+      else showToast(tt.fileStatusUpdated, tt.fileStatusProcessing(file.title), 'sage');
       await loadLocalBackend();
       return res.file;
     },
-    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, language, triggerReward, showToast, loadLocalBackend]
   );
 
   const saveFileNotes = useCallback(
     async (file: StudyFile, notes: string): Promise<{ status: FileStatus }> => {
+      const tt = APP_COPY[language].toasts;
       if (firebaseUser && user) {
         const { status, reward } = await fsSaveFileNotes(
           firebaseUser.uid,
@@ -869,7 +1173,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           quests,
           completedFilesCount
         );
-        if (reward) triggerReward(reward, 'Catatan Tersimpan & Misi Selesai!');
+        if (reward) triggerReward(reward, tt.notesSavedQuest);
         return { status };
       }
 
@@ -900,34 +1204,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ notes }),
       });
       setUser(res.user);
-      if (res.reward) triggerReward(res.reward, 'Catatan Tersimpan & Misi Selesai!');
+      if (res.reward) triggerReward(res.reward, tt.notesSavedQuest);
       return { status: res.status };
     },
-    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, language, triggerReward]
   );
 
   const deleteStudyFile = useCallback(
     async (file: StudyFile) => {
+      const tt = APP_COPY[language].toasts;
       await deleteFileBlobFromIdb(file.id);
       if (firebaseUser) {
         await fsDeleteFile(firebaseUser.uid, file.id);
-        showToast(`"${file.title}" dihapus dari Drive`, undefined, 'sage');
+        showToast(tt.fileDeletedDrive(file.title), undefined, 'sage');
         return;
       }
       if (!localBackendAvailable) {
         setRawFiles((prev) => prev.filter((f) => f.id !== file.id));
-        showToast(`"${file.title}" dihapus dari pratinjau`, undefined, 'sage');
+        showToast(tt.fileDeletedPreview(file.title), undefined, 'sage');
         return;
       }
       await apiRequest(`/api/files/${file.id}`, { method: 'DELETE' });
-      showToast(`"${file.title}" dihapus dari Drive`, undefined, 'sage');
+      showToast(tt.fileDeletedDrive(file.title), undefined, 'sage');
       await loadLocalBackend();
     },
-    [firebaseUser, localBackendAvailable, showToast, loadLocalBackend]
+    [firebaseUser, localBackendAvailable, language, showToast, loadLocalBackend]
   );
 
   const triggerMission = useCallback(
     async (questKey: 'daily_checkin' | 'focus_sprint') => {
+      const tt = APP_COPY[language].toasts;
       if (firebaseUser && user) {
         const reward = await fsTriggerQuest(
           firebaseUser.uid,
@@ -938,7 +1244,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
         triggerReward(
           reward,
-          questKey === 'daily_checkin' ? 'Bonus Kehadiran Diklaim!' : 'Sesi Fokus Tuntas!'
+          questKey === 'daily_checkin' ? tt.questCheckin : tt.questFocus
         );
         return;
       }
@@ -946,7 +1252,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!localBackendAvailable && user) {
         const target = quests.find((q) => q.questKey === questKey);
         if (!target || target.isCompleted) {
-          throw new Error('Misi ini sudah dituntaskan hari ini.');
+          throw new Error(tt.questAlreadyDone);
         }
         const newXp = user.xp + target.xpReward;
         const newCoins = user.coins + target.coinReward;
@@ -966,7 +1272,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             newLevel: calcLevel(newXp).level,
             completedQuests: [{ title: target.title, xpReward: target.xpReward, coinReward: target.coinReward }],
           },
-          questKey === 'daily_checkin' ? 'Bonus Kehadiran Diklaim!' : 'Sesi Fokus Tuntas!'
+          questKey === 'daily_checkin' ? tt.questCheckin : tt.questFocus
         );
         return;
       }
@@ -978,18 +1284,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setUser(res.user);
       triggerReward(
         res.reward,
-        questKey === 'daily_checkin' ? 'Bonus Kehadiran Diklaim!' : 'Sesi Fokus Tuntas!'
+        questKey === 'daily_checkin' ? tt.questCheckin : tt.questFocus
       );
       await loadLocalBackend();
     },
-    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, language, triggerReward, loadLocalBackend]
   );
 
   const buyShopItem = useCallback(
     async (item: ShopItemData) => {
+      const tt = APP_COPY[language].toasts;
+      const localizedName = localizeShopItem(item.slug, item.name, item.description, language).name;
       if (firebaseUser && user) {
         const catalogItem = SHOP_CATALOG.find((c) => c.id === item.id);
-        if (!catalogItem) throw new Error('Item tidak ditemukan.');
+        if (!catalogItem) throw new Error(tt.itemNotFound);
         const reward = await fsBuyShopItem(
           firebaseUser.uid,
           catalogItem,
@@ -997,14 +1305,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           quests,
           completedFilesCount
         );
-        if (reward) triggerReward(reward, `Berhasil membeli ${item.name}!`);
-        else showToast(`Berhasil membeli ${item.name}!`, 'Langsung terpasang pada Frogy', 'pink');
+        if (reward) triggerReward(reward, tt.boughtTitle(localizedName));
+        else {
+          showToast(
+            tt.boughtTitle(localizedName),
+            item.category === 'Utility' ? tt.boughtFreezeSub : tt.boughtSubFrogy,
+            'pink'
+          );
+        }
         return;
       }
 
       if (!localBackendAvailable && user) {
         if (user.coins < item.price) {
-          throw new Error(`Koin belum cukup. Butuh ${item.price - user.coins} koin lagi.`);
+          throw new Error(tt.notEnoughCoins(item.price - user.coins));
+        }
+        if (item.category === 'Utility') {
+          const currentFreezes = user.streakFreezes ?? 0;
+          if (currentFreezes >= 5) {
+            throw new Error(APP_COPY[language].shop.freezeMaxReached);
+          }
+          setUser({
+            ...user,
+            coins: user.coins - item.price,
+            streakFreezes: currentFreezes + 1,
+          });
+          showToast(tt.boughtPreviewTitle(localizedName), tt.boughtFreezeSub, 'pink');
+          return;
         }
         const slotField =
           item.category === 'Hat'
@@ -1024,7 +1351,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 : s
           )
         );
-        showToast(`Berhasil membeli ${item.name} (Pratinjau)!`, 'Masuk Google untuk simpan ke Firebase', 'pink');
+        showToast(tt.boughtPreviewTitle(localizedName), tt.uploadPreviewSub, 'pink');
         return;
       }
 
@@ -1036,15 +1363,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       );
       setUser(res.user);
-      if (res.reward) triggerReward(res.reward, `Berhasil membeli ${item.name}!`);
-      else showToast(`Berhasil membeli ${item.name}!`, 'Langsung terpasang pada maskotmu', 'pink');
+      if (res.reward) triggerReward(res.reward, tt.boughtTitle(localizedName));
+      else {
+        showToast(
+          tt.boughtTitle(localizedName),
+          item.category === 'Utility' ? tt.boughtFreezeSub : tt.boughtSubMascot,
+          'pink'
+        );
+      }
       await loadLocalBackend();
     },
-    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, language, triggerReward, showToast, loadLocalBackend]
   );
 
   const equipShopItem = useCallback(
     async (item: ShopItemData | null, unequipCategory: ShopCategory | null = null) => {
+      const tt = APP_COPY[language].toasts;
+      const localizedName = item
+        ? localizeShopItem(item.slug, item.name, item.description, language).name
+        : '';
       if (firebaseUser && user) {
         const reward = await fsEquipShopItem(
           firebaseUser.uid,
@@ -1054,10 +1391,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           quests,
           completedFilesCount
         );
-        if (reward) triggerReward(reward, `${item?.name} dipasang!`);
+        if (reward) triggerReward(reward, tt.equippedTitle(localizedName));
         else if (item) {
           showToast(
-            item.equipped ? `${item.name} dilepas` : `${item.name} dipasang!`,
+            item.equipped ? tt.unequippedTitle(localizedName) : tt.equippedTitle(localizedName),
             undefined,
             'sage'
           );
@@ -1102,17 +1439,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       );
       setUser(res.user);
-      if (res.reward) triggerReward(res.reward, `${item?.name} dipasang!`);
+      if (res.reward) triggerReward(res.reward, tt.equippedTitle(localizedName));
       else if (item) {
         showToast(
-          item.equipped ? `${item.name} dilepas` : `${item.name} dipasang!`,
+          item.equipped ? tt.unequippedTitle(localizedName) : tt.equippedTitle(localizedName),
           undefined,
           'sage'
         );
       }
       await loadLocalBackend();
     },
-    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
+    [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, language, triggerReward, showToast, loadLocalBackend]
   );
 
   const updateTownPresence = useCallback(
@@ -1186,10 +1523,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const cheerTownBuddy = useCallback(
     async (targetUid: string) => {
+      const tt = APP_COPY[language].toasts;
       if (firebaseUser) {
         if (targetUid === firebaseUser.uid) return;
         await fsCheerTownBuddy(targetUid);
-        showToast('Semangat terkirim!', 'Frogy temanmu menerima dukunganmu', 'pink');
+        showToast(tt.cheerSent, tt.cheerSentSub, 'pink');
         return;
       }
       if (!localBackendAvailable) {
@@ -1199,10 +1537,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       await apiRequest(`/api/lobby/presence/${targetUid}/cheer`, { method: 'POST' });
-      showToast('Semangat terkirim!', undefined, 'pink');
+      showToast(tt.cheerSent, undefined, 'pink');
       await loadLocalBackend();
     },
-    [firebaseUser, localBackendAvailable, showToast, loadLocalBackend]
+    [firebaseUser, localBackendAvailable, language, showToast, loadLocalBackend]
   );
 
   const awardArenaReward = useCallback(
@@ -1254,6 +1592,353 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser, user, completedFilesCount, localBackendAvailable, triggerReward, loadLocalBackend]
   );
 
+  // --- PHASE 4 ACTIONS ---
+
+  const updateCampusProfile = useCallback(
+    async (campus: string | null, classGroup: string | null) => {
+      const cleanCampus = campus && campus.trim() ? campus.trim().slice(0, 80) : null;
+      const cleanClass = classGroup && classGroup.trim() ? classGroup.trim().slice(0, 60) : null;
+      if (firebaseUser && user) {
+        await fsUpdateCampusProfile(firebaseUser.uid, user, cleanCampus, cleanClass, completedFilesCount);
+        return;
+      }
+      if (user) {
+        const nextUser: UserProfile = { ...user, campus: cleanCampus, classGroup: cleanClass };
+        setUser(nextUser);
+        setLeaderboard((prev) =>
+          prev.map((e) =>
+            e.isCurrentUser || e.id === user.id
+              ? { ...e, campus: cleanCampus, classGroup: cleanClass }
+              : e
+          )
+        );
+        try {
+          const prevSaved = JSON.parse(localStorage.getItem(PREVIEW_PROFILE_KEY) || '{}');
+          localStorage.setItem(
+            PREVIEW_PROFILE_KEY,
+            JSON.stringify({ ...prevSaved, campus: cleanCampus, classGroup: cleanClass })
+          );
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [firebaseUser, user, completedFilesCount]
+  );
+
+  const logFocusMinutes = useCallback(
+    async (minutes: number, subjectName = 'Umum') => {
+      const safeMins = Math.max(1, Math.min(240, Math.round(minutes)));
+      const safeSub = (subjectName || 'Umum').trim().slice(0, 60) || 'Umum';
+      if (firebaseUser && user) {
+        await fsLogStudyMinutes(
+          firebaseUser.uid,
+          user,
+          safeMins,
+          safeSub,
+          completedFilesCount,
+          studyLogs
+        );
+        return;
+      }
+      if (user) {
+        const today = getTodayStr();
+        setStudyLogs((prev) => {
+          const existing = prev.find((l) => l.date === today);
+          let nextList: StudyLogEntry[];
+          if (existing) {
+            nextList = prev.map((l) =>
+              l.date === today
+                ? {
+                    ...l,
+                    minutes: l.minutes + safeMins,
+                    sessions: l.sessions + 1,
+                    subjectBreakdown: {
+                      ...l.subjectBreakdown,
+                      [safeSub]: (l.subjectBreakdown[safeSub] || 0) + safeMins,
+                    },
+                    updatedAt: new Date().toISOString(),
+                  }
+                : l
+            );
+          } else {
+            nextList = [
+              ...prev,
+              {
+                id: today,
+                userId: user.id,
+                date: today,
+                minutes: safeMins,
+                sessions: 1,
+                subjectBreakdown: { [safeSub]: safeMins },
+                updatedAt: new Date().toISOString(),
+              },
+            ];
+          }
+          try {
+            localStorage.setItem(PREVIEW_LOGS_KEY, JSON.stringify(nextList));
+          } catch {
+            // ignore
+          }
+          return nextList;
+        });
+        setUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                totalFocusMinutes: (prev.totalFocusMinutes ?? 0) + safeMins,
+                longestStreak: Math.max(prev.longestStreak ?? prev.streakCount, prev.streakCount),
+              }
+            : prev
+        );
+      }
+    },
+    [firebaseUser, user, completedFilesCount, studyLogs]
+  );
+
+  const ensureReferralCode = useCallback(async (): Promise<string> => {
+    if (!user) return 'FRG-FROG01';
+    if (user.referralCode) return user.referralCode;
+    if (firebaseUser) {
+      return fsEnsureReferralCode(firebaseUser.uid, user);
+    }
+    const localCode = `FRG-${user.id.slice(-5).toUpperCase().replace(/[^A-Z0-9]/g, 'X')}1`;
+    setUser((prev) => (prev ? { ...prev, referralCode: localCode } : prev));
+    return localCode;
+  }, [firebaseUser, user]);
+
+  const applyReferralCode = useCallback(
+    async (rawCode: string) => {
+      if (!user) return;
+      if (firebaseUser) {
+        await fsApplyReferralCode(firebaseUser.uid, user, rawCode, completedFilesCount);
+        try {
+          localStorage.removeItem('frogystudy_pending_ref');
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      const code = rawCode.trim().toUpperCase();
+      if (!code || code.length < 4) {
+        throw new Error(language === 'en' ? 'Invalid referral code format.' : 'Format kode referral tidak valid.');
+      }
+      if (code === (user.referralCode || '').toUpperCase()) {
+        throw new Error(
+          language === 'en'
+            ? 'You cannot use your own referral code.'
+            : 'Tidak dapat memakai kode referral milikmu sendiri.'
+        );
+      }
+      if (user.referredBy) {
+        throw new Error(
+          language === 'en'
+            ? 'Referral code already claimed on this account.'
+            : 'Akunmu sudah pernah mengklaim kode referral.'
+        );
+      }
+      setUser({
+        ...user,
+        coins: user.coins + 150,
+        streakFreezes: Math.min(5, (user.streakFreezes ?? 0) + 1),
+        referredBy: code,
+      });
+      try {
+        const prevSaved = JSON.parse(localStorage.getItem(PREVIEW_PROFILE_KEY) || '{}');
+        localStorage.setItem(PREVIEW_PROFILE_KEY, JSON.stringify({ ...prevSaved, referredBy: code }));
+        localStorage.removeItem('frogystudy_pending_ref');
+      } catch {
+        // ignore
+      }
+    },
+    [firebaseUser, user, completedFilesCount, language]
+  );
+
+  const addReminder = useCallback(
+    async (input: { title: string; courseShortname: string; dueDate: string; notes?: string }) => {
+      if (firebaseUser) {
+        await fsCreateReminder(firebaseUser.uid, input);
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const item: CalendarReminderItem = {
+        id: makeFsId('rem'),
+        userId: user?.id || 'demo_preview',
+        title: input.title.trim().slice(0, 140),
+        courseShortname: input.courseShortname.trim().slice(0, 40),
+        dueDate: input.dueDate,
+        isCompleted: false,
+        notes: input.notes || '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      setReminders((prev) => {
+        const next = [...prev, item].sort(
+          (a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()
+        );
+        try {
+          localStorage.setItem(PREVIEW_REMINDERS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    [firebaseUser, user]
+  );
+
+  const toggleReminder = useCallback(
+    async (reminderId: string, nextCompleted: boolean) => {
+      if (firebaseUser) {
+        await fsToggleReminder(firebaseUser.uid, reminderId, nextCompleted);
+        return;
+      }
+      setReminders((prev) => {
+        const next = prev.map((r) =>
+          r.id === reminderId
+            ? { ...r, isCompleted: nextCompleted, updatedAt: new Date().toISOString() }
+            : r
+        );
+        try {
+          localStorage.setItem(PREVIEW_REMINDERS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    [firebaseUser]
+  );
+
+  const deleteReminder = useCallback(
+    async (reminderId: string) => {
+      if (firebaseUser) {
+        await fsDeleteReminder(firebaseUser.uid, reminderId);
+        return;
+      }
+      setReminders((prev) => {
+        const next = prev.filter((r) => r.id !== reminderId);
+        try {
+          localStorage.setItem(PREVIEW_REMINDERS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    [firebaseUser]
+  );
+
+  const createStudyRoom = useCallback(
+    async (input: { name: string; subject: string; focusMinutes: number }): Promise<StudyRoom> => {
+      if (firebaseUser && user) {
+        return fsCreateStudyRoom(firebaseUser.uid, user, input);
+      }
+      const nowIso = new Date().toISOString();
+      const previewRoom: StudyRoom = {
+        id: makeFsId('room'),
+        inviteCode: generateInviteCode(),
+        name: input.name.trim(),
+        subject: input.subject.trim(),
+        hostUid: user?.id || 'demo_preview',
+        hostName: user?.name || 'Nadia Putri',
+        focusMinutes: input.focusMinutes,
+        isRunning: false,
+        timerEndsAt: null,
+        isActive: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      setStudyRooms((prev) => [previewRoom, ...prev]);
+      return previewRoom;
+    },
+    [firebaseUser, user]
+  );
+
+  const joinStudyRoomByCode = useCallback(
+    async (inviteCode: string): Promise<StudyRoom | null> => {
+      if (firebaseUser && user) {
+        return fsJoinStudyRoomByCode(firebaseUser.uid, user, inviteCode);
+      }
+      const norm = inviteCode.trim().toUpperCase();
+      return studyRooms.find((r) => r.inviteCode.toUpperCase() === norm && r.isActive) || null;
+    },
+    [firebaseUser, user, studyRooms]
+  );
+
+  const joinStudyRoomById = useCallback(
+    async (roomId: string, statusText = '') => {
+      if (firebaseUser && user) {
+        await fsJoinStudyRoomById(firebaseUser.uid, user, roomId, statusText);
+      }
+    },
+    [firebaseUser, user]
+  );
+
+  const leaveStudyRoom = useCallback(
+    async (roomId: string) => {
+      if (firebaseUser) {
+        await fsLeaveStudyRoom(firebaseUser.uid, roomId);
+      }
+    },
+    [firebaseUser]
+  );
+
+  const closeStudyRoom = useCallback(
+    async (roomId: string) => {
+      if (firebaseUser) {
+        await fsCloseStudyRoom(roomId);
+        return;
+      }
+      setStudyRooms((prev) => prev.filter((r) => r.id !== roomId));
+    },
+    [firebaseUser]
+  );
+
+  const updateRoomTimer = useCallback(
+    async (
+      roomId: string,
+      input: { focusMinutes: number; isRunning: boolean; timerEndsAt: string | null }
+    ) => {
+      if (firebaseUser) {
+        await fsUpdateRoomTimer(roomId, input);
+        return;
+      }
+      setStudyRooms((prev) =>
+        prev.map((r) =>
+          r.id === roomId
+            ? {
+                ...r,
+                focusMinutes: input.focusMinutes,
+                isRunning: input.isRunning,
+                timerEndsAt: input.timerEndsAt,
+                updatedAt: new Date().toISOString(),
+              }
+            : r
+        )
+      );
+    },
+    [firebaseUser]
+  );
+
+  const updateRoomParticipantStatus = useCallback(
+    async (roomId: string, statusText: string, isFocusing: boolean) => {
+      if (firebaseUser && user) {
+        await fsUpdateParticipantStatus(firebaseUser.uid, user, roomId, statusText, isFocusing);
+      }
+    },
+    [firebaseUser, user]
+  );
+
+  const sendRoomMessage = useCallback(
+    async (roomId: string, text: string, kind: 'chat' | 'cheer' | 'timer' = 'chat') => {
+      if (firebaseUser && user) {
+        await fsSendRoomMessage(firebaseUser.uid, user.name, roomId, text, kind);
+      }
+    },
+    [firebaseUser, user]
+  );
+
   return (
     <AppContext.Provider
       value={{
@@ -1264,6 +1949,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         shopItems,
         leaderboard,
         townPresence,
+        studyLogs,
+        reminders,
+        referralClaims,
+        studyRooms,
         loadingUser,
         authReady,
         isFirebaseMode,
@@ -1271,10 +1960,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         firebaseUser,
         theme,
         toggleTheme,
+        language,
+        setLanguage,
+        toggleLanguage,
         refreshAll,
         setUser,
         syncTick,
         triggerReward,
+        celebrationEvent,
+        triggerCelebration,
+        dismissCelebration,
         showToast,
         toast,
         dismissToast,
@@ -1302,6 +1997,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         leaveTownPresence,
         cheerTownBuddy,
         awardArenaReward,
+        updateCampusProfile,
+        logFocusMinutes,
+        ensureReferralCode,
+        applyReferralCode,
+        addReminder,
+        toggleReminder,
+        deleteReminder,
+        createStudyRoom,
+        joinStudyRoomByCode,
+        joinStudyRoomById,
+        leaveStudyRoom,
+        closeStudyRoom,
+        updateRoomTimer,
+        updateRoomParticipantStatus,
+        sendRoomMessage,
       }}
     >
       {children}

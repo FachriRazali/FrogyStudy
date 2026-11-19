@@ -19,19 +19,17 @@ import {
   Cloud,
   Compass,
   Headphones,
+  Shield,
+  BarChart3,
+  CalendarClock,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { formatRelativeDate } from '../lib/api';
+import { APP_COPY, AppLanguage, localizeQuestTitle } from '../lib/i18n';
 import { useApp } from '../context/AppContext';
 import { FrogyMood, StudyFile } from '../types';
 import { FrogyMascot } from '../components/FrogyMascot';
-
-const FROGY_TIPS = [
-  'Coba teknik Fokus Sprint 15 menit bersama maskotmu untuk menuntaskan 1 sub-bab materi tanpa distraksi.',
-  'Menulis ringkasan dengan kata-katamu sendiri di Mode Viewer membantu ingatan bertahan jauh lebih lama.',
-  'Buka menu Misi di navbar atas untuk mengklaim bonus kehadiran harian dan melihat daftar misi berhadiah XP & Koin!',
-  'Koin hasil belajarmu bisa ditukar berbagai maskot hewan lucu, topi wisuda, dan latar taman sakura di Frogy Shop.',
-];
+import { OnboardingTour } from '../components/OnboardingTour';
 
 const FOLDER_TINTS = [
   { bg: 'bg-white dark:bg-[#172a45]', border: 'border-[#c5d6ec] dark:border-[#233554]', accent: '#64ffda' },
@@ -56,12 +54,13 @@ function getTypeAccent(fileType: string) {
   }
 }
 
-function StatusLabel({ status }: { status: StudyFile['status'] }) {
+function StatusLabel({ status, language }: { status: StudyFile['status']; language: AppLanguage }) {
+  const t = APP_COPY[language].dashboard;
   if (status === 'COMPLETED') {
     return (
       <span className="inline-flex items-center gap-1 text-xs font-medium text-[#0f766e] dark:text-[#64ffda]">
         <CheckCircle2 className="w-3.5 h-3.5" />
-        <span>Selesai</span>
+        <span>{t.statusCompleted}</span>
       </span>
     );
   }
@@ -69,14 +68,14 @@ function StatusLabel({ status }: { status: StudyFile['status'] }) {
     return (
       <span className="inline-flex items-center gap-1 text-xs font-medium text-[#b45309] dark:text-[#fbbf24]">
         <Clock className="w-3.5 h-3.5" />
-        <span>Diproses</span>
+        <span>{t.statusInProgress}</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 text-xs font-medium text-[#4a6285] dark:text-[#8892b0]">
+    <span className="inline-flex items-center gap-1 text-xs font-medium text-[#4a6285] dark:text-[#a8b2d1]">
       <Circle className="w-3.5 h-3.5" />
-      <span>Belum dibaca</span>
+      <span>{t.statusUnread}</span>
     </span>
   );
 }
@@ -89,13 +88,18 @@ export function DashboardPage() {
     files,
     loadingUser,
     isFirebaseMode,
+    language,
     setAuthModalOpen,
     setUploadModalOpen,
     setMissionDrawerOpen,
     showToast,
     toggleFileComplete,
     triggerMission,
+    logFocusMinutes,
   } = useApp();
+
+  const t = APP_COPY[language].dashboard;
+  const navT = APP_COPY[language].nav;
 
   const [completingId, setCompletingId] = useState<string | null>(null);
   const [tipIndex, setTipIndex] = useState<number | null>(null);
@@ -129,6 +133,18 @@ export function DashboardPage() {
     return () => window.clearInterval(id);
   }, [timerRunning]);
 
+  const defaultFocusSubject = useMemo(() => {
+    const firstActive = files.find((f) => f.status !== 'COMPLETED') || files[0];
+    return firstActive?.folderName || 'Umum';
+  }, [files]);
+
+  useEffect(() => {
+    if (timerRunning && secondsLeft === 0) {
+      setTimerRunning(false);
+      void logFocusMinutes(presetMinutes, defaultFocusSubject);
+    }
+  }, [timerRunning, secondsLeft, presetMinutes, defaultFocusSubject, logFocusMinutes]);
+
   const handleSelectPreset = (mins: number) => {
     setTimerRunning(false);
     setPresetMinutes(mins);
@@ -138,11 +154,12 @@ export function DashboardPage() {
   const handleCompleteFocusSprint = async () => {
     setClaimingFocus(true);
     try {
+      await logFocusMinutes(presetMinutes, defaultFocusSubject);
       await triggerMission('focus_sprint');
       setTimerRunning(false);
       setSecondsLeft(presetMinutes * 60);
     } catch (err: any) {
-      showToast('Sesi fokus sudah diklaim hari ini', err.message, 'sage');
+      showToast(t.focusClaimedTitle, err.message, 'sage');
     } finally {
       setClaimingFocus(false);
     }
@@ -154,7 +171,7 @@ export function DashboardPage() {
     try {
       await toggleFileComplete(file);
     } catch (err: any) {
-      showToast('Gagal memperbarui status', err.message, 'error');
+      showToast(t.statusErrTitle, err.message, 'error');
     } finally {
       setCompletingId(null);
     }
@@ -172,16 +189,16 @@ export function DashboardPage() {
 
     const todayStr = new Date().toISOString().slice(0, 10);
     let frogyMood: FrogyMood = 'happy';
-    let frogyMessage = 'Yuk lanjutkan 1 materi hari ini agar streak belajarmu terus menyala!';
+    let frogyMessage: string = t.frogyMsgDefault;
     if (goalPercent >= 100) {
       frogyMood = 'celebrating';
-      frogyMessage = 'Luar biasa! Target belajar hari ini sudah tuntas. Maskotmu bangga padamu!';
+      frogyMessage = t.frogyMsgDone;
     } else if (user && user.lastActiveDate !== todayStr && user.streakCount > 0) {
       frogyMood = 'reminder';
-      frogyMessage = `Streak ${user.streakCount} harimu menunggu! Selesaikan 1 materi hari ini agar tidak padam.`;
+      frogyMessage = t.frogyMsgStreak(user.streakCount);
     } else if (inProgressFiles > 0) {
       frogyMood = 'studying';
-      frogyMessage = 'Kamu punya materi yang sedang dipelajari. Buka Mode Viewer atau selesaikan sekarang!';
+      frogyMessage = t.frogyMsgInProgress;
     }
 
     return {
@@ -196,7 +213,7 @@ export function DashboardPage() {
       frogyMood,
       frogyMessage,
     };
-  }, [quests, files, folders, user]);
+  }, [quests, files, folders, user, t]);
 
   if (loadingUser || !user) {
     return (
@@ -218,21 +235,22 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      {/* Interactive New-User Walkthrough */}
+      <OnboardingTour />
+
       {/* Subtle Non-Blocking Firebase Sync Prompt when in Preview Mode */}
       {!isFirebaseMode && (
         <div className="rounded-2xl border border-[#b9cde8] dark:border-[#233554] bg-white dark:bg-[#172a45] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#0a192f] dark:text-[#e6f1ff]">
             <Cloud className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda] shrink-0" />
-            <span>
-              Masuk dengan Google agar seluruh materi, catatan, XP, dan koin tersimpan permanen di Cloud Firestore.
-            </span>
+            <span>{t.firebaseBanner}</span>
           </div>
           <button
             type="button"
             onClick={() => setAuthModalOpen(true)}
             className="px-3.5 py-1.5 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] hover:opacity-90 text-xs font-semibold whitespace-nowrap self-start sm:self-center cursor-pointer"
           >
-            Hubungkan Google Firebase
+            {t.connectGoogleBtn}
           </button>
         </div>
       )}
@@ -262,24 +280,24 @@ export function DashboardPage() {
                 size="lg"
                 interactive
                 onClick={() =>
-                  setTipIndex((prev) => (prev === null ? 0 : (prev + 1) % FROGY_TIPS.length))
+                  setTipIndex((prev) => (prev === null ? 0 : (prev + 1) % t.tips.length))
                 }
               />
             </div>
 
             <div className="flex-1 min-w-0">
               <p className="text-xs font-semibold text-[#0f766e] dark:text-[#64ffda]">
-                Meja Belajar {user.name.split(' ')[0]} · Level {user.level} Pelajar
+                {t.heroEyebrow(user.name.split(' ')[0], user.level)}
               </p>
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-1 leading-tight">
                 {timerRunning
-                  ? 'Mode Fokus Aktif — Maskotmu ikut belajar!'
+                  ? t.heroFocusActive
                   : frogyMood === 'celebrating'
-                    ? 'Semua target harian tuntas!'
-                    : 'Ayo lanjutkan progres belajarmu'}
+                    ? t.heroAllDone
+                    : t.heroContinue}
               </h1>
               <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-2 leading-relaxed max-w-xl">
-                {tipIndex !== null ? FROGY_TIPS[tipIndex] : frogyMessage}
+                {tipIndex !== null ? t.tips[tipIndex] : frogyMessage}
               </p>
 
               <div className="mt-4 sm:mt-5 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3">
@@ -290,7 +308,7 @@ export function DashboardPage() {
                     className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <BookOpen className="w-4 h-4" />
-                    <span>Lanjutkan Baca</span>
+                    <span>{t.continueReading}</span>
                   </button>
                 ) : (
                   <button
@@ -299,7 +317,7 @@ export function DashboardPage() {
                     className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <UploadCloud className="w-4 h-4" />
-                    <span>Unggah Materi</span>
+                    <span>{t.uploadMaterial}</span>
                   </button>
                 )}
 
@@ -308,7 +326,7 @@ export function DashboardPage() {
                   className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 sm:px-4 py-2.5 rounded-xl border border-[#2e4a72] bg-white dark:bg-[#0a192f] text-xs sm:text-sm font-semibold text-[#0a192f] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap shrink-0"
                 >
                   <Compass className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />
-                  <span>Focus Town</span>
+                  <span>{t.focusTown}</span>
                   <Headphones className="hidden sm:inline w-3.5 h-3.5 opacity-80" />
                 </Link>
 
@@ -319,9 +337,25 @@ export function DashboardPage() {
                 >
                   <Target className="w-4 h-4 text-[#FF4081] shrink-0" />
                   <span>
-                    Misi ({quests.filter((q) => q.isCompleted).length}/{quests.length})
+                    {t.missionsCount(quests.filter((q) => q.isCompleted).length, quests.length)}
                   </span>
                 </button>
+
+                <Link
+                  to="/stats"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 sm:px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-xs sm:text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <BarChart3 className="w-4 h-4 text-[#7C5CBF] dark:text-[#c4b5fd] shrink-0" />
+                  <span>{navT.stats}</span>
+                </Link>
+
+                <Link
+                  to="/calendar"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 sm:px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-xs sm:text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <CalendarClock className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda] shrink-0" />
+                  <span>{navT.calendar}</span>
+                </Link>
               </div>
             </div>
           </div>
@@ -330,10 +364,10 @@ export function DashboardPage() {
           <div className="relative mt-6 pt-5 border-t border-[#c5d6ec] dark:border-[#233554]">
             <div className="flex items-center justify-between gap-2 text-xs sm:text-sm mb-2.5">
               <span className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">
-                Target Belajar Harian
+                {t.dailyGoal}
               </span>
               <span className="font-mono text-xs tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
-                {dailyGoal.completedToday} / {dailyGoal.targetToday} materi tuntas ({dailyGoal.percent}%)
+                {t.dailyGoalProgress(dailyGoal.completedToday, dailyGoal.targetToday, dailyGoal.percent)}
               </span>
             </div>
             <div className="h-3 w-full rounded-full bg-[#dce8f8] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554] overflow-hidden p-0.5">
@@ -353,7 +387,7 @@ export function DashboardPage() {
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0284c7] dark:text-[#38bdf8]">
                 <Timer className="w-4 h-4" />
-                <span>Timer Fokus</span>
+                <span>{t.focusTimer}</span>
               </span>
               <div className="inline-flex items-center gap-1">
                 {[5, 15, 25].map((m) => (
@@ -383,7 +417,7 @@ export function DashboardPage() {
                   type="button"
                   onClick={() => setTimerRunning((r) => !r)}
                   className="p-2.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white transition-colors cursor-pointer"
-                  aria-label={timerRunning ? 'Jeda timer' : 'Mulai timer'}
+                  aria-label={timerRunning ? t.pauseTimer : t.startTimer}
                 >
                   {timerRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                 </button>
@@ -391,7 +425,7 @@ export function DashboardPage() {
                   type="button"
                   onClick={() => handleSelectPreset(presetMinutes)}
                   className="p-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors cursor-pointer"
-                  aria-label="Reset timer"
+                  aria-label={t.resetTimer}
                 >
                   <RotateCcw className="w-4 h-4" />
                 </button>
@@ -409,10 +443,10 @@ export function DashboardPage() {
               }`}
             >
               {focusQuestDone
-                ? 'Sesi Fokus Hari Ini Tuntas ✓'
+                ? t.focusDone
                 : claimingFocus
-                  ? 'Mengklaim hadiah...'
-                  : 'Selesaikan Sesi Fokus (+55 XP · +25 Koin)'}
+                  ? t.claimingReward
+                  : t.finishFocusSession}
             </button>
           </div>
 
@@ -422,17 +456,23 @@ export function DashboardPage() {
               <div className="p-3 rounded-2xl bg-[#edf4fc] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554]">
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#ea580c] dark:text-[#fb923c]">
                   <Flame className="w-3.5 h-3.5" />
-                  <span>Streak</span>
+                  <span>{t.streakLabel}</span>
                 </span>
                 <p className="font-mono text-xl font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff] mt-0.5">
-                  {user.streakCount} hari
+                  {user.streakCount} {t.daysUnit}
                 </p>
+                {(user.streakFreezes ?? 0) > 0 && (
+                  <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#0284c7] dark:text-[#38bdf8]">
+                    <Shield className="w-3 h-3 shrink-0" />
+                    <span>{t.streakFreezeReady(user.streakFreezes ?? 0)}</span>
+                  </p>
+                )}
               </div>
 
               <div className="p-3 rounded-2xl bg-[#edf4fc] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554]">
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#b45309] dark:text-[#fbbf24]">
                   <Coins className="w-3.5 h-3.5" />
-                  <span>Koin</span>
+                  <span>{t.coinsLabel}</span>
                 </span>
                 <p className="font-mono text-xl font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff] mt-0.5">
                   {user.coins}
@@ -443,7 +483,7 @@ export function DashboardPage() {
             <div>
               <div className="flex items-center justify-between text-xs mb-1">
                 <span className="font-semibold text-[#7C5CBF] dark:text-[#c4b5fd]">
-                  Level {user.level} · {user.xp} XP
+                  {t.levelXp(user.level, user.xp)}
                 </span>
                 <span className="font-mono tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
                   {user.xpInCurrentLevel}/{user.xpForNextLevel}
@@ -464,13 +504,13 @@ export function DashboardPage() {
       <section>
         <div className="flex items-center justify-between mb-3">
           <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-            Rak Folder Mata Kuliah
+            {t.folderShelf}
           </h2>
           <Link
             to="/drive"
             className="inline-flex items-center gap-1 text-xs font-semibold text-[#0284c7] dark:text-[#64ffda] hover:underline"
           >
-            <span>Buka Study Drive</span>
+            <span>{t.openDrive}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>
@@ -496,7 +536,7 @@ export function DashboardPage() {
                     <Folder className="w-4 h-4 text-white" />
                   </span>
                   <span className="font-mono text-xs font-semibold tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
-                    {folder.completedCount}/{folder.fileCount} tuntas
+                    {t.folderDone(folder.completedCount, folder.fileCount)}
                   </span>
                 </div>
                 <p className="mt-3 font-display text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
@@ -519,27 +559,27 @@ export function DashboardPage() {
         <section className="lg:col-span-7 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-6">
           <div className="flex items-center justify-between gap-4 mb-4">
             <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              Materi Belajar Terbaru
+              {t.recentMaterials}
             </h2>
             <Link
               to="/drive"
               className="text-xs font-semibold text-[#0f766e] dark:text-[#64ffda] hover:underline whitespace-nowrap"
             >
-              Semua File ({stats.totalFiles})
+              {t.allFiles(stats.totalFiles)}
             </Link>
           </div>
 
           {recentFiles.length === 0 ? (
             <div className="py-10 text-center">
               <p className="text-sm text-[#4a6285] dark:text-[#a8b2d1]">
-                Belum ada file materi di akun ini.
+                {t.noFiles}
               </p>
               <button
                 type="button"
                 onClick={() => setUploadModalOpen(true)}
                 className="mt-3 px-4 py-2.5 rounded-xl bg-[#FF4081] text-white text-xs font-semibold cursor-pointer"
               >
-                Unggah Materi Pertama
+                {t.uploadFirst}
               </button>
             </div>
           ) : (
@@ -564,12 +604,12 @@ export function DashboardPage() {
                       >
                         {file.title}
                       </Link>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#4a6285] dark:text-[#8892b0]">
-                        <span>{file.folderName || 'Tanpa Folder'}</span>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                        <span>{file.folderName || t.noFolder}</span>
                         <span aria-hidden="true">·</span>
-                        <span>{formatRelativeDate(file.updatedAt)}</span>
+                        <span>{formatRelativeDate(file.updatedAt, language)}</span>
                         <span aria-hidden="true">·</span>
-                        <StatusLabel status={file.status} />
+                        <StatusLabel status={file.status} language={language} />
                       </div>
                     </div>
                   </div>
@@ -579,7 +619,7 @@ export function DashboardPage() {
                       to={`/viewer/${file.id}`}
                       className="flex-1 sm:flex-initial inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap"
                     >
-                      Buka
+                      {t.openBtn}
                     </Link>
                     {file.status !== 'COMPLETED' && (
                       <button
@@ -588,7 +628,7 @@ export function DashboardPage() {
                         onClick={() => handleMarkCompleted(file)}
                         className="flex-1 sm:flex-initial inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
                       >
-                        {completingId === file.id ? '...' : 'Selesai +50 XP'}
+                        {completingId === file.id ? '...' : t.completeBtn}
                       </button>
                     )}
                   </div>
@@ -602,14 +642,14 @@ export function DashboardPage() {
         <section className="lg:col-span-5 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-6">
           <div className="flex items-center justify-between gap-3 mb-4">
             <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              Misi Hari Ini
+              {t.todayMissions}
             </h2>
             <button
               type="button"
               onClick={() => setMissionDrawerOpen(true)}
               className="text-xs font-semibold text-[#FF4081] hover:underline cursor-pointer whitespace-nowrap"
             >
-              Lihat Semua ({quests.length})
+              {t.seeAll(quests.length)}
             </button>
           </div>
 
@@ -636,14 +676,14 @@ export function DashboardPage() {
                         <p
                           className={`text-xs font-semibold ${
                             quest.isCompleted
-                              ? 'line-through text-[#4a6285] dark:text-[#8892b0]'
+                              ? 'line-through text-[#4a6285] dark:text-[#a8b2d1]'
                               : 'text-[#0a192f] dark:text-[#e6f1ff]'
                           }`}
                         >
-                          {quest.title}
+                          {localizeQuestTitle(quest.questKey, quest.title, language)}
                         </p>
                         <p className="text-[11px] font-mono tabular-nums text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
-                          +{quest.xpReward} XP · +{quest.coinReward} Koin
+                          +{quest.xpReward} XP · +{quest.coinReward} {t.coinsLabel}
                         </p>
                       </div>
                     </div>
@@ -670,7 +710,7 @@ export function DashboardPage() {
             onClick={() => setMissionDrawerOpen(true)}
             className="mt-4 w-full py-2.5 px-4 rounded-xl bg-[#FF4081]/14 dark:bg-[#0a192f] border border-[#FF4081]/30 hover:bg-[#FF4081] text-[#D81B60] hover:text-white dark:text-[#FF8AB3] text-xs font-semibold transition-colors cursor-pointer"
           >
-            Buka Daftar Misi Lengkap & Klaim Hadiah
+            {t.openAllMissions}
           </button>
         </section>
       </div>

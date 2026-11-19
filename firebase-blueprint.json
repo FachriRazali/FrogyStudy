@@ -30,6 +30,31 @@
         "streakCount": {
           "type": "integer"
         },
+        "streakFreezes": {
+          "type": "integer"
+        },
+        "longestStreak": {
+          "type": "integer"
+        },
+        "totalFocusMinutes": {
+          "type": "integer"
+        },
+        "campus": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "classGroup": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "referralCode": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "referredBy": {
+          "type": "string",
+          "maxLength": 128
+        },
         "lastActiveDate": {
           "type": "string",
           "maxLength": 20
@@ -257,6 +282,17 @@
         "completedFiles": {
           "type": "integer"
         },
+        "campus": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "classGroup": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "weeklyFocusMinutes": {
+          "type": "integer"
+        },
         "equippedHat": {
           "type": "string",
           "maxLength": 64
@@ -380,7 +416,7 @@
     },
     "MaterialEdit": {
       "title": "MaterialEdit",
-      "description": "User edits to DOCX HTML, PPTX slides, PDF typed text boxes, or plain text content.",
+      "description": "User edits to DOCX HTML, PPTX slides, PDF text boxes, or plain text content.",
       "type": "object",
       "properties": {
         "id": {
@@ -511,6 +547,119 @@
         "cheerCount",
         "updatedAt"
       ]
+    },
+    "StudyLog": {
+      "title": "StudyLog",
+      "description": "Daily focus activity log for a learner (feeds deep analytics & GitHub heatmap).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "minutes": { "type": "integer" },
+        "sessions": { "type": "integer" },
+        "subjectBreakdownJson": { "type": "string", "maxLength": 4000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "date", "minutes", "sessions", "subjectBreakdownJson", "updatedAt"]
+    },
+    "CalendarReminder": {
+      "title": "CalendarReminder",
+      "description": "Custom study or exam deadline reminder created by a learner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "courseShortname": { "type": "string", "maxLength": 40 },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "isCompleted": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title", "courseShortname", "dueDate", "isCompleted", "createdAt", "updatedAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Public non-PII lookup mapping for unique learner referral codes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "ownerName", "createdAt"]
+    },
+    "ReferralClaim": {
+      "title": "ReferralClaim",
+      "description": "Immutable claim record when a friend signs up / applies a referral code.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "code": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "claimantUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "claimantName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "rewardCoins": { "type": "integer" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "ownerUid", "claimantUid", "claimantName", "rewardCoins", "claimedAt"]
+    },
+    "StudyRoom": {
+      "title": "StudyRoom",
+      "description": "Multiplayer Focus Study Room joinable via invite code.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "focusMinutes": { "type": "integer" },
+        "isRunning": { "type": "boolean" },
+        "timerEndsAt": { "type": "string", "maxLength": 40 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "inviteCode", "name", "subject", "hostUid", "hostName", "focusMinutes", "isRunning", "isActive", "createdAt", "updatedAt"]
+    },
+    "StudyRoomParticipant": {
+      "title": "StudyRoomParticipant",
+      "description": "Active learner inside a Study Room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "statusText": { "type": "string", "maxLength": 120 },
+        "isFocusing": { "type": "boolean" },
+        "equippedHat": { "type": "string", "maxLength": 64 },
+        "equippedGlasses": { "type": "string", "maxLength": 64 },
+        "equippedMascot": { "type": "string", "maxLength": 64 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "userId", "name", "statusText", "isFocusing", "joinedAt", "updatedAt"]
+    },
+    "StudyRoomMessage": {
+      "title": "StudyRoomMessage",
+      "description": "Chat or encouragement ping inside a Study Room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "kind": { "type": "string", "enum": ["chat", "cheer", "timer"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "userId", "userName", "text", "kind", "createdAt"]
     }
   },
   "firestore": {
@@ -546,6 +695,14 @@
       "schema": { "$ref": "#/entities/UserInventoryItem" },
       "description": "Accessories owned by the user."
     },
+    "/users/{userId}/studyLogs/{dateId}": {
+      "schema": { "$ref": "#/entities/StudyLog" },
+      "description": "Daily focus duration and subject breakdown logs for deep analytics & heatmap."
+    },
+    "/users/{userId}/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/CalendarReminder" },
+      "description": "Custom deadline reminders alongside synced campus LMS tasks."
+    },
     "/leaderboard/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },
       "description": "Public non-PII leaderboard rankings readable by authenticated learners."
@@ -553,6 +710,26 @@
     "/townPresence/{userId}": {
       "schema": { "$ref": "#/entities/TownPresence" },
       "description": "Public non-PII FocusTown lobby presence and study cheers."
+    },
+    "/referrals/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Public non-PII referral lookup mapping for invite rewards."
+    },
+    "/referrals/{code}/claims/{claimantUid}": {
+      "schema": { "$ref": "#/entities/ReferralClaim" },
+      "description": "Immutable claim records per invited friend."
+    },
+    "/studyRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/StudyRoom" },
+      "description": "Collaborative focus study rooms joinable via invite code."
+    },
+    "/studyRooms/{roomId}/participants/{participantUid}": {
+      "schema": { "$ref": "#/entities/StudyRoomParticipant" },
+      "description": "Participants currently inside a study room."
+    },
+    "/studyRooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/StudyRoomMessage" },
+      "description": "Real-time chat and cheer pings inside a study room."
     }
   }
 }

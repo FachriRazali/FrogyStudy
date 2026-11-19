@@ -176,6 +176,15 @@ export const INITIAL_SHOP_ITEMS = [
     price: 200,
     imageUrl: 'svg:mascot-kitsune',
   },
+  {
+    id: 'shop_streak_freeze',
+    slug: 'streak-freeze',
+    name: 'Streak Freeze',
+    description: 'Pelindung streak otomatis untuk 1 hari absen belajar agar streak harianmu tetap aman.',
+    category: 'Utility' as const,
+    price: 100,
+    imageUrl: 'svg:streak-freeze',
+  },
 ];
 
 export const INITIAL_FOLDERS = [

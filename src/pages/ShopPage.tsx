@@ -4,24 +4,20 @@ import confetti from 'canvas-confetti';
 import { useApp } from '../context/AppContext';
 import { ShopCategory, ShopItemData } from '../types';
 import { FrogyMascot, ShopItemPreview } from '../components/FrogyMascot';
-
-const CATEGORY_LABELS: Record<'ALL' | ShopCategory, string> = {
-  ALL: 'Semua Koleksi',
-  Mascot: 'Maskot Hewan',
-  Hat: 'Topi & Pita',
-  Glasses: 'Kacamata',
-  Background: 'Latar Belakang',
-};
+import { APP_COPY, localizeShopItem } from '../lib/i18n';
 
 export function ShopPage() {
   const {
     user: profile,
     shopItems: items,
     loadingUser: loading,
+    language,
     buyShopItem,
     equipShopItem,
     showToast,
   } = useApp();
+  const t = APP_COPY[language].shop;
+  const categoryLabels: Record<'ALL' | ShopCategory, string> = t.categories;
 
   const [category, setCategory] = useState<'ALL' | ShopCategory>('ALL');
   const [previewItem, setPreviewItem] = useState<ShopItemData | null>(null);
@@ -49,7 +45,7 @@ export function ShopPage() {
         // ignore
       }
     } catch (err: any) {
-      showToast('Pembelian gagal', err.message, 'error');
+      showToast(t.buyFail, err.message, 'error');
     } finally {
       setBusyId(null);
     }
@@ -68,7 +64,7 @@ export function ShopPage() {
       }
       pulseCelebrate();
     } catch (err: any) {
-      showToast('Gagal mengubah aksesoris', err.message, 'error');
+      showToast(t.equipFail, err.message, 'error');
     } finally {
       setBusyId(null);
     }
@@ -112,15 +108,21 @@ export function ShopPage() {
 
             <div>
               <p className="text-xs font-semibold text-[#0f766e] dark:text-[#64ffda]">
-                Frogy’s Wardrobe · Pratinjau Langsung
+                {t.eyebrow}
               </p>
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-1">
-                Koleksi Maskot & Aksesoris
+                {t.heading}
               </h1>
               <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1.5 max-w-md leading-relaxed">
                 {previewItem
-                  ? `Sedang mencoba: ${previewItem.name} (${previewItem.price === 0 ? 'Gratis' : `${previewItem.price} Koin`}).`
-                  : 'Pilih karakter hewan favoritmu, lalu padukan dengan topi, kacamata, dan latar belakang belajar yang cocok.'}
+                  ? (() => {
+                      const loc = localizeShopItem(previewItem.slug, previewItem.name, previewItem.description, language);
+                      return t.previewing(
+                        loc.name,
+                        previewItem.price === 0 ? t.free : `${previewItem.price} ${t.coinsUnit}`
+                      );
+                    })()
+                  : t.subtitleDefault}
               </p>
 
               {/* Active Equipped Slots Summary */}
@@ -128,29 +130,37 @@ export function ShopPage() {
                 <div className="mt-4 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-2 text-xs text-[#324a6d] dark:text-[#a8b2d1]">
                   {(
                     [
-                      ['Mascot', 'Maskot', profile.equippedMascot || 'frogy'],
-                      ['Hat', 'Topi', profile.equippedHat],
-                      ['Glasses', 'Kacamata', profile.equippedGlasses],
-                      ['Background', 'Latar', profile.equippedBackground],
+                      ['Mascot', t.slots.Mascot, profile.equippedMascot || 'frogy'],
+                      ['Hat', t.slots.Hat, profile.equippedHat],
+                      ['Glasses', t.slots.Glasses, profile.equippedGlasses],
+                      ['Background', t.slots.Background, profile.equippedBackground],
                     ] as const
-                  ).map(([slot, label, slug]) => (
-                    <span key={slot} className="inline-flex items-center gap-1.5">
-                      <span className="text-[#4a6285] dark:text-[#8892b0]">{label}:</span>
-                      <span className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">
-                        {items.find((i) => i.slug === slug)?.name || (slot === 'Mascot' ? 'Frogy Si Katak' : 'Polos')}
+                  ).map(([slot, label, slug]) => {
+                    const found = items.find((i) => i.slug === slug);
+                    const localizedSlotName = found
+                      ? localizeShopItem(found.slug, found.name, found.description, language).name
+                      : slot === 'Mascot'
+                        ? t.defaultFrogyName
+                        : t.plainSlot;
+                    return (
+                      <span key={slot} className="inline-flex items-center gap-1.5">
+                        <span className="text-[#4a6285] dark:text-[#a8b2d1]">{label}:</span>
+                        <span className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">
+                          {localizedSlotName}
+                        </span>
+                        {slug && (slot !== 'Mascot' || slug !== 'frogy') && (
+                          <button
+                            type="button"
+                            onClick={() => handleUnequipSlot(slot)}
+                            className="text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#FF4081] cursor-pointer"
+                            title={slot === 'Mascot' ? t.backToFrogy : t.unequipSlot(label)}
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                          </button>
+                        )}
                       </span>
-                      {slug && (slot !== 'Mascot' || slug !== 'frogy') && (
-                        <button
-                          type="button"
-                          onClick={() => handleUnequipSlot(slot)}
-                          className="text-[#4a6285] dark:text-[#8892b0] hover:text-[#FF4081] cursor-pointer"
-                          title={slot === 'Mascot' ? 'Kembali ke Frogy' : `Lepas ${label}`}
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                        </button>
-                      )}
-                    </span>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -161,14 +171,14 @@ export function ShopPage() {
             <div>
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4a6285] dark:text-[#a8b2d1]">
                 <Coins className="w-4 h-4 text-[#b45309] dark:text-[#fbbf24]" />
-                <span>Saldo Koinmu</span>
+                <span>{t.coinWallet}</span>
               </span>
               <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff] mt-0.5 sm:mt-1">
                 {profile?.coins ?? 0}
               </p>
             </div>
-            <p className="text-xs text-[#4a6285] dark:text-[#8892b0] mt-1 font-mono tabular-nums">
-              {items.filter((i) => i.owned).length} / {items.length} item
+            <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] mt-1 font-mono tabular-nums">
+              {t.itemCount(items.filter((i) => i.owned).length, items.length)}
             </p>
           </div>
         </div>
@@ -177,7 +187,7 @@ export function ShopPage() {
       {/* Category Filter Tabs */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="flex sm:inline-flex items-center gap-1 p-1 rounded-xl bg-[#d6e4f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554] overflow-x-auto no-scrollbar">
-          {(['ALL', 'Mascot', 'Hat', 'Glasses', 'Background'] as const).map((cat) => (
+          {(['ALL', 'Utility', 'Mascot', 'Hat', 'Glasses', 'Background'] as const).map((cat) => (
             <button
               key={cat}
               type="button"
@@ -188,12 +198,12 @@ export function ShopPage() {
                   : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
               }`}
             >
-              {CATEGORY_LABELS[cat]}
+              {categoryLabels[cat]}
             </button>
           ))}
         </div>
-        <span className="hidden sm:inline text-xs text-[#4a6285] dark:text-[#8892b0]">
-          Arahkan kursor pada item untuk mencoba di panggung pratinjau
+        <span className="hidden sm:inline text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+          {t.hoverHint}
         </span>
       </div>
 
@@ -207,15 +217,21 @@ export function ShopPage() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {visibleItems.map((item) => {
+            const isConsumable = item.category === 'Utility';
+            const ownedFreezes = profile?.streakFreezes ?? 0;
+            const atFreezeCap = isConsumable && ownedFreezes >= 5;
             const canAfford = (profile?.coins ?? 0) >= item.price;
             const isDefaultMascotEquipped = item.category === 'Mascot' && item.slug === 'frogy' && item.equipped;
+            const localized = localizeShopItem(item.slug, item.name, item.description, language);
             return (
               <article
                 key={item.id}
-                onMouseEnter={() => setPreviewItem(item)}
+                onMouseEnter={() => {
+                  if (!isConsumable) setPreviewItem(item);
+                }}
                 onMouseLeave={() => setPreviewItem(null)}
                 className={`rounded-2xl border bg-white dark:bg-[#172a45] p-5 flex flex-col justify-between transition-colors ${
-                  item.equipped
+                  item.equipped || (isConsumable && ownedFreezes > 0)
                     ? 'border-[#64ffda] dark:border-[#64ffda]'
                     : 'border-[#c5d6ec] dark:border-[#233554] hover:border-[#38bdf8]'
                 }`}
@@ -228,23 +244,57 @@ export function ShopPage() {
                   <div className="mt-2">
                     <div className="flex items-baseline justify-between gap-2">
                       <h3 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                        {item.name}
+                        {localized.name}
                       </h3>
                       <span className="font-mono text-xs font-semibold tabular-nums text-[#b45309] dark:text-[#fbbf24] shrink-0">
-                        {item.price === 0 ? 'Bawaan' : `${item.price} Koin`}
+                        {item.price === 0 ? t.includedFree : `${item.price} ${t.coinsUnit}`}
                       </span>
                     </div>
-                    <p className="text-xs text-[#4a6285] dark:text-[#8892b0] mt-1">
-                      {CATEGORY_LABELS[item.category]} · {item.owned ? (item.equipped ? 'Sedang dipakai' : 'Sudah dimiliki') : 'Tersedia di toko'}
+                    <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] mt-1">
+                      {isConsumable ? (
+                        <span className="text-[#0284c7] dark:text-[#38bdf8] font-semibold">
+                          {categoryLabels[item.category]} · {t.streakFreezeCount(ownedFreezes)}
+                        </span>
+                      ) : (
+                        <>
+                          {categoryLabels[item.category]} · {item.owned ? (item.equipped ? t.currentlyEquipped : t.alreadyOwned) : t.availableInShop}
+                        </>
+                      )}
                     </p>
                     <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-2 leading-relaxed">
-                      {item.description}
+                      {localized.description}
                     </p>
                   </div>
                 </div>
 
                 <div className="mt-5 pt-4 border-t border-[#dbe7f7] dark:border-[#233554]">
-                  {item.owned ? (
+                  {isConsumable ? (
+                    <button
+                      type="button"
+                      disabled={busyId === item.id || atFreezeCap || !canAfford}
+                      onClick={() => handleBuy(item)}
+                      className={`w-full py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                        atFreezeCap
+                          ? 'bg-[#0f766e]/15 dark:bg-[#64ffda]/15 text-[#0f766e] dark:text-[#64ffda] border border-[#64ffda]/40 cursor-default'
+                          : canAfford
+                            ? 'bg-[#0284c7] hover:bg-[#0369a1] text-white cursor-pointer'
+                            : 'bg-[#e6f1ff] dark:bg-[#0a192f] text-[#4a6285] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554] cursor-not-allowed'
+                      }`}
+                    >
+                      <ShoppingBag className="w-4 h-4" />
+                      <span>
+                        {busyId === item.id
+                          ? t.processing
+                          : atFreezeCap
+                            ? t.freezeMaxReached
+                            : !canAfford
+                              ? t.needMoreCoins(item.price - (profile?.coins ?? 0))
+                              : ownedFreezes > 0
+                                ? t.buyAnotherFreeze(item.price)
+                                : t.buyNow(item.price)}
+                      </span>
+                    </button>
+                  ) : item.owned ? (
                     <button
                       type="button"
                       disabled={busyId === item.id || isDefaultMascotEquipped}
@@ -260,12 +310,12 @@ export function ShopPage() {
                         {item.equipped
                           ? item.category === 'Mascot'
                             ? item.slug === 'frogy'
-                              ? 'Maskot Bawaan Aktif'
-                              : 'Aktif (Klik Kembali ke Frogy)'
-                            : 'Terpasang (Klik Lepas)'
+                              ? t.defaultMascotActive
+                              : t.activeReturnFrogy
+                            : t.equippedClickRemove
                           : item.category === 'Mascot'
-                            ? 'Pakai Maskot Ini'
-                            : 'Pasang di Maskot'}
+                            ? t.useMascot
+                            : t.equipMascot}
                       </span>
                     </button>
                   ) : (
@@ -276,16 +326,16 @@ export function ShopPage() {
                       className={`w-full py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
                         canAfford
                           ? 'bg-[#FF4081] hover:bg-[#E73370] text-white cursor-pointer'
-                          : 'bg-[#e6f1ff] dark:bg-[#0a192f] text-[#4a6285] dark:text-[#8892b0] border border-[#c5d6ec] dark:border-[#233554] cursor-not-allowed'
+                          : 'bg-[#e6f1ff] dark:bg-[#0a192f] text-[#4a6285] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554] cursor-not-allowed'
                       }`}
                     >
                       <ShoppingBag className="w-4 h-4" />
                       <span>
                         {busyId === item.id
-                          ? 'Memproses...'
+                          ? t.processing
                           : canAfford
-                            ? `Beli Sekarang (${item.price} Koin)`
-                            : `Kurang ${item.price - (profile?.coins ?? 0)} Koin`}
+                            ? t.buyNow(item.price)
+                            : t.needMoreCoins(item.price - (profile?.coins ?? 0))}
                       </span>
                     </button>
                   )}

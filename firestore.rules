@@ -44,8 +44,11 @@ service cloud.firestore {
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['id', 'name', 'email', 'xp', 'coins', 'streakCount', 'lastActiveDate', 'createdAt'])
         && data.keys().hasOnly([
-          'id', 'name', 'email', 'xp', 'coins', 'streakCount', 'lastActiveDate',
-          'equippedHat', 'equippedGlasses', 'equippedBackground', 'equippedMascot', 'createdAt', 'updatedAt'
+          'id', 'name', 'email', 'xp', 'coins', 'streakCount', 'streakFreezes',
+          'longestStreak', 'totalFocusMinutes', 'campus', 'classGroup',
+          'referralCode', 'referredBy', 'referralCount',
+          'lastActiveDate', 'equippedHat', 'equippedGlasses', 'equippedBackground',
+          'equippedMascot', 'createdAt', 'updatedAt'
         ])
         && data.id == userId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
@@ -53,6 +56,14 @@ service cloud.firestore {
         && data.xp is int && data.xp >= 0 && data.xp <= 10000000
         && data.coins is int && data.coins >= 0 && data.coins <= 10000000
         && data.streakCount is int && data.streakCount >= 0 && data.streakCount <= 36500
+        && (!('streakFreezes' in data) || (data.streakFreezes is int && data.streakFreezes >= 0 && data.streakFreezes <= 99))
+        && (!('longestStreak' in data) || (data.longestStreak is int && data.longestStreak >= 0 && data.longestStreak <= 36500))
+        && (!('totalFocusMinutes' in data) || (data.totalFocusMinutes is int && data.totalFocusMinutes >= 0 && data.totalFocusMinutes <= 10000000))
+        && (!('campus' in data) || isOptionalNullableString(data.campus, 80))
+        && (!('classGroup' in data) || isOptionalNullableString(data.classGroup, 60))
+        && (!('referralCode' in data) || isOptionalNullableString(data.referralCode, 24))
+        && (!('referredBy' in data) || isOptionalNullableString(data.referredBy, 128))
+        && (!('referralCount' in data) || (data.referralCount is int && data.referralCount >= 0 && data.referralCount <= 10000))
         && data.lastActiveDate is string && data.lastActiveDate.size() >= 8 && data.lastActiveDate.size() <= 20
         && (!('equippedHat' in data) || isOptionalNullableString(data.equippedHat, 64))
         && (!('equippedGlasses' in data) || isOptionalNullableString(data.equippedGlasses, 64))
@@ -188,10 +199,37 @@ service cloud.firestore {
         && data.purchasedAt is timestamp;
     }
 
+    function isValidStudyLog(data, userId, dateId) {
+      return data.keys().hasAll(['id', 'userId', 'date', 'minutes', 'sessions', 'subjectBreakdownJson', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'date', 'minutes', 'sessions', 'subjectBreakdownJson', 'updatedAt'])
+        && data.id == dateId
+        && data.userId == userId
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 20
+        && data.minutes is int && data.minutes >= 0 && data.minutes <= 1440
+        && data.sessions is int && data.sessions >= 0 && data.sessions <= 200
+        && data.subjectBreakdownJson is string && data.subjectBreakdownJson.size() <= 4000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCalendarReminder(data, userId, reminderId) {
+      return data.keys().hasAll(['id', 'userId', 'title', 'courseShortname', 'dueDate', 'isCompleted', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'title', 'courseShortname', 'dueDate', 'isCompleted', 'notes', 'createdAt', 'updatedAt'])
+        && data.id == reminderId
+        && data.userId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.courseShortname is string && data.courseShortname.size() <= 40
+        && data.dueDate is string && data.dueDate.size() >= 8 && data.dueDate.size() <= 40
+        && data.isCompleted is bool
+        && (!('notes' in data) || isOptionalNullableString(data.notes, 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidLeaderboardEntry(data, userId) {
       return data.keys().hasAll(['id', 'name', 'xp', 'level', 'streakCount', 'completedFiles', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'name', 'xp', 'level', 'streakCount', 'completedFiles',
+          'campus', 'classGroup', 'weeklyFocusMinutes',
           'equippedHat', 'equippedGlasses', 'equippedBackground', 'equippedMascot', 'updatedAt'
         ])
         && data.id == userId
@@ -200,6 +238,9 @@ service cloud.firestore {
         && data.level is int && data.level >= 1 && data.level <= 10000
         && data.streakCount is int && data.streakCount >= 0 && data.streakCount <= 36500
         && data.completedFiles is int && data.completedFiles >= 0 && data.completedFiles <= 1000000
+        && (!('campus' in data) || isOptionalNullableString(data.campus, 80))
+        && (!('classGroup' in data) || isOptionalNullableString(data.classGroup, 60))
+        && (!('weeklyFocusMinutes' in data) || (data.weeklyFocusMinutes is int && data.weeklyFocusMinutes >= 0 && data.weeklyFocusMinutes <= 10080))
         && (!('equippedHat' in data) || isOptionalNullableString(data.equippedHat, 64))
         && (!('equippedGlasses' in data) || isOptionalNullableString(data.equippedGlasses, 64))
         && (!('equippedBackground' in data) || isOptionalNullableString(data.equippedBackground, 64))
@@ -237,6 +278,73 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidReferralCode(data, code) {
+      return data.keys().hasAll(['id', 'ownerUid', 'ownerName', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'ownerName', 'createdAt'])
+        && data.id == code
+        && code.size() >= 4 && code.size() <= 24
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReferralClaim(data, code, claimantUid) {
+      return data.keys().hasAll(['id', 'code', 'ownerUid', 'claimantUid', 'claimantName', 'rewardCoins', 'claimedAt'])
+        && data.keys().hasOnly(['id', 'code', 'ownerUid', 'claimantUid', 'claimantName', 'rewardCoins', 'claimedAt'])
+        && data.id == claimantUid
+        && data.code == code
+        && data.claimantUid == claimantUid
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.claimantName is string && data.claimantName.size() >= 1 && data.claimantName.size() <= 100
+        && data.rewardCoins is int && data.rewardCoins == 150
+        && data.claimedAt is timestamp;
+    }
+
+    function isValidStudyRoom(data, roomId) {
+      return data.keys().hasAll(['id', 'inviteCode', 'name', 'subject', 'hostUid', 'hostName', 'focusMinutes', 'isRunning', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'inviteCode', 'name', 'subject', 'hostUid', 'hostName', 'focusMinutes', 'isRunning', 'timerEndsAt', 'isActive', 'createdAt', 'updatedAt'])
+        && data.id == roomId
+        && data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 24
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.subject is string && data.subject.size() <= 100
+        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 100
+        && data.focusMinutes is int && data.focusMinutes >= 5 && data.focusMinutes <= 180
+        && data.isRunning is bool
+        && (!('timerEndsAt' in data) || isOptionalNullableString(data.timerEndsAt, 40))
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudyRoomParticipant(data, roomId, participantUid) {
+      return data.keys().hasAll(['id', 'roomId', 'userId', 'name', 'statusText', 'isFocusing', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'roomId', 'userId', 'name', 'statusText', 'isFocusing', 'equippedHat', 'equippedGlasses', 'equippedMascot', 'joinedAt', 'updatedAt'])
+        && data.id == participantUid
+        && data.roomId == roomId
+        && data.userId == participantUid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.statusText is string && data.statusText.size() <= 120
+        && data.isFocusing is bool
+        && (!('equippedHat' in data) || isOptionalNullableString(data.equippedHat, 64))
+        && (!('equippedGlasses' in data) || isOptionalNullableString(data.equippedGlasses, 64))
+        && (!('equippedMascot' in data) || isOptionalNullableString(data.equippedMascot, 64))
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudyRoomMessage(data, roomId, messageId) {
+      return data.keys().hasAll(['id', 'roomId', 'userId', 'userName', 'text', 'kind', 'createdAt'])
+        && data.keys().hasOnly(['id', 'roomId', 'userId', 'userName', 'text', 'kind', 'createdAt'])
+        && data.id == messageId
+        && data.roomId == roomId
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 300
+        && data.kind in ['chat', 'cheer', 'timer']
+        && data.createdAt is timestamp;
+    }
+
     // --- COLLECTION RULES ---
 
     // Private User Profile (PII protected: owner-only read & write)
@@ -254,9 +362,14 @@ service cloud.firestore {
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && (!('referralCode' in existing()) || existing().referralCode == null || incoming().referralCode == existing().referralCode)
+        && (!('referredBy' in existing()) || existing().referredBy == null || incoming().referredBy == existing().referredBy)
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'xp', 'coins', 'streakCount', 'lastActiveDate',
-          'equippedHat', 'equippedGlasses', 'equippedBackground', 'equippedMascot', 'updatedAt'
+          'name', 'xp', 'coins', 'streakCount', 'streakFreezes',
+          'longestStreak', 'totalFocusMinutes', 'campus', 'classGroup',
+          'referralCode', 'referredBy', 'referralCount',
+          'lastActiveDate', 'equippedHat', 'equippedGlasses', 'equippedBackground',
+          'equippedMascot', 'updatedAt'
         ]);
       allow delete: if false;
 
@@ -382,6 +495,45 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if false;
       }
+
+      // User Daily Study Activity Logs (Heatmap + Per-Subject Hours)
+      match /studyLogs/{dateId} {
+        allow get: if isValidId(userId) && isValidId(dateId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(dateId)
+          && isVerifiedOwner(userId)
+          && isValidStudyLog(incoming(), userId, dateId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(dateId)
+          && isVerifiedOwner(userId)
+          && isValidStudyLog(incoming(), userId, dateId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().date == existing().date
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['minutes', 'sessions', 'subjectBreakdownJson', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(dateId) && isVerifiedOwner(userId);
+      }
+
+      // User Custom Deadline Reminders (Calendar)
+      match /reminders/{reminderId} {
+        allow get: if isValidId(userId) && isValidId(reminderId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(reminderId)
+          && isVerifiedOwner(userId)
+          && isValidCalendarReminder(incoming(), userId, reminderId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(reminderId)
+          && isVerifiedOwner(userId)
+          && isValidCalendarReminder(incoming(), userId, reminderId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'courseShortname', 'dueDate', 'isCompleted', 'notes', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(reminderId) && isVerifiedOwner(userId);
+      }
     }
 
     // Public Non-PII Leaderboard
@@ -399,6 +551,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'xp', 'level', 'streakCount', 'completedFiles',
+          'campus', 'classGroup', 'weeklyFocusMinutes',
           'equippedHat', 'equippedGlasses', 'equippedBackground', 'equippedMascot', 'updatedAt'
         ]);
       allow delete: if false;
@@ -433,6 +586,110 @@ service cloud.firestore {
             && incoming().cheerCount == existing().cheerCount + 1)
         );
       allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+    }
+
+    // Public Non-PII Referral Lookup & Immutable Claim Records
+    match /referrals/{code} {
+      allow get: if isValidId(code) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isValidId(code)
+        && isVerifiedUser()
+        && isValidReferralCode(incoming(), code)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+
+      match /claims/{claimantUid} {
+        allow get: if isValidId(code) && isValidId(claimantUid)
+          && (isOwner(claimantUid) || (isSignedIn() && resource.data.ownerUid == request.auth.uid));
+        allow list: if isValidId(code) && isSignedIn() && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(code) && isValidId(claimantUid)
+          && isVerifiedOwner(claimantUid)
+          && exists(/databases/$(database)/documents/referrals/$(code))
+          && get(/databases/$(database)/documents/referrals/$(code)).data.ownerUid != claimantUid
+          && isValidReferralClaim(incoming(), code, claimantUid)
+          && incoming().ownerUid == get(/databases/$(database)/documents/referrals/$(code)).data.ownerUid
+          && incoming().claimedAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // Multiplayer Study Rooms (Invite-Code Collaborative Focus Sessions)
+    match /studyRooms/{roomId} {
+      allow get: if isValidId(roomId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.isActive == true;
+      allow create: if isValidId(roomId)
+        && isVerifiedUser()
+        && isValidStudyRoom(incoming(), roomId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().isActive == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(roomId)
+        && isVerifiedUser()
+        && isValidStudyRoom(incoming(), roomId)
+        && incoming().id == existing().id
+        && incoming().inviteCode == existing().inviteCode
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().hostUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'subject', 'focusMinutes', 'isRunning', 'timerEndsAt', 'isActive', 'updatedAt'
+            ]))
+          ||
+          (exists(/databases/$(database)/documents/studyRooms/$(roomId)/participants/$(request.auth.uid))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'focusMinutes', 'isRunning', 'timerEndsAt', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(roomId)
+        && isVerifiedUser()
+        && existing().hostUid == request.auth.uid;
+
+      match /participants/{participantUid} {
+        allow get: if isValidId(roomId) && isValidId(participantUid) && isSignedIn();
+        allow list: if isValidId(roomId) && isSignedIn() && resource.data.roomId == roomId;
+        allow create: if isValidId(roomId) && isValidId(participantUid)
+          && isVerifiedOwner(participantUid)
+          && exists(/databases/$(database)/documents/studyRooms/$(roomId))
+          && isValidStudyRoomParticipant(incoming(), roomId, participantUid)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(roomId) && isValidId(participantUid)
+          && isVerifiedOwner(participantUid)
+          && isValidStudyRoomParticipant(incoming(), roomId, participantUid)
+          && incoming().id == existing().id
+          && incoming().roomId == existing().roomId
+          && incoming().userId == existing().userId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'statusText', 'isFocusing', 'equippedHat', 'equippedGlasses', 'equippedMascot', 'updatedAt'
+          ]);
+        allow delete: if isValidId(roomId) && isValidId(participantUid)
+          && isVerifiedUser()
+          && (request.auth.uid == participantUid || get(/databases/$(database)/documents/studyRooms/$(roomId)).data.hostUid == request.auth.uid);
+      }
+
+      match /messages/{messageId} {
+        allow get: if isValidId(roomId) && isValidId(messageId) && isSignedIn();
+        allow list: if isValidId(roomId) && isSignedIn() && resource.data.roomId == roomId;
+        allow create: if isValidId(roomId) && isValidId(messageId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/studyRooms/$(roomId))
+          && exists(/databases/$(database)/documents/studyRooms/$(roomId)/participants/$(request.auth.uid))
+          && isValidStudyRoomMessage(incoming(), roomId, messageId)
+          && incoming().userId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(roomId) && isValidId(messageId)
+          && isVerifiedUser()
+          && (existing().userId == request.auth.uid || get(/databases/$(database)/documents/studyRooms/$(roomId)).data.hostUid == request.auth.uid);
+      }
     }
   }
 }

@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { FrogyMascot } from './FrogyMascot';
 import { FrogyMood, TownPresenceEntry, TownWeather, TownZoneId } from '../types';
+import { useApp } from '../context/AppContext';
+import type { AppLanguage } from '../lib/i18n';
 
 export interface TownZoneDef {
   id: TownZoneId;
@@ -36,10 +38,10 @@ export const TOWN_ZONES: TownZoneDef[] = [
     x: 20,
     y: 34,
     seats: [
-      { dx: -6, dy: 12, label: 'Meja Jendela' },
-      { dx: 5, dy: 12, label: 'Meja Lampu' },
-      { dx: -2, dy: 18, label: 'Sudut Arsip' },
-      { dx: 8, dy: 17, label: 'Balkon Buku' },
+      { dx: -5, dy: 10, label: 'Meja Jendela' },
+      { dx: 5, dy: 10, label: 'Meja Lampu' },
+      { dx: -2, dy: 14, label: 'Sudut Arsip' },
+      { dx: 8, dy: 14, label: 'Balkon Buku' },
     ],
   },
   {
@@ -52,9 +54,9 @@ export const TOWN_ZONES: TownZoneDef[] = [
     x: 50,
     y: 26,
     seats: [
-      { dx: -5, dy: 13, label: 'Dek Teleskop' },
-      { dx: 5, dy: 13, label: 'Meja Peta' },
-      { dx: 0, dy: 18, label: 'Serambi Atas' },
+      { dx: -5, dy: 12, label: 'Dek Teleskop' },
+      { dx: 5, dy: 12, label: 'Meja Peta' },
+      { dx: 0, dy: 16, label: 'Serambi Atas' },
     ],
   },
   {
@@ -67,10 +69,10 @@ export const TOWN_ZONES: TownZoneDef[] = [
     x: 80,
     y: 34,
     seats: [
-      { dx: -7, dy: 12, label: 'Meja Barista' },
-      { dx: 4, dy: 12, label: 'Teras Lampion' },
-      { dx: -3, dy: 18, label: 'Pojok Matcha' },
-      { dx: 7, dy: 17, label: 'Bangku Jendela' },
+      { dx: -6, dy: 10, label: 'Meja Barista' },
+      { dx: 4, dy: 10, label: 'Teras Lampion' },
+      { dx: -3, dy: 14, label: 'Pojok Matcha' },
+      { dx: 6, dy: 14, label: 'Bangku Jendela' },
     ],
   },
   {
@@ -81,12 +83,12 @@ export const TOWN_ZONES: TownZoneDef[] = [
     accent: '#FF4081',
     icon: Flower2,
     x: 28,
-    y: 72,
+    y: 74,
     seats: [
       { dx: -7, dy: 9, label: 'Bawah Pohon' },
-      { dx: 4, dy: 10, label: 'Bangku Lampion' },
-      { dx: -1, dy: 15, label: 'Jalan Setapak' },
-      { dx: 9, dy: 14, label: 'Tepi Bunga' },
+      { dx: 4, dy: 9, label: 'Bangku Lampion' },
+      { dx: -1, dy: 14, label: 'Jalan Setapak' },
+      { dx: 9, dy: 13, label: 'Tepi Bunga' },
     ],
   },
   {
@@ -97,15 +99,67 @@ export const TOWN_ZONES: TownZoneDef[] = [
     accent: '#2B8A9E',
     icon: CloudRain,
     x: 73,
-    y: 72,
+    y: 74,
     seats: [
       { dx: -6, dy: 9, label: 'Tepi Teratai' },
       { dx: 5, dy: 9, label: 'Gazebo Tengah' },
-      { dx: -1, dy: 15, label: 'Dermaga Kayu' },
-      { dx: 9, dy: 14, label: 'Bangku Hujan' },
+      { dx: -1, dy: 14, label: 'Dermaga Kayu' },
+      { dx: 8, dy: 13, label: 'Bangku Hujan' },
     ],
   },
 ];
+
+const TOWN_ZONES_EN: Record<
+  TownZoneId,
+  { name: string; shortName: string; description: string; seatLabels: string[] }
+> = {
+  library: {
+    name: 'Lotus Library',
+    shortName: 'Library',
+    description: 'Quiet wooden desks with tall bookshelves and warm reading lamps.',
+    seatLabels: ['Window Desk', 'Lamp Desk', 'Archive Corner', 'Book Balcony'],
+  },
+  observatory: {
+    name: 'Starlight Tower',
+    shortName: 'Observatory',
+    description: 'Wooden hilltop dome with a telescope for deep focus sessions.',
+    seatLabels: ['Telescope Deck', 'Star Map Desk', 'Upper Veranda'],
+  },
+  cafe: {
+    name: 'Focus Matcha Café',
+    shortName: 'Matcha Café',
+    description: 'Warm matcha house with gentle green tea aroma & lo-fi beats.',
+    seatLabels: ['Barista Counter', 'Lantern Terrace', 'Matcha Nook', 'Window Bench'],
+  },
+  sakura: {
+    name: 'Sakura Garden',
+    shortName: 'Sakura Park',
+    description: 'Stone garden benches beneath blooming cherry blossom trees.',
+    seatLabels: ['Under Blossom', 'Lantern Bench', 'Garden Path', 'Petal Edge'],
+  },
+  pavilion: {
+    name: 'Rainy Pond Pavilion',
+    shortName: 'Pond Pavilion',
+    description: 'Wooden gazebo above the lotus pond with soothing water ripples.',
+    seatLabels: ['Lotus Edge', 'Center Gazebo', 'Wooden Pier', 'Rain Bench'],
+  },
+};
+
+export function localizeTownZone(zone: TownZoneDef, lang: AppLanguage): TownZoneDef {
+  if (lang !== 'en') return zone;
+  const en = TOWN_ZONES_EN[zone.id];
+  if (!en) return zone;
+  return {
+    ...zone,
+    name: en.name,
+    shortName: en.shortName,
+    description: en.description,
+    seats: zone.seats.map((s, idx) => ({
+      ...s,
+      label: en.seatLabels[idx] ?? s.label,
+    })),
+  };
+}
 
 interface FocusTownCanvasProps {
   weather: TownWeather;
@@ -193,12 +247,18 @@ export function FocusTownCanvas({
   onSelectSeat,
   onSelectBuddy,
 }: FocusTownCanvasProps) {
+  const { language } = useApp();
   const palette = WEATHER_THEMES[weather];
 
   const myInTown = presences.find((p) => p.isCurrentUser);
   const peers = presences.filter((p) => !p.isCurrentUser);
 
-  const activeZoneDef = TOWN_ZONES.find((z) => z.id === selectedZone) || TOWN_ZONES[0];
+  const localizedZones = React.useMemo(
+    () => TOWN_ZONES.map((z) => localizeTownZone(z, language)),
+    [language]
+  );
+
+  const activeZoneDef = localizedZones.find((z) => z.id === selectedZone) || localizedZones[0];
   const activeSeatOffset =
     activeZoneDef.seats[selectedSeat % activeZoneDef.seats.length] || activeZoneDef.seats[0];
 
@@ -208,7 +268,7 @@ export function FocusTownCanvas({
   };
 
   return (
-    <div className="relative w-full aspect-[16/10] min-h-[340px] sm:min-h-[420px] rounded-3xl overflow-hidden border border-[#c5d6ec] dark:border-[#233554] shadow-sm select-none">
+    <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] min-h-[390px] sm:min-h-[440px] rounded-3xl overflow-hidden border border-[#c5d6ec] dark:border-[#233554] shadow-sm select-none">
       {/* Illustrated SVG Village Backdrop */}
       <svg
         viewBox="0 0 1000 625"
@@ -409,7 +469,7 @@ export function FocusTownCanvas({
       )}
 
       {/* Interactive Zone Markers & Seat Hotspots */}
-      {TOWN_ZONES.map((zone) => {
+      {localizedZones.map((zone) => {
         const isZoneSelected = zone.id === selectedZone;
         const Icon = zone.icon;
         const occupantsInZone = presences.filter((p) => p.zoneId === zone.id).length;
@@ -420,11 +480,14 @@ export function FocusTownCanvas({
             <button
               type="button"
               onClick={() => onSelectSeat(zone.id, 0)}
-              style={{ left: `${zone.x}%`, top: `${zone.y - 12}%` }}
-              className={`-translate-x-1/2 -translate-y-1/2 absolute z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all whitespace-nowrap cursor-pointer shadow-sm ${
+              style={{
+                left: `${zone.x}%`,
+                top: `${zone.id === 'sakura' || zone.id === 'pavilion' ? zone.y - 9 : zone.y - 13}%`,
+              }}
+              className={`-translate-x-1/2 -translate-y-1/2 absolute z-20 inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[10px] sm:text-[11px] font-semibold border transition-all whitespace-nowrap cursor-pointer shadow-sm ${
                 isZoneSelected
                   ? 'bg-[#0a192f] dark:bg-[#64ffda] text-[#e6f1ff] dark:text-[#0a192f] border-transparent scale-105'
-                  : 'bg-white/92 dark:bg-[#172a45]/92 text-[#0a192f] dark:text-[#e6f1ff] border-[#c5d6ec] dark:border-[#2e4a72] hover:scale-105'
+                  : 'bg-white/94 dark:bg-[#172a45]/94 text-[#0a192f] dark:text-[#e6f1ff] border-[#c5d6ec] dark:border-[#2e4a72] hover:scale-105'
               }`}
             >
               <span style={{ color: isZoneSelected ? undefined : zone.accent }} className="inline-flex">
@@ -432,7 +495,7 @@ export function FocusTownCanvas({
               </span>
               <span>{zone.shortName}</span>
               {occupantsInZone > 0 && (
-                <span className="font-mono text-[10px] opacity-80">· {occupantsInZone}</span>
+                <span className="font-mono text-[9px] sm:text-[10px] opacity-80">· {occupantsInZone}</span>
               )}
             </button>
 
@@ -451,9 +514,17 @@ export function FocusTownCanvas({
                     left: `${zone.x + seat.dx}%`,
                     top: `${zone.y + seat.dy}%`,
                   }}
-                  title={`Duduk di ${zone.name} (${seat.label})`}
+                  title={
+                    language === 'en'
+                      ? `Sit in ${zone.name} (${seat.label})`
+                      : `Duduk di ${zone.name} (${seat.label})`
+                  }
                   className="absolute -translate-x-1/2 -translate-y-1/2 z-10 w-5 h-5 rounded-full border-2 border-white/90 dark:border-[#0a192f] shadow-sm transition-transform hover:scale-125 cursor-pointer flex items-center justify-center"
-                  aria-label={`Pilih kursi ${seat.label} di ${zone.name}`}
+                  aria-label={
+                    language === 'en'
+                      ? `Select seat ${seat.label} in ${zone.name}`
+                      : `Pilih kursi ${seat.label} di ${zone.name}`
+                  }
                 >
                   <span
                     className="w-2.5 h-2.5 rounded-full"
@@ -468,7 +539,7 @@ export function FocusTownCanvas({
 
       {/* Other Real Learners in FocusTown */}
       {peers.map((buddy) => {
-        const zone = TOWN_ZONES.find((z) => z.id === buddy.zoneId) || TOWN_ZONES[0];
+        const zone = localizedZones.find((z) => z.id === buddy.zoneId) || localizedZones[0];
         const seat = zone.seats[buddy.seatIndex % zone.seats.length] || zone.seats[0];
         return (
           <motion.button
@@ -516,17 +587,21 @@ export function FocusTownCanvas({
         layout
         transition={{ type: 'spring', stiffness: 220, damping: 24 }}
         style={{
-          left: `${myCoord.x}%`,
-          top: `${myCoord.y}%`,
+          left: `${Math.max(10, Math.min(90, myCoord.x))}%`,
+          top: `${Math.max(18, Math.min(89, myCoord.y))}%`,
         }}
-        className="absolute -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center pointer-events-none"
+        className="absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center pointer-events-none"
       >
         {(myStatusText || myFocusing) && (
-          <div className="mb-1 max-w-[165px] px-2 py-0.5 rounded-lg bg-white/96 dark:bg-[#172a45]/96 border border-[#FF4081]/50 text-[10px] font-medium text-[#0a192f] dark:text-[#e6f1ff] truncate shadow-sm">
-            {myFocusing ? 'Sedang Fokus' : myStatusText}
+          <div
+            className={`mb-1 max-w-[132px] sm:max-w-[170px] px-2 py-0.5 rounded-lg bg-white/96 dark:bg-[#172a45]/96 border border-[#FF4081]/50 text-[10px] font-medium text-[#0a192f] dark:text-[#e6f1ff] truncate shadow-sm ${
+              myCoord.x < 26 ? 'self-start -ml-2' : myCoord.x > 74 ? 'self-end -mr-2' : ''
+            }`}
+          >
+            {myFocusing ? (language === 'en' ? 'Focusing' : 'Sedang Fokus') : myStatusText}
           </div>
         )}
-        <div className="relative">
+        <div className="relative scale-90 sm:scale-100">
           <FrogyMascot
             mood={myFocusing ? 'studying' : myMood}
             equippedMascot={myMascot}
@@ -541,8 +616,8 @@ export function FocusTownCanvas({
             </span>
           )}
         </div>
-        <span className="mt-0.5 px-2 py-0.5 rounded-full bg-[#FF4081] text-white text-[10px] font-bold whitespace-nowrap shadow-sm">
-          {myName.split(' ')[0]} (Kamu)
+        <span className="mt-0.5 px-2 py-0.5 rounded-full bg-[#FF4081] text-white text-[9px] sm:text-[10px] font-bold whitespace-nowrap shadow-sm">
+          {myName.split(' ')[0]} {language === 'en' ? '(You)' : '(Kamu)'}
         </span>
       </motion.div>
     </div>

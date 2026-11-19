@@ -3,9 +3,10 @@ import { X, UploadCloud, FileText, Check } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { formatFileSize } from '../lib/api';
+import { APP_COPY } from '../lib/i18n';
 
 export function UploadModal() {
-  const { uploadModalOpen, setUploadModalOpen, folders, uploadStudyFile } = useApp();
+  const { uploadModalOpen, setUploadModalOpen, folders, uploadStudyFile, language } = useApp();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
   const [folderId, setFolderId] = useState<string>('');
@@ -13,6 +14,7 @@ export function UploadModal() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const t = APP_COPY[language].upload;
 
   useEffect(() => {
     if (uploadModalOpen && folders.length > 0 && !folderId) {
@@ -39,7 +41,7 @@ export function UploadModal() {
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedFile) {
-      setError('Pilih atau seret file materi terlebih dahulu.');
+      setError(t.errorEmpty);
       return;
     }
 
@@ -51,7 +53,7 @@ export function UploadModal() {
       setTitle('');
       setUploadModalOpen(false);
     } catch (err: any) {
-      setError(err.message || 'Gagal mengunggah file.');
+      setError(err.message || t.errorFail);
     } finally {
       setUploading(false);
     }
@@ -78,17 +80,17 @@ export function UploadModal() {
             <div className="flex items-start justify-between gap-4 mb-5">
               <div>
                 <h2 className="font-display text-xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                  Unggah Materi Belajar
+                  {t.title}
                 </h2>
                 <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1">
-                  Mendukung PDF, DOCX, PPTX, Gambar, Markdown, dan TXT hingga 20 MB.
+                  {t.subtitle}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setUploadModalOpen(false)}
-                className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#8892b0] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
-                aria-label="Tutup dialog unggah"
+                className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
+                aria-label={t.closeAria}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -129,7 +131,7 @@ export function UploadModal() {
                         {selectedFile.name}
                       </p>
                       <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] font-mono tabular-nums">
-                        {formatFileSize(selectedFile.size)} · Klik untuk ganti file
+                        {formatFileSize(selectedFile.size)} · {t.clickToChange}
                       </p>
                     </div>
                     <Check className="w-5 h-5 text-[#10b981] dark:text-[#64ffda] shrink-0" />
@@ -138,10 +140,10 @@ export function UploadModal() {
                   <div className="space-y-2">
                     <UploadCloud className="w-8 h-8 mx-auto text-[#0284c7] dark:text-[#64ffda]" />
                     <p className="text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff]">
-                      Seret & lepas file di sini, atau klik untuk memilih
+                      {t.dropPrompt}
                     </p>
                     <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1]">
-                      PDF · DOCX · PPTX · PNG/JPG · Markdown
+                      {t.formats}
                     </p>
                   </div>
                 )}
@@ -149,27 +151,27 @@ export function UploadModal() {
 
               <div>
                 <label className="block text-xs font-medium text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
-                  Judul Materi
+                  {t.titleLabel}
                 </label>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Contoh: Rangkuman Bab 5 Basis Data"
+                  placeholder={t.titlePlaceholder}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
-                  Simpan ke Folder Mata Kuliah
+                  {t.folderLabel}
                 </label>
                 <select
                   value={folderId}
                   onChange={(e) => setFolderId(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
                 >
-                  <option value="">Tanpa Folder</option>
+                  <option value="">{t.noFolder}</option>
                   {folders.map((folder) => (
                     <option key={folder.id} value={folder.id}>
                       {folder.name}
@@ -188,14 +190,14 @@ export function UploadModal() {
                   onClick={() => setUploadModalOpen(false)}
                   className="px-4 py-2.5 rounded-xl text-sm font-medium text-[#324a6d] dark:text-[#a8b2d1] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] transition-colors cursor-pointer"
                 >
-                  Batal
+                  {t.cancel}
                 </button>
                 <button
                   type="submit"
                   disabled={uploading || !selectedFile}
                   className="px-5 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
                 >
-                  {uploading ? 'Mengunggah...' : 'Simpan ke Drive'}
+                  {uploading ? t.uploading : t.saveToDrive}
                 </button>
               </div>
             </form>

@@ -34,16 +34,24 @@ export function isPlaceholderContentText(text?: string | null): boolean {
 export async function extractTextFromBuffer(
   buffer: ArrayBuffer,
   fileType: string,
-  mimeType = 'image/png'
+  mimeType = 'image/png',
+  lang: 'id' | 'en' = 'id'
 ): Promise<{ text: string; materialImage: { base64: string; mimeType: string } | null; detailLabel: string }> {
   const kind = fileType.toUpperCase();
+  const locale = lang === 'en' ? 'en-US' : 'id-ID';
 
   if (kind === 'MD' || kind === 'TXT' || kind === 'CSV' || kind === 'JSON') {
     const decoded = new TextDecoder('utf-8').decode(buffer).slice(0, 45000).trim();
     return {
       text: decoded,
       materialImage: null,
-      detailLabel: decoded ? `${decoded.length} karakter teks` : 'Teks kosong',
+      detailLabel: decoded
+        ? lang === 'en'
+          ? `${decoded.length.toLocaleString(locale)} text characters`
+          : `${decoded.length} karakter teks`
+        : lang === 'en'
+          ? 'Empty text'
+          : 'Teks kosong',
     };
   }
 
@@ -51,7 +59,7 @@ export async function extractTextFromBuffer(
     try {
       const pdfDoc = await loadPdfDocument(buffer);
       const numPages = pdfDoc.numPages || 0;
-      const text = await extractPdfTextSummary(pdfDoc, 30, 16000);
+      const text = await extractPdfTextSummary(pdfDoc, 45, 26000);
       let materialImage: { base64: string; mimeType: string } | null = null;
       if (text.trim().length < 80) {
         materialImage = await renderPdfFirstPageSnapshot(pdfDoc, 1);
@@ -60,31 +68,48 @@ export async function extractTextFromBuffer(
         text,
         materialImage,
         detailLabel: text
-          ? `${numPages} halaman PDF (${text.length.toLocaleString('id-ID')} karakter)`
+          ? lang === 'en'
+            ? `${numPages} PDF pages (${text.length.toLocaleString(locale)} characters)`
+            : `${numPages} halaman PDF (${text.length.toLocaleString(locale)} karakter)`
           : materialImage
-            ? `${numPages} halaman PDF (mode visual halaman 1)`
-            : 'PDF kosong',
+            ? lang === 'en'
+              ? `${numPages} PDF pages (page 1 visual mode)`
+              : `${numPages} halaman PDF (mode visual halaman 1)`
+            : lang === 'en'
+              ? 'Empty PDF'
+              : 'PDF kosong',
       };
     } catch {
-      return { text: '', materialImage: null, detailLabel: 'Gagal membaca PDF' };
+      return {
+        text: '',
+        materialImage: null,
+        detailLabel: lang === 'en' ? 'Failed to parse PDF' : 'Gagal membaca PDF',
+      };
     }
   }
 
   if (kind === 'DOCX') {
     try {
       const rawRes = await mammoth.extractRawText({ arrayBuffer: buffer.slice(0) });
-      const text = (rawRes.value || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 18000);
+      const text = (rawRes.value || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 26000);
       if (text) {
         return {
           text,
           materialImage: null,
-          detailLabel: `Dokumen Word (${text.length.toLocaleString('id-ID')} karakter)`,
+          detailLabel:
+            lang === 'en'
+              ? `Word Document (${text.length.toLocaleString(locale)} characters)`
+              : `Dokumen Word (${text.length.toLocaleString(locale)} karakter)`,
         };
       }
     } catch {
       // ignore and fall back
     }
-    return { text: '', materialImage: null, detailLabel: 'DOCX kosong' };
+    return {
+      text: '',
+      materialImage: null,
+      detailLabel: lang === 'en' ? 'Empty DOCX' : 'DOCX kosong',
+    };
   }
 
   if (kind === 'PPTX') {
@@ -98,14 +123,21 @@ export async function extractTextFromBuffer(
         ].filter(Boolean);
         return lines.join('\n');
       });
-      const text = blocks.join('\n\n').slice(0, 18000).trim();
+      const text = blocks.join('\n\n').slice(0, 26000).trim();
       return {
         text,
         materialImage: null,
-        detailLabel: `${slides.length} slide presentasi (${text.length.toLocaleString('id-ID')} karakter)`,
+        detailLabel:
+          lang === 'en'
+            ? `${slides.length} presentation slides (${text.length.toLocaleString(locale)} characters)`
+            : `${slides.length} slide presentasi (${text.length.toLocaleString(locale)} karakter)`,
       };
     } catch {
-      return { text: '', materialImage: null, detailLabel: 'PPTX kosong' };
+      return {
+        text: '',
+        materialImage: null,
+        detailLabel: lang === 'en' ? 'Empty PPTX' : 'PPTX kosong',
+      };
     }
   }
 
@@ -114,7 +146,13 @@ export async function extractTextFromBuffer(
     return {
       text: '',
       materialImage: compressed,
-      detailLabel: compressed ? 'Gambar materi siap dibaca AI' : 'Gambar tidak terbaca',
+      detailLabel: compressed
+        ? lang === 'en'
+          ? 'Material image ready for AI'
+          : 'Gambar materi siap dibaca AI'
+        : lang === 'en'
+          ? 'Unreadable image'
+          : 'Gambar tidak terbaca',
     };
   }
 
@@ -123,11 +161,13 @@ export async function extractTextFromBuffer(
 
 export async function extractStudyFileContext(
   file: StudyFile,
-  uid?: string | null
+  uid?: string | null,
+  lang: 'id' | 'en' = 'id'
 ): Promise<ExtractedStudyContext> {
   const sections: string[] = [];
   let materialImage: { base64: string; mimeType: string } | null = null;
   let detailLabel = '';
+  const locale = lang === 'en' ? 'en-US' : 'id-ID';
 
   // 1. Check existing real contentText (skipping placeholder stub text)
   if (file.contentText && !isPlaceholderContentText(file.contentText)) {
@@ -153,13 +193,19 @@ export async function extractStudyFileContext(
           .trim();
         if (slideText) {
           sections.push(slideText);
-          detailLabel = `${edit.pptxSlides.length} slide teredit`;
+          detailLabel =
+            lang === 'en'
+              ? `${edit.pptxSlides.length} edited slides`
+              : `${edit.pptxSlides.length} slide teredit`;
         }
       } else if (edit.kind === 'docx' && edit.docxHtml?.trim()) {
         const plain = extractHtmlPlainText(edit.docxHtml);
         if (plain) {
           sections.push(plain);
-          detailLabel = `Dokumen teredit (${plain.length.toLocaleString('id-ID')} karakter)`;
+          detailLabel =
+            lang === 'en'
+              ? `Edited document (${plain.length.toLocaleString(locale)} characters)`
+              : `Dokumen teredit (${plain.length.toLocaleString(locale)} karakter)`;
         }
       } else if (edit.plainText?.trim()) {
         sections.push(edit.plainText.trim());
@@ -176,7 +222,7 @@ export async function extractStudyFileContext(
   if (combinedSoFar.length < 150 || isImageFile) {
     const bin = await loadStudyFileBinary(file, uid);
     if (bin && bin.buffer.byteLength > 0) {
-      const extracted = await extractTextFromBuffer(bin.buffer, file.fileType, bin.mimeType);
+      const extracted = await extractTextFromBuffer(bin.buffer, file.fileType, bin.mimeType, lang);
       if (extracted.text && !combinedSoFar.includes(extracted.text.slice(0, 80))) {
         sections.unshift(extracted.text);
       }
@@ -194,11 +240,14 @@ export async function extractStudyFileContext(
     .map((s) => s.trim())
     .filter((s) => s && !isPlaceholderContentText(s))
     .join('\n\n')
-    .slice(0, 16000)
+    .slice(0, 26000)
     .trim();
 
   if (!detailLabel && finalText) {
-    detailLabel = `${finalText.length.toLocaleString('id-ID')} karakter materi`;
+    detailLabel =
+      lang === 'en'
+        ? `${finalText.length.toLocaleString(locale)} study characters`
+        : `${finalText.length.toLocaleString(locale)} karakter materi`;
   }
 
   return {

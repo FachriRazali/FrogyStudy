@@ -3,7 +3,63 @@
   "rewrites": [
     {
       "source": "/api/lms/:slug*",
-      "destination": "/api/lms/handler"
+      "destination": "/api/lms/handler?slug=:slug*"
+    },
+    {
+      "source": "/api/health",
+      "destination": "/api/app/handler?__route=health"
+    },
+    {
+      "source": "/api/auth/:slug*",
+      "destination": "/api/app/handler?__route=auth/:slug*"
+    },
+    {
+      "source": "/api/dashboard",
+      "destination": "/api/app/handler?__route=dashboard"
+    },
+    {
+      "source": "/api/folders",
+      "destination": "/api/app/handler?__route=folders"
+    },
+    {
+      "source": "/api/folders/:slug*",
+      "destination": "/api/app/handler?__route=folders/:slug*"
+    },
+    {
+      "source": "/api/files",
+      "destination": "/api/app/handler?__route=files"
+    },
+    {
+      "source": "/api/files/:slug*",
+      "destination": "/api/app/handler?__route=files/:slug*"
+    },
+    {
+      "source": "/api/shop",
+      "destination": "/api/app/handler?__route=shop"
+    },
+    {
+      "source": "/api/shop/:slug*",
+      "destination": "/api/app/handler?__route=shop/:slug*"
+    },
+    {
+      "source": "/api/quests",
+      "destination": "/api/app/handler?__route=quests"
+    },
+    {
+      "source": "/api/quests/:slug*",
+      "destination": "/api/app/handler?__route=quests/:slug*"
+    },
+    {
+      "source": "/api/leaderboard",
+      "destination": "/api/app/handler?__route=leaderboard"
+    },
+    {
+      "source": "/api/arena/reward",
+      "destination": "/api/app/handler?__route=arena/reward"
+    },
+    {
+      "source": "/api/lobby/:slug*",
+      "destination": "/api/app/handler?__route=lobby/:slug*"
     },
     {
       "source": "/((?!api/).*)",

@@ -1,5 +1,5 @@
 export type FileStatus = 'UNREAD' | 'IN_PROGRESS' | 'COMPLETED';
-export type ShopCategory = 'Hat' | 'Glasses' | 'Background' | 'Mascot';
+export type ShopCategory = 'Hat' | 'Glasses' | 'Background' | 'Mascot' | 'Utility';
 export type FrogyMood = 'happy' | 'studying' | 'celebrating' | 'reminder';
 
 export interface UserProfile {
@@ -9,6 +9,14 @@ export interface UserProfile {
   xp: number;
   coins: number;
   streakCount: number;
+  streakFreezes?: number;
+  longestStreak?: number;
+  totalFocusMinutes?: number;
+  campus?: string | null;
+  classGroup?: string | null;
+  referralCode?: string | null;
+  referredBy?: string | null;
+  referralCount?: number;
   lastActiveDate: string;
   equippedItem: string | null;
   equippedHat: string | null;
@@ -80,11 +88,86 @@ export interface LeaderboardEntry {
   level: number;
   streakCount: number;
   completedFiles: number;
+  campus?: string | null;
+  classGroup?: string | null;
+  weeklyFocusMinutes?: number;
   equippedHat: string | null;
   equippedGlasses: string | null;
   equippedBackground: string | null;
   equippedMascot: string | null;
   isCurrentUser: boolean;
+}
+
+export interface StudyLogEntry {
+  id: string;
+  userId: string;
+  date: string;
+  minutes: number;
+  sessions: number;
+  subjectBreakdown: Record<string, number>;
+  updatedAt: string;
+}
+
+export interface CalendarReminderItem {
+  id: string;
+  userId: string;
+  title: string;
+  courseShortname: string;
+  dueDate: string;
+  isCompleted: boolean;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReferralClaimItem {
+  id: string;
+  code: string;
+  ownerUid: string;
+  claimantUid: string;
+  claimantName: string;
+  rewardCoins: number;
+  claimedAt: string;
+}
+
+export interface StudyRoom {
+  id: string;
+  inviteCode: string;
+  name: string;
+  subject: string;
+  hostUid: string;
+  hostName: string;
+  focusMinutes: number;
+  isRunning: boolean;
+  timerEndsAt: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudyRoomParticipant {
+  id: string;
+  roomId: string;
+  userId: string;
+  name: string;
+  statusText: string;
+  isFocusing: boolean;
+  equippedHat: string | null;
+  equippedGlasses: string | null;
+  equippedMascot: string | null;
+  joinedAt: string;
+  updatedAt: string;
+  isCurrentUser?: boolean;
+}
+
+export interface StudyRoomMessage {
+  id: string;
+  roomId: string;
+  userId: string;
+  userName: string;
+  text: string;
+  kind: 'chat' | 'cheer' | 'timer';
+  createdAt: string;
 }
 
 export interface DashboardPayload {
@@ -112,6 +195,7 @@ export interface RewardEvent {
   coinsGained: number;
   streakUpdated: boolean;
   newStreak: number;
+  streakFreezeUsed?: boolean;
   leveledUp: boolean;
   newLevel: number;
   completedQuests: { title: string; xpReward: number; coinReward: number }[];

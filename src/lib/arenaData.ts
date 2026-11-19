@@ -182,6 +182,56 @@ export const ARENA_STARTER_PACKS: ArenaStarterPack[] = [
         explanation: 'Menyimpan parent[v] = u setiap kali relaksasi berhasil memungkinkan kita melacak rute terbalik dari tujuan ke source.',
         difficulty: 'hard',
       },
+      {
+        id: 'mcq_dij_6',
+        type: 'mcq',
+        question: 'Saat mengimplementasikan Dijkstra dengan Min-Heap pada bahasa pemrograman modern tanpa decrease-key, teknik apa yang digunakan?',
+        options: ['Lazy deletion (mengabaikan entri usang saat di-pop)', 'Mengurutkan ulang seluruh graf dengan Bubble Sort', 'Menghapus semua simpul berderajat ganjil', 'Mengubah Min-Heap menjadi Stack'],
+        correctIndex: 0,
+        explanation: 'Entri baru didorong ke heap dan entri lama yang jaraknya > dist[u] cukup dilewati saat dikeluarkan dari heap.',
+        difficulty: 'medium',
+      },
+      {
+        id: 'mcq_dij_7',
+        type: 'mcq',
+        question: 'Pada graf lengkap padat (E ≈ V²), variasi Dijkstra tanpa Heap (Adjacency Matrix + scan linear) memiliki kompleksitas...',
+        options: ['O(V²)', 'O(V)', 'O(log V)', 'O(V! )'],
+        correctIndex: 0,
+        explanation: 'Melakukan scan linear O(V) untuk setiap dari V simpul menghasilkan O(V²), yang bisa lebih ringkas daripada O(V² log V) pada graf sangat padat.',
+        difficulty: 'medium',
+      },
+      {
+        id: 'mcq_dij_8',
+        type: 'mcq',
+        question: 'Jika sebuah simpul v tidak dapat dijangkau sama sekali dari simpul sumber s, berapakah nilai akhir dist[v] setelah Dijkstra selesai?',
+        options: ['Infinity (tak hingga)', '0', '-1', 'Jumlah bobot seluruh sisi'],
+        correctIndex: 0,
+        explanation: 'Karena tidak pernah terkena relaksasi yang valid, dist[v] tetap pada nilai inisialisasi awal yaitu Infinity.',
+        difficulty: 'easy',
+      },
+      {
+        id: 'mcq_dij_9',
+        type: 'mcq',
+        question: 'Mengapa algoritma A* (A-Star) dapat lebih cepat daripada Dijkstra saat mencari rute menuju satu simpul tujuan T?',
+        options: [
+          'A* memakai fungsi heuristik admissible h(n) yang mengarahkan pencarian mendekati target T',
+          'A* mengabaikan semua bobot sisi di graf',
+          'A* selalu mengunjungi seluruh simpul dua kali',
+          'A* tidak memerlukan titik awal',
+        ],
+        correctIndex: 0,
+        explanation: 'Heuristik h(n) memprioritaskan simpul dengan estimasi total f(n) = g(n) + h(n) terkecil ke arah target.',
+        difficulty: 'hard',
+      },
+      {
+        id: 'mcq_dij_10',
+        type: 'mcq',
+        question: 'Berapakah jarak terpendek A -> C jika sisi A -> B = 2, B -> C = 3, dan A -> C = 8?',
+        options: ['5', '8', '6', '13'],
+        correctIndex: 0,
+        explanation: 'Jalur A -> B -> C bernilai 2 + 3 = 5, lebih pendek daripada sisi langsung A -> C bernilai 8.',
+        difficulty: 'easy',
+      },
     ],
     tfQuestions: [
       {
@@ -228,6 +278,51 @@ export const ARENA_STARTER_PACKS: ArenaStarterPack[] = [
         correctIndex: 0,
         explanation: 'Benar. Itulah tujuan utama Single-Source Shortest Path dari Algoritma Dijkstra.',
         difficulty: 'easy',
+      },
+      {
+        id: 'tf_dij_6',
+        type: 'true_false',
+        question: 'Algoritma Dijkstra termasuk paradigma algoritma Greedy karena selalu memilih simpul dengan jarak sementara terkecil.',
+        options: ['Benar', 'Salah'],
+        correctIndex: 0,
+        explanation: 'Benar. Pilihan lokal terbaik (jarak minimum saat ini) dijamin optimal selama tidak ada bobot negatif.',
+        difficulty: 'easy',
+      },
+      {
+        id: 'tf_dij_7',
+        type: 'true_false',
+        question: 'Jika kita hanya butuh jarak terpendek ke satu simpul target T, kita boleh berhenti segera ketika T pertama kali dimasukkan ke dalam heap.',
+        options: ['Benar', 'Salah'],
+        correctIndex: 1,
+        explanation: 'Salah. Jarak T baru benar-benar final saat T keluar (di-pop) dari Min-Priority Queue, bukan saat pertama kali masuk.',
+        difficulty: 'hard',
+      },
+      {
+        id: 'tf_dij_8',
+        type: 'true_false',
+        question: 'Menyimpan array parent[] setiap kali relaksasi berhasil berguna untuk merekonstruksi urutan simpul pada rute terpendek.',
+        options: ['Benar', 'Salah'],
+        correctIndex: 0,
+        explanation: 'Benar. Tanpa array predecessor/parent, kita hanya mengetahui total jaraknya saja tanpa daftar simpul rutenya.',
+        difficulty: 'easy',
+      },
+      {
+        id: 'tf_dij_9',
+        type: 'true_false',
+        question: 'Graf yang memiliki bobot sisi bernilai 0 masih dapat diselesaikan dengan benar oleh Algoritma Dijkstra.',
+        options: ['Benar', 'Salah'],
+        correctIndex: 0,
+        explanation: 'Benar. Syarat Dijkstra adalah bobot non-negatif (w >= 0), sehingga bobot nol tetap diperbolehkan.',
+        difficulty: 'medium',
+      },
+      {
+        id: 'tf_dij_10',
+        type: 'true_false',
+        question: 'Untuk mencari All-Pairs Shortest Path pada graf besar yang memiliki bobot negatif, algoritma yang tepat adalah BFS berulang.',
+        options: ['Benar', 'Salah'],
+        correctIndex: 1,
+        explanation: 'Salah. BFS tidak mendukung bobot berbeda/negatif; gunakan Floyd-Warshall atau Johnson Algorithm.',
+        difficulty: 'medium',
       },
     ],
     bossQuestions: [
@@ -418,6 +513,56 @@ export const ARENA_STARTER_PACKS: ArenaStarterPack[] = [
         explanation: 'Membalik urutan integrasi dari dy dx ke dx dy sering kali memunculkan faktor x atau y yang memudahkan substitusi.',
         difficulty: 'hard',
       },
+      {
+        id: 'mcq_calc_6',
+        type: 'mcq',
+        question: 'Nilai integral ∫₀² ∫₀¹ (x + y) dx dy adalah...',
+        options: ['3', '2', '4', '1.5'],
+        correctIndex: 0,
+        explanation: '∫₀¹ (x + y) dx = 0.5 + y, lalu ∫₀² (0.5 + y) dy = 1 + 2 = 3.',
+        difficulty: 'medium',
+      },
+      {
+        id: 'mcq_calc_7',
+        type: 'mcq',
+        question: 'Pada koordinat polar, persamaan lingkaran x² + y² = 16 berkorespondensi dengan...',
+        options: ['r = 4', 'r = 16', 'θ = 4', 'r = 8'],
+        correctIndex: 0,
+        explanation: 'Karena r² = x² + y², maka r² = 16 menghasilkan jari-jari r = 4.',
+        difficulty: 'easy',
+      },
+      {
+        id: 'mcq_calc_8',
+        type: 'mcq',
+        question: 'Daerah annulus (cincin) 1 <= x² + y² <= 9 memiliki batas r dan θ berupa...',
+        options: [
+          '1 <= r <= 3, 0 <= θ <= 2π',
+          '1 <= r <= 9, 0 <= θ <= π',
+          '0 <= r <= 3, 0 <= θ <= 2π',
+          '1 <= r <= 3, 0 <= θ <= π/2',
+        ],
+        correctIndex: 0,
+        explanation: 'Jari-jari dalam √1 = 1 dan jari-jari luar √9 = 3 untuk satu putaran penuh 0 sampai 2π.',
+        difficulty: 'medium',
+      },
+      {
+        id: 'mcq_calc_9',
+        type: 'mcq',
+        question: 'Jika massa jenis pelat tipis adalah ρ(x, y), maka total massa pelat pada daerah D dihitung dengan...',
+        options: ['∬_D ρ(x, y) dA', '∬_D 1 dA', 'dρ/dx + dρ/dy', '∫_a^b ρ(x) dx'],
+        correctIndex: 0,
+        explanation: 'Total massa pelat merupakan integral lipat dua fungsi kerapatan ρ(x, y) terhadap elemen luas dA.',
+        difficulty: 'medium',
+      },
+      {
+        id: 'mcq_calc_10',
+        type: 'mcq',
+        question: 'Nilai rata-rata fungsi f(x, y) pada daerah R dengan luas A(R) adalah...',
+        options: ['(1 / A(R)) ∬_R f(x, y) dA', 'A(R) · ∬_R f(x, y) dA', '∬_R f(x, y)² dA', 'f(0, 0) / A(R)'],
+        correctIndex: 0,
+        explanation: 'Nilai rata-rata di 2D membagi integral total fungsi di atas R dengan luas daerah R.',
+        difficulty: 'hard',
+      },
     ],
     tfQuestions: [
       {
@@ -464,6 +609,51 @@ export const ARENA_STARTER_PACKS: ArenaStarterPack[] = [
         correctIndex: 1,
         explanation: 'Salah. Lingkaran penuh membutuhkan 0 <= θ <= 2π.',
         difficulty: 'easy',
+      },
+      {
+        id: 'tf_calc_6',
+        type: 'true_false',
+        question: 'Jika f(x, y) >= 0 pada daerah R, integral lipat dua dapat bernilai negatif ketika θ berada di kuadran III.',
+        options: ['Benar', 'Salah'],
+        correctIndex: 1,
+        explanation: 'Salah. Jika integran non-negatif di seluruh daerah integrasi, hasil integralnya selalu non-negatif.',
+        difficulty: 'medium',
+      },
+      {
+        id: 'tf_calc_7',
+        type: 'true_false',
+        question: 'Pada transformasi polar, x = r cos(θ) dan y = r sin(θ) memenuhi identitas x² + y² = r².',
+        options: ['Benar', 'Salah'],
+        correctIndex: 0,
+        explanation: 'Benar. Karena cos²(θ) + sin²(θ) = 1.',
+        difficulty: 'easy',
+      },
+      {
+        id: 'tf_calc_8',
+        type: 'true_false',
+        question: 'Jika integran dapat dipisahkan menjadi g(x)·h(y) pada persegi panjang [a,b]×[c,d], maka integral lipat dua sama dengan hasil kali ∫g(x)dx dan ∫h(y)dy.',
+        options: ['Benar', 'Salah'],
+        correctIndex: 0,
+        explanation: 'Benar. Pemisahan variabel berlaku selama batas kedua variabel berupa konstanta.',
+        difficulty: 'medium',
+      },
+      {
+        id: 'tf_calc_9',
+        type: 'true_false',
+        question: 'Kuadran pertama pada bidang-xy dinyatakan oleh sudut polar 0 <= θ <= π/2.',
+        options: ['Benar', 'Salah'],
+        correctIndex: 0,
+        explanation: 'Benar. Di kuadran I, x >= 0 dan y >= 0 sesuai sudut 0 sampai π/2 radian.',
+        difficulty: 'easy',
+      },
+      {
+        id: 'tf_calc_10',
+        type: 'true_false',
+        question: 'Mengubah urutan integrasi tidak pernah mempengaruhi batas-batas integral pada daerah berbentuk segitiga.',
+        options: ['Benar', 'Salah'],
+        correctIndex: 1,
+        explanation: 'Salah. Pada daerah non-persegi panjang seperti segitiga, batas fungsi harus diturunkan ulang sesuai sketsa daerah.',
+        difficulty: 'medium',
       },
     ],
     bossQuestions: [
@@ -634,4 +824,128 @@ export function playArenaSfx(kind: ArenaSfxKind, muted = false) {
   } catch {
     // Ignore audio context blocks safely
   }
+}
+
+export function shuffleItems<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export function shuffleQuizQuestionOptions(q: ArenaQuizQuestion): ArenaQuizQuestion {
+  if (q.type !== 'mcq' || q.options.length < 2) {
+    return { ...q };
+  }
+  const indexed = q.options.map((text, idx) => ({
+    text,
+    isCorrect: idx === q.correctIndex,
+  }));
+  const shuffled = shuffleItems(indexed);
+  const nextCorrectIndex = Math.max(
+    0,
+    shuffled.findIndex((item) => item.isCorrect)
+  );
+  return {
+    ...q,
+    options: shuffled.map((item) => item.text),
+    correctIndex: nextCorrectIndex,
+  };
+}
+
+export function buildRandomizedStarterQuiz(
+  pack: ArenaStarterPack,
+  format: 'mcq' | 'true_false' | 'mixed',
+  count: number,
+  allPacks: ArenaStarterPack[] = ARENA_STARTER_PACKS
+): ArenaQuizQuestion[] {
+  const otherPacks = allPacks.filter((p) => p.id !== pack.id);
+  const dedupePush = (target: ArenaQuizQuestion[], seen: Set<string>, candidates: ArenaQuizQuestion[]) => {
+    for (const q of candidates) {
+      const key = q.question.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      target.push(shuffleQuizQuestionOptions(q));
+    }
+  };
+
+  if (format === 'mcq') {
+    const seen = new Set<string>();
+    const pool: ArenaQuizQuestion[] = [];
+    dedupePush(pool, seen, shuffleItems([...pack.mcqQuestions, ...pack.bossQuestions]));
+    if (pool.length < count) {
+      for (const other of otherPacks) {
+        dedupePush(pool, seen, shuffleItems([...other.mcqQuestions, ...other.bossQuestions]));
+      }
+    }
+    return pool.slice(0, count);
+  }
+
+  if (format === 'true_false') {
+    const seen = new Set<string>();
+    const pool: ArenaQuizQuestion[] = [];
+    dedupePush(pool, seen, shuffleItems(pack.tfQuestions));
+    if (pool.length < count) {
+      for (const other of otherPacks) {
+        dedupePush(pool, seen, shuffleItems(other.tfQuestions));
+      }
+    }
+    return pool.slice(0, count);
+  }
+
+  // mixed
+  const mcqNeeded = Math.ceil(count * 0.6);
+  const tfNeeded = Math.max(0, count - mcqNeeded);
+  const mcqs = buildRandomizedStarterQuiz(pack, 'mcq', mcqNeeded, allPacks);
+  const tfs = buildRandomizedStarterQuiz(pack, 'true_false', tfNeeded, allPacks);
+  return shuffleItems([...mcqs, ...tfs]).slice(0, count);
+}
+
+export function randomizeBossDeck(questions: ArenaQuizQuestion[]): ArenaQuizQuestion[] {
+  return shuffleItems(questions).map((q) => shuffleQuizQuestionOptions(q));
+}
+
+export function localizeArenaBoss(boss: ArenaBossProfile, lang: 'id' | 'en'): ArenaBossProfile {
+  if (lang !== 'en') return boss;
+  const enMap: Record<BossId, Partial<ArenaBossProfile>> = {
+    slime: {
+      name: 'Procrastination Slime',
+      subtitle: 'Casual guardian of your early focus sprint',
+      difficultyLabel: 'Easy',
+      taunt: 'Scroll social media 5 more minutes... oops, an hour gone!',
+    },
+    golem: {
+      name: 'Midterm Golem',
+      subtitle: 'Stone sentinel of core formulas & concepts',
+      difficultyLabel: 'Medium',
+      taunt: 'Is your recall strong enough to withstand tricky questions?',
+    },
+    dragon: {
+      name: 'Final Deadline Dragon',
+      subtitle: 'Lord of the night before submission due',
+      difficultyLabel: 'Hard',
+      taunt: 'Only scholars with unstoppable streaks can defeat me!',
+    },
+  };
+  return { ...boss, ...(enMap[boss.id] || {}) };
+}
+
+export function localizeStarterPackMeta(
+  pack: ArenaStarterPack,
+  lang: 'id' | 'en'
+): { title: string; subject: string } {
+  if (lang !== 'en') return { title: pack.title, subject: pack.subject };
+  const enMap: Record<string, { title: string; subject: string }> = {
+    pack_dijkstra: {
+      title: "Graphs & Dijkstra's Algorithm",
+      subject: 'Algorithms & Data Structures',
+    },
+    pack_calculus: {
+      title: 'Double Integrals & Polar Coordinates',
+      subject: 'Multivariable Calculus',
+    },
+  };
+  return enMap[pack.id] || { title: pack.title, subject: pack.subject };
 }

@@ -37,6 +37,9 @@ import {
   VisualTextParagraph,
 } from '../lib/documentRenderers';
 import { loadStudyFileBinary } from '../lib/fileBlobStore';
+import { MarkdownViewer } from './MarkdownViewer';
+import { useApp } from '../context/AppContext';
+import { APP_COPY, AppLanguage } from '../lib/i18n';
 import {
   EditablePptxSlide,
   InkStroke,
@@ -48,6 +51,8 @@ import {
   WorkspacePage,
 } from '../types';
 import { InkCanvas } from './InkCanvas';
+
+type MaterialCopy = (typeof APP_COPY)['id' | 'en']['material'];
 
 interface MaterialRendererProps {
   file: StudyFile;
@@ -83,64 +88,7 @@ interface MaterialRendererProps {
 const TEXTBOX_COLORS = ['#1F1D1A', '#2563EB', '#FF4081', '#3E7B58', '#DC2626'];
 
 export function renderMarkdownBlocks(text: string): React.ReactNode {
-  const lines = text.split('\n');
-  return lines.map((line, i) => {
-    if (line.startsWith('# ')) {
-      return (
-        <h3
-          key={i}
-          className="font-display text-xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-4 first:mt-0 mb-2"
-        >
-          {line.slice(2)}
-        </h3>
-      );
-    }
-    if (line.startsWith('## ')) {
-      return (
-        <h4
-          key={i}
-          className="font-display text-base font-bold text-[#0284c7] dark:text-[#64ffda] mt-4 mb-1.5"
-        >
-          {line.slice(3)}
-        </h4>
-      );
-    }
-    if (line.startsWith('- [ ] ') || line.startsWith('- [x] ')) {
-      const checked = line.startsWith('- [x] ');
-      return (
-        <div
-          key={i}
-          className="flex items-start gap-2 text-sm text-[#0a192f] dark:text-[#e6f1ff] leading-relaxed"
-        >
-          <span
-            className={`mt-1 w-3.5 h-3.5 rounded border inline-flex items-center justify-center text-[10px] shrink-0 ${
-              checked
-                ? 'bg-[#10b981] border-[#10b981] text-white'
-                : 'border-[#93b3db] dark:border-[#2e4a72]'
-            }`}
-          >
-            {checked ? '✓' : ''}
-          </span>
-          <span className={checked ? 'line-through opacity-70' : ''}>{line.slice(6)}</span>
-        </div>
-      );
-    }
-    if (line.startsWith('- ')) {
-      return (
-        <li key={i} className="ml-4 list-disc text-sm text-[#0a192f] dark:text-[#e6f1ff] leading-relaxed">
-          {line.slice(2)}
-        </li>
-      );
-    }
-    if (!line.trim()) {
-      return <div key={i} className="h-2" />;
-    }
-    return (
-      <p key={i} className="text-sm text-[#0a192f] dark:text-[#e6f1ff] leading-relaxed">
-        {line}
-      </p>
-    );
-  });
+  return <MarkdownViewer content={text} />;
 }
 
 function PdfTextBoxesOverlay({
@@ -151,6 +99,8 @@ function PdfTextBoxesOverlay({
   onChangeBox,
   onDeleteBox,
   containerRef,
+  t,
+  language,
 }: {
   boxes: PdfTextBox[];
   pdfTextMode: boolean;
@@ -159,6 +109,8 @@ function PdfTextBoxesOverlay({
   onChangeBox: (id: string, patch: Partial<PdfTextBox>) => void;
   onDeleteBox: (id: string) => void;
   containerRef: React.RefObject<HTMLDivElement | null>;
+  t: MaterialCopy;
+  language: AppLanguage;
 }) {
   const dragStateRef = useRef<{
     id: string;
@@ -237,7 +189,7 @@ function PdfTextBoxesOverlay({
                   type="button"
                   onPointerDown={(e) => handleDragStart(e, box)}
                   className="p-1 rounded hover:bg-white/15 cursor-grab active:cursor-grabbing"
-                  title="Geser posisi kotak teks"
+                  title={t.moveBoxTitle}
                 >
                   <Move className="w-3 h-3" />
                 </button>
@@ -245,7 +197,7 @@ function PdfTextBoxesOverlay({
                   type="button"
                   onClick={() => onChangeBox(box.id, { fontSize: Math.max(10, box.fontSize - 2) })}
                   className="px-1.5 py-0.5 text-[10px] font-bold rounded hover:bg-white/15 cursor-pointer"
-                  title="Perkecil huruf"
+                  title={t.shrinkFontTitle}
                 >
                   A-
                 </button>
@@ -253,7 +205,7 @@ function PdfTextBoxesOverlay({
                   type="button"
                   onClick={() => onChangeBox(box.id, { fontSize: Math.min(32, box.fontSize + 2) })}
                   className="px-1.5 py-0.5 text-[10px] font-bold rounded hover:bg-white/15 cursor-pointer"
-                  title="Perbesar huruf"
+                  title={t.growFontTitle}
                 >
                   A+
                 </button>
@@ -266,14 +218,14 @@ function PdfTextBoxesOverlay({
                       box.color === c ? 'border-white scale-110' : 'border-white/40'
                     } cursor-pointer`}
                     style={{ backgroundColor: c }}
-                    aria-label={`Warna teks ${c}`}
+                    aria-label={`${language === 'en' ? 'Text color' : 'Warna teks'} ${c}`}
                   />
                 ))}
                 <button
                   type="button"
                   onClick={() => onDeleteBox(box.id)}
                   className="p-1 rounded text-[#FCA5A5] hover:bg-white/15 cursor-pointer"
-                  title="Hapus kotak teks"
+                  title={t.deleteBoxTitle}
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -284,7 +236,7 @@ function PdfTextBoxesOverlay({
               value={box.text}
               onFocus={() => onSelectBox(box.id)}
               onChange={(e) => onChangeBox(box.id, { text: e.target.value })}
-              placeholder="Ketik teks..."
+              placeholder={t.placeholderTextbox}
               rows={Math.max(1, box.text.split('\n').length)}
               style={{
                 color: box.color || '#1F1D1A',
@@ -317,6 +269,8 @@ function PdfSinglePageView({
   onSelectBox,
   onChangeBox,
   onDeleteBox,
+  t,
+  language,
 }: {
   pdfDoc: PDFDocumentProxy;
   pageNumber: number;
@@ -335,6 +289,8 @@ function PdfSinglePageView({
   onSelectBox: (id: string | null) => void;
   onChangeBox: (id: string, patch: Partial<PdfTextBox>) => void;
   onDeleteBox: (id: string) => void;
+  t: MaterialCopy;
+  language: AppLanguage;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -404,9 +360,11 @@ function PdfSinglePageView({
         onChangeBox={onChangeBox}
         onDeleteBox={onDeleteBox}
         containerRef={containerRef}
+        t={t}
+        language={language}
       />
       <span className="pointer-events-none absolute top-2.5 right-3 px-2 py-0.5 rounded-md bg-black/55 text-white font-mono text-[10px]">
-        Hal. {pageNumber}
+        {t.pageShort(pageNumber)}
       </span>
     </div>
   );
@@ -433,6 +391,8 @@ function InsertedBlankPdfPage({
   onSelectBox,
   onChangeBox,
   onDeleteBox,
+  t,
+  language,
 }: {
   pageNum: number;
   bIdx: number;
@@ -454,6 +414,8 @@ function InsertedBlankPdfPage({
   onSelectBox: (id: string | null) => void;
   onChangeBox: (id: string, patch: Partial<PdfTextBox>) => void;
   onDeleteBox: (id: string) => void;
+  t: MaterialCopy;
+  language: AppLanguage;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -477,8 +439,7 @@ function InsertedBlankPdfPage({
     >
       <div className="absolute top-2.5 left-3 right-3 z-10 flex items-center justify-between gap-2 pointer-events-none">
         <span className="px-2.5 py-0.5 rounded-md bg-[#0284c7] text-white font-mono text-[10px] font-semibold">
-          Halaman Tambahan (Setelah Hal. {pageNum} #{bIdx + 1}) ·{' '}
-          {orientation === 'landscape' ? 'Landscape' : 'Portrait'}
+          {t.addedPage(pageNum, bIdx + 1, orientation === 'landscape' ? 'Landscape' : 'Portrait')}
         </span>
         <div className="flex items-center gap-1.5 pointer-events-auto">
           {onToggleOrientation && (
@@ -489,7 +450,7 @@ function InsertedBlankPdfPage({
                 onToggleOrientation(blankPage.id);
               }}
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/95 dark:bg-[#172a45]/95 text-[#0a192f] dark:text-[#64ffda] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda] text-[10px] font-semibold cursor-pointer"
-              title="Putar Portrait / Landscape"
+              title={t.rotateTitle}
             >
               <RotateCw className="w-3 h-3" />
               <span>{orientation === 'landscape' ? 'Portrait' : 'Landscape'}</span>
@@ -502,7 +463,7 @@ function InsertedBlankPdfPage({
               onDeleteBlankPage(blankPage.id);
             }}
             className="p-1.5 rounded-lg bg-white/95 dark:bg-[#172a45]/95 text-[#DC2626] border border-[#c5d6ec] dark:border-[#233554] hover:bg-[#FEE2E2] cursor-pointer"
-            title="Hapus halaman tambahan ini"
+            title={t.deleteBlankPageTitle}
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
@@ -531,6 +492,8 @@ function InsertedBlankPdfPage({
         onChangeBox={onChangeBox}
         onDeleteBox={onDeleteBox}
         containerRef={containerRef}
+        t={t}
+        language={language}
       />
     </div>
   );
@@ -703,6 +666,7 @@ function VisualPptxSlideStage({
   applePencilOnly,
   onUpdatePageStrokes,
   onSetActivePageId,
+  t,
 }: {
   slide: ParsedPptxSlide;
   overlayPage: WorkspacePage;
@@ -713,6 +677,7 @@ function VisualPptxSlideStage({
   applePencilOnly: boolean;
   onUpdatePageStrokes: (page: WorkspacePage, strokes: InkStroke[]) => void;
   onSetActivePageId: (pageId: string) => void;
+  t: MaterialCopy;
 }) {
   const aspect =
     slide.slideWidthPt > 0 && slide.slideHeightPt > 0
@@ -773,7 +738,7 @@ function VisualPptxSlideStage({
 
       {slide.notes && (
         <div className="px-5 py-2.5 border-t border-[#e2ecf8] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#324a6d] dark:text-[#a8b2d1]">
-          <span className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">Catatan Presenter: </span>
+          <span className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">{t.speakerNotes}</span>
           {slide.notes}
         </div>
       )}
@@ -792,6 +757,7 @@ function DocxVisualCanvas({
   applePencilOnly,
   onUpdatePageStrokes,
   onSetActivePageId,
+  t,
 }: {
   fileId: string;
   buffer: ArrayBuffer;
@@ -803,6 +769,7 @@ function DocxVisualCanvas({
   applePencilOnly: boolean;
   onUpdatePageStrokes: (page: WorkspacePage, strokes: InkStroke[]) => void;
   onSetActivePageId: (pageId: string) => void;
+  t: MaterialCopy;
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const styleHostRef = useRef<HTMLDivElement | null>(null);
@@ -871,7 +838,7 @@ function DocxVisualCanvas({
       {rendering && (
         <div className="py-10 flex items-center gap-2 text-xs text-[#324a6d] dark:text-[#a8b2d1]">
           <Loader2 className="w-4 h-4 animate-spin text-[#0284c7] dark:text-[#64ffda]" />
-          <span>Menyiapkan tata letak & gambar dokumen DOCX...</span>
+          <span>{t.loadingDocx}</span>
         </div>
       )}
       <div
@@ -921,10 +888,14 @@ function DocxRichEditor({
   fileId,
   initialHtml,
   onChangeHtml,
+  t,
+  language,
 }: {
   fileId: string;
   initialHtml: string;
   onChangeHtml: (html: string) => void;
+  t: MaterialCopy;
+  language: AppLanguage;
 }) {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const lastInitRef = useRef<string>('');
@@ -933,9 +904,13 @@ function DocxRichEditor({
     const key = `${fileId}__edit`;
     if (editorRef.current && lastInitRef.current !== key) {
       lastInitRef.current = key;
-      editorRef.current.innerHTML = initialHtml || '<p>Mulai mengedit isi dokumen DOCX di sini...</p>';
+      editorRef.current.innerHTML =
+        initialHtml ||
+        (language === 'en'
+          ? '<p>Start editing the DOCX document content here...</p>'
+          : '<p>Mulai mengedit isi dokumen DOCX di sini...</p>');
     }
-  }, [fileId, initialHtml]);
+  }, [fileId, initialHtml, language]);
 
   const exec = (command: string, value?: string) => {
     if (!editorRef.current) return;
@@ -974,7 +949,7 @@ function DocxRichEditor({
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => exec('bold')}
           className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
-          title="Tebal (Bold)"
+          title={language === 'en' ? 'Bold' : 'Tebal (Bold)'}
         >
           <Bold className="w-4 h-4" />
         </button>
@@ -983,7 +958,7 @@ function DocxRichEditor({
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => exec('italic')}
           className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
-          title="Miring (Italic)"
+          title={language === 'en' ? 'Italic' : 'Miring (Italic)'}
         >
           <Italic className="w-4 h-4" />
         </button>
@@ -992,7 +967,7 @@ function DocxRichEditor({
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => exec('underline')}
           className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
-          title="Garis Bawah"
+          title={language === 'en' ? 'Underline' : 'Garis Bawah'}
         >
           <Underline className="w-4 h-4" />
         </button>
@@ -1001,7 +976,7 @@ function DocxRichEditor({
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => exec('insertUnorderedList')}
           className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
-          title="Daftar Poin"
+          title={language === 'en' ? 'Bullet List' : 'Daftar Poin'}
         >
           <List className="w-4 h-4" />
         </button>
@@ -1010,12 +985,12 @@ function DocxRichEditor({
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => exec('insertOrderedList')}
           className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
-          title="Daftar Bernomor"
+          title={language === 'en' ? 'Numbered List' : 'Daftar Bernomor'}
         >
           <ListOrdered className="w-4 h-4" />
         </button>
         <span className="ml-auto text-[11px] font-mono text-[#0284c7] dark:text-[#64ffda]">
-          Mode Edit DOCX
+          {t.editDocxTitle}
         </span>
       </div>
 
@@ -1062,6 +1037,8 @@ export function MaterialRenderer({
   onExtractedMaterialReady,
   onReuploadBinary,
 }: MaterialRendererProps) {
+  const { language } = useApp();
+  const t = APP_COPY[language].material;
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
@@ -1195,7 +1172,9 @@ export function MaterialRenderer({
               return [
                 `[Slide ${s.slideNumber}${s.title ? `: ${s.title}` : ''}]`,
                 bodyLines.join('\n'),
-                s.notes ? `Catatan Presenter: ${s.notes}` : '',
+                s.notes
+                  ? `${language === 'en' ? 'Presenter Notes' : 'Catatan Presenter'}: ${s.notes}`
+                  : '',
               ]
                 .filter(Boolean)
                 .join('\n');
@@ -1220,7 +1199,12 @@ export function MaterialRenderer({
         }
       } catch (err: any) {
         if (active) {
-          setErrorMsg(err?.message || `Gagal merender dokumen ${file.fileType}.`);
+          setErrorMsg(
+            err?.message ||
+              (language === 'en'
+                ? `Failed to render ${file.fileType} document.`
+                : `Gagal merender dokumen ${file.fileType}.`)
+          );
         }
       } finally {
         if (active) setLoading(false);
@@ -1303,7 +1287,7 @@ export function MaterialRenderer({
       x,
       y,
       width: 0.36,
-      text: 'Catatan Teks',
+      text: t.pdfTextDefault,
       color: color === '#FACC15' ? '#1F1D1A' : color,
       fontSize: 14,
     };
@@ -1337,13 +1321,13 @@ export function MaterialRenderer({
       return (
         <div className="flex-1 p-4 sm:p-6 flex flex-col gap-3">
           <div className="flex items-center justify-between text-xs text-[#324a6d] dark:text-[#a8b2d1]">
-            <span>Edit langsung isi materi ({file.fileType})</span>
-            <span className="font-mono text-[#0284c7] dark:text-[#64ffda]">Auto-save</span>
+            <span>{t.editInline(file.fileType)}</span>
+            <span className="font-mono text-[#0284c7] dark:text-[#64ffda]">{t.autoSave}</span>
           </div>
           <textarea
             value={effectivePlain}
             onChange={(e) => onUpdateMaterialEdit({ kind: 'text', plainText: e.target.value })}
-            placeholder={`Ketik isi materi ${file.fileType} di sini...`}
+            placeholder={t.editPlaceholder(file.fileType)}
             className="flex-1 min-h-[520px] w-full p-4 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda] resize-y leading-relaxed font-mono"
           />
         </div>
@@ -1363,8 +1347,8 @@ export function MaterialRenderer({
                 </pre>
               )
             ) : (
-              <p className="text-sm text-[#4a6285] dark:text-[#8892b0]">
-                Materi masih kosong. Klik "Edit Materi" di atas untuk mulai mengisi teks.
+              <p className="text-sm text-[#4a6285] dark:text-[#a8b2d1]">
+                {t.emptyText}
               </p>
             )}
           </div>
@@ -1397,7 +1381,7 @@ export function MaterialRenderer({
       <div className="flex-1 min-h-[540px] flex flex-col items-center justify-center p-8 text-center">
         <Loader2 className="w-8 h-8 text-[#0284c7] dark:text-[#64ffda] animate-spin" />
         <p className="text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] mt-3">
-          Memuat dan merender visual dokumen {file.fileType}...
+          {t.loadingDoc(file.fileType)}
         </p>
       </div>
     );
@@ -1410,8 +1394,8 @@ export function MaterialRenderer({
       <div className="flex-1 p-4 sm:p-5 overflow-y-auto max-h-[780px] space-y-4 bg-[#d8e6f7] dark:bg-[#0a192f]">
         {pdfTextMode && (
           <div className="sticky top-0 z-30 rounded-xl border border-[#38bdf8]/40 bg-[#edf4fc] dark:bg-[#172a45] px-3.5 py-2 text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] flex items-center justify-between gap-2 shadow-xs">
-            <span>Klik area mana saja di halaman PDF untuk mengetik / menambahkan teks.</span>
-            <span className="font-mono text-[11px] shrink-0">{pdfTextBoxes.length} Teks</span>
+            <span>{t.pdfTextHint}</span>
+            <span className="font-mono text-[11px] shrink-0">{t.textsCount(pdfTextBoxes.length)}</span>
           </div>
         )}
 
@@ -1442,6 +1426,8 @@ export function MaterialRenderer({
                 onSelectBox={setSelectedBoxId}
                 onChangeBox={handleChangePdfBox}
                 onDeleteBox={handleDeletePdfBox}
+                t={t}
+                language={language}
               />
 
               {insertedAfter.map((blankPage, bIdx) => {
@@ -1473,6 +1459,8 @@ export function MaterialRenderer({
                     onSelectBox={setSelectedBoxId}
                     onChangeBox={handleChangePdfBox}
                     onDeleteBox={handleDeletePdfBox}
+                    t={t}
+                    language={language}
                   />
                 );
               })}
@@ -1484,7 +1472,7 @@ export function MaterialRenderer({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-[#93b3db] dark:border-[#2e4a72] bg-white/85 dark:bg-[#172a45] hover:border-[#64ffda] hover:text-[#0284c7] dark:hover:text-[#64ffda] text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] transition-colors cursor-pointer"
                 >
                   <FilePlus className="w-3.5 h-3.5" />
-                  <span>+ Tambah Halaman Baru Setelah Hal. {pageNum}</span>
+                  <span>{t.addPageAfter(pageNum)}</span>
                 </button>
               </div>
             </React.Fragment>
@@ -1515,7 +1503,7 @@ export function MaterialRenderer({
       const newSlide: EditablePptxSlide = {
         slideNumber: nextNum,
         title: `Slide ${nextNum}`,
-        paragraphs: ['Tambahkan poin pembahasan di sini'],
+        paragraphs: [t.slideDefaultPoint],
         notes: '',
         images: [],
       };
@@ -1538,7 +1526,7 @@ export function MaterialRenderer({
         <div className="px-4 py-2.5 border-b border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs font-bold text-[#E59524] dark:text-[#fbbf24] tabular-nums">
-              {totalCount} Slide
+              {t.slidesCount(totalCount)}
             </span>
             {pptxLayout === 'deck' && !isEditingMaterial && (
               <div className="inline-flex items-center gap-1">
@@ -1547,7 +1535,7 @@ export function MaterialRenderer({
                   disabled={safeActiveIdx <= 0}
                   onClick={() => setActiveSlideIdx((i) => Math.max(0, i - 1))}
                   className="p-1.5 rounded-lg border border-[#c5d6ec] dark:border-[#233554] text-[#0a192f] dark:text-[#e6f1ff] disabled:opacity-40 cursor-pointer"
-                  aria-label="Slide sebelumnya"
+                  aria-label={t.prevSlideAria}
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -1559,7 +1547,7 @@ export function MaterialRenderer({
                   disabled={safeActiveIdx >= totalCount - 1}
                   onClick={() => setActiveSlideIdx((i) => Math.min(totalCount - 1, i + 1))}
                   className="p-1.5 rounded-lg border border-[#c5d6ec] dark:border-[#233554] text-[#0a192f] dark:text-[#e6f1ff] disabled:opacity-40 cursor-pointer"
-                  aria-label="Slide berikutnya"
+                  aria-label={t.nextSlideAria}
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1579,7 +1567,7 @@ export function MaterialRenderer({
                       : 'text-[#324a6d] dark:text-[#a8b2d1]'
                   }`}
                 >
-                  Visual Slide Asli
+                  {t.visualOriginal}
                 </button>
                 <button
                   type="button"
@@ -1590,7 +1578,7 @@ export function MaterialRenderer({
                       : 'text-[#324a6d] dark:text-[#a8b2d1]'
                   }`}
                 >
-                  Versi Edit
+                  {t.editedVersion}
                 </button>
               </div>
             )}
@@ -1602,7 +1590,7 @@ export function MaterialRenderer({
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E59524] hover:bg-[#CA811B] text-white text-xs font-semibold cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Tambah Slide</span>
+                <span>{t.addSlide}</span>
               </button>
             ) : (
               <button
@@ -1611,7 +1599,7 @@ export function MaterialRenderer({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#edf4fc] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff] text-xs font-semibold cursor-pointer"
               >
                 <Layers className="w-3.5 h-3.5" />
-                <span>{pptxLayout === 'deck' ? 'Lihat Semua Slide' : 'Mode 1 Slide'}</span>
+                <span>{pptxLayout === 'deck' ? t.seeAllSlides : t.singleSlideMode}</span>
               </button>
             )}
           </div>
@@ -1635,6 +1623,7 @@ export function MaterialRenderer({
                   applePencilOnly={applePencilOnly}
                   onUpdatePageStrokes={onUpdatePageStrokes}
                   onSetActivePageId={onSetActivePageId}
+                  t={t}
                 />
               );
             })
@@ -1656,7 +1645,7 @@ export function MaterialRenderer({
                     <div className="p-5 sm:p-6 space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-[11px] font-bold text-[#B46E0D] dark:text-[#fbbf24]">
-                          Edit Slide {slide.slideNumber}
+                          {t.editSlide(slide.slideNumber)}
                         </span>
                         {effectivePptxSlides.length > 1 && (
                           <button
@@ -1665,14 +1654,14 @@ export function MaterialRenderer({
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[#DC2626] dark:text-[#f87171] hover:bg-[#FEE2E2]/60 dark:hover:bg-[#3b1c24] cursor-pointer"
                           >
                             <Trash2 className="w-3 h-3" />
-                            <span>Hapus Slide</span>
+                            <span>{t.deleteSlide}</span>
                           </button>
                         )}
                       </div>
 
                       <div>
                         <label className="block text-[11px] font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1">
-                          Judul Slide
+                          {t.slideTitleLabel}
                         </label>
                         <input
                           type="text"
@@ -1684,7 +1673,7 @@ export function MaterialRenderer({
 
                       <div>
                         <label className="block text-[11px] font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1">
-                          Isi Poin Slide (1 baris = 1 poin bullet)
+                          {t.slidePointsLabel}
                         </label>
                         <textarea
                           rows={4}
@@ -1700,13 +1689,13 @@ export function MaterialRenderer({
 
                       <div>
                         <label className="block text-[11px] font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1">
-                          Catatan Presenter (Speaker Notes)
+                          {t.speakerNotesLabel}
                         </label>
                         <textarea
                           rows={2}
                           value={slide.notes}
                           onChange={(e) => updateSlideAt(actualIdx, { notes: e.target.value })}
-                          placeholder="Catatan tambahan untuk slide ini..."
+                          placeholder={t.speakerNotesPlaceholder}
                           className="w-full px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff] leading-relaxed focus:outline-none focus:border-[#E59524]"
                         />
                       </div>
@@ -1740,7 +1729,7 @@ export function MaterialRenderer({
                               <img
                                 key={imgIdx}
                                 src={imgSrc}
-                                alt={`Slide ${slide.slideNumber} gambar ${imgIdx + 1}`}
+                                alt={`Slide ${slide.slideNumber} ${language === 'en' ? 'image' : 'gambar'} ${imgIdx + 1}`}
                                 className="rounded-xl border border-[#c5d6ec] dark:border-[#233554] max-h-60 object-contain bg-[#edf4fc] dark:bg-[#0a192f]"
                               />
                             ))}
@@ -1769,7 +1758,7 @@ export function MaterialRenderer({
                       </div>
                       {slide.notes && (
                         <div className="px-6 py-3 border-t border-[#e2ecf8] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#324a6d] dark:text-[#a8b2d1]">
-                          <span className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">Catatan Presenter: </span>
+                          <span className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">{t.speakerNotes}</span>
                           {slide.notes}
                         </div>
                       )}
@@ -1796,7 +1785,7 @@ export function MaterialRenderer({
           <div className="px-4 py-2 border-b border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] flex items-center justify-between gap-2 flex-wrap">
             <span className="text-[11px] font-medium text-[#324a6d] dark:text-[#a8b2d1] inline-flex items-center gap-1.5">
               <Eye className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#64ffda]" />
-              <span>Tampilan Dokumen DOCX</span>
+              <span>{t.docxViewLabel}</span>
             </span>
             <div className="inline-flex items-center p-0.5 rounded-lg bg-[#d8e6f7] dark:bg-[#0a192f]">
               <button
@@ -1808,7 +1797,7 @@ export function MaterialRenderer({
                     : 'text-[#324a6d] dark:text-[#a8b2d1]'
                 }`}
               >
-                Tampilan Asli (Gambar & Layout)
+                {t.docxOriginalView}
               </button>
               <button
                 type="button"
@@ -1819,7 +1808,7 @@ export function MaterialRenderer({
                     : 'text-[#324a6d] dark:text-[#a8b2d1]'
                 }`}
               >
-                Versi Hasil Edit
+                {t.docxEditedView}
               </button>
             </div>
           </div>
@@ -1833,6 +1822,8 @@ export function MaterialRenderer({
               onChangeHtml={(nextHtml) =>
                 onUpdateMaterialEdit({ kind: 'docx', docxHtml: nextHtml })
               }
+              t={t}
+              language={language}
             />
           ) : docxBuffer && (docxViewMode === 'original' || !hasEditedDocx) ? (
             <DocxVisualCanvas
@@ -1846,6 +1837,7 @@ export function MaterialRenderer({
               applePencilOnly={applePencilOnly}
               onUpdatePageStrokes={onUpdatePageStrokes}
               onSetActivePageId={onSetActivePageId}
+              t={t}
             />
           ) : (
             <div className="relative rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6 sm:p-8 shadow-xs min-h-[540px]">
@@ -1936,7 +1928,7 @@ export function MaterialRenderer({
           <div className="py-8 text-center">
             <FileText className="w-10 h-10 text-[#64ffda] mx-auto" />
             <p className="text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] mt-2">
-              {errorMsg || `Pratinjau ${file.fileType} belum tersedia di perangkat ini.`}
+              {errorMsg || t.notAvailable(file.fileType)}
             </p>
           </div>
         )}
@@ -1946,10 +1938,10 @@ export function MaterialRenderer({
         <div className="rounded-xl border border-dashed border-[#93b3db] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              Ingin menampilkan, mengedit & mencoret file {file.fileType} aslinya di sini?
+              {t.reuploadPrompt(file.fileType)}
             </p>
             <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5">
-              {errorMsg || 'Pilih ulang file dari perangkat agar tersimpan permanen ke Cloud Firestore & IndexedDB.'}
+              {errorMsg || t.reuploadSub}
             </p>
           </div>
           <input
@@ -1968,7 +1960,7 @@ export function MaterialRenderer({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0284c7] dark:bg-[#64ffda] hover:opacity-90 text-white dark:text-[#0a192f] text-xs font-bold whitespace-nowrap cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>Muat File {file.fileType}</span>
+            <span>{t.loadFileBtn(file.fileType)}</span>
           </button>
         </div>
       )}

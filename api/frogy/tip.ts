@@ -15,6 +15,7 @@ interface FrogyContextPayload {
   } | null;
   isCompleted?: boolean;
   activityHint?: string;
+  preferredLanguage?: 'id' | 'en';
 }
 
 function sendJson(res: any, status: number, payload: unknown) {
@@ -61,8 +62,8 @@ function buildSystemInstruction(ctx: FrogyContextPayload): string {
   const streak = typeof ctx.streakCount === 'number' ? ctx.streakCount : 0;
   const title = ctx.fileTitle?.trim() || 'Materi Belajar';
   const fileType = ctx.fileType?.trim() || 'Dokumen';
-  const materialExcerpt = (ctx.materialExcerpt || '').trim().slice(0, 12000);
-  const notesExcerpt = (ctx.notesExcerpt || '').trim().slice(0, 2500);
+  const materialExcerpt = (ctx.materialExcerpt || '').trim().slice(0, 24000);
+  const notesExcerpt = (ctx.notesExcerpt || '').trim().slice(0, 4000);
   const hasImage = Boolean(ctx.materialImage?.base64 && ctx.materialImage?.mimeType);
 
   return [
@@ -146,14 +147,17 @@ export default async function handler(req: any, res: any) {
     const model: FrogyModelId = 'gemini-3.1-flash-lite';
     const systemInstruction = buildSystemInstruction(ctx);
 
+    const langInstruction =
+      ctx.preferredLanguage === 'en' ? 'Respond in natural English.' : 'Jawab dalam Bahasa Indonesia.';
+
     const prompt =
       kind === 'encouragement'
         ? `Berikan 1 kalimat singkat "frogy-encouragement" (maksimal 24 kata) yang manis dan menyemangati untuk ${
             ctx.userName || 'pelajar'
-          } yang sedang mempelajari "${ctx.fileTitle || 'materi ini'}". Jika isi materi tersedia, sebutkan topik spesifiknya secara singkat. Langsung ke ucapannya tanpa pembuka meta.`
+          } yang sedang mempelajari "${ctx.fileTitle || 'materi ini'}". Jika isi materi tersedia, sebutkan topik spesifiknya secara singkat. ${langInstruction} Langsung ke ucapannya tanpa pembuka meta.`
         : `Berikan 1 tips belajar singkat yang relevan & langsung bisa dipraktikkan (maksimal 28 kata) berdasarkan isi materi "${
             ctx.fileTitle || 'materi ini'
-          }" (${ctx.fileType || 'dokumen'}). Langsung ke ucapannya dari sudut pandang Frogy tanpa pembuka meta.`;
+          }" (${ctx.fileType || 'dokumen'}). ${langInstruction} Langsung ke ucapannya dari sudut pandang Frogy tanpa pembuka meta.`;
 
     const contents =
       ctx.materialImage?.base64 && ctx.materialImage?.mimeType

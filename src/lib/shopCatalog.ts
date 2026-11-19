@@ -182,4 +182,13 @@ export const SHOP_CATALOG: ShopCatalogItem[] = [
     price: 200,
     imageUrl: 'svg:mascot-kitsune',
   },
+  {
+    id: 'shop_streak_freeze',
+    slug: 'streak-freeze',
+    name: 'Streak Freeze',
+    description: 'Pelindung streak otomatis untuk 1 hari absen belajar agar streak harianmu tetap aman.',
+    category: 'Utility',
+    price: 100,
+    imageUrl: 'svg:streak-freeze',
+  },
 ];

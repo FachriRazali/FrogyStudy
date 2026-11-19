@@ -1,11 +1,14 @@
 import { buildShopItems } from './firestoreStore';
 import { SHOP_CATALOG } from './shopCatalog';
 import {
+  CalendarReminderItem,
   DailyQuestItem,
   FolderItem,
   LeaderboardEntry,
   ShopItemData,
   StudyFile,
+  StudyLogEntry,
+  StudyRoom,
   UserProfile,
 } from '../types';
 
@@ -31,6 +34,14 @@ export function getStaticPreviewData(): {
     xp: 480,
     coins: 240,
     streakCount: 5,
+    streakFreezes: 1,
+    longestStreak: 12,
+    totalFocusMinutes: 345,
+    campus: 'Universitas Indonesia',
+    classGroup: 'IF-2024-A',
+    referralCode: 'FRG-NADIA1',
+    referredBy: null,
+    referralCount: 1,
     lastActiveDate: today,
     equippedItem: 'pita-pink',
     equippedHat: 'pita-pink',
@@ -236,6 +247,9 @@ export function getStaticPreviewData(): {
       level: 4,
       streakCount: 9,
       completedFiles: 11,
+      campus: 'Universitas Indonesia',
+      classGroup: 'IF-2024-A',
+      weeklyFocusMinutes: 410,
       equippedHat: 'topi-wisuda',
       equippedGlasses: 'kacamata-pixel',
       equippedBackground: 'bg-perpustakaan',
@@ -250,6 +264,9 @@ export function getStaticPreviewData(): {
       level: user.level,
       streakCount: user.streakCount,
       completedFiles: 1,
+      campus: user.campus ?? 'Universitas Indonesia',
+      classGroup: user.classGroup ?? 'IF-2024-A',
+      weeklyFocusMinutes: 215,
       equippedHat: user.equippedHat,
       equippedGlasses: user.equippedGlasses,
       equippedBackground: user.equippedBackground,
@@ -264,13 +281,119 @@ export function getStaticPreviewData(): {
       level: 2,
       streakCount: 4,
       completedFiles: 5,
+      campus: 'Universiti Malaya',
+      classGroup: 'CS-Year2',
+      weeklyFocusMinutes: 175,
       equippedHat: 'mahkota-pink',
       equippedGlasses: 'kacamata-bintang',
       equippedBackground: 'bg-sakura',
       equippedMascot: 'neko',
       isCurrentUser: false,
     },
+    {
+      rank: 4,
+      id: 'demo_rival_3',
+      name: 'Aiman Hakim',
+      xp: 340,
+      level: 2,
+      streakCount: 6,
+      completedFiles: 4,
+      campus: 'UKM',
+      classGroup: 'FTSM-2024',
+      weeklyFocusMinutes: 160,
+      equippedHat: 'headphones',
+      equippedGlasses: 'reading-glasses',
+      equippedBackground: 'bg-teratai',
+      equippedMascot: 'usagi',
+      isCurrentUser: false,
+    },
   ];
 
   return { user, quests, folders, files, shopItems, leaderboard };
 }
+
+export function getDemoStudyLogs(userId: string): StudyLogEntry[] {
+  const logs: StudyLogEntry[] = [];
+  const subjects = [
+    'Algoritma & Struktur Data',
+    'Kalkulus Lanjut',
+    'Desain UI/UX',
+    'Bahasa Inggris Akademik',
+  ];
+  const pattern = [25, 0, 50, 45, 75, 25, 0, 60, 40, 90, 30, 0, 55, 45];
+  const now = new Date();
+  for (let i = 111; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(now.getDate() - i);
+    const iso = d.toISOString().slice(0, 10);
+    const mins = i === 0 ? 50 : pattern[(111 - i) % pattern.length];
+    if (mins > 0) {
+      const s1 = subjects[i % subjects.length];
+      const s2 = subjects[(i + 1) % subjects.length];
+      const half = Math.round(mins * 0.6);
+      const breakdown: Record<string, number> =
+        mins >= 45 ? { [s1]: half, [s2]: mins - half } : { [s1]: mins };
+      logs.push({
+        id: iso,
+        userId,
+        date: iso,
+        minutes: mins,
+        sessions: Math.max(1, Math.round(mins / 25)),
+        subjectBreakdown: breakdown,
+        updatedAt: d.toISOString(),
+      });
+    }
+  }
+  return logs;
+}
+
+export function getDemoStudyRooms(user: UserProfile): StudyRoom[] {
+  const nowIso = new Date().toISOString();
+  return [
+    {
+      id: 'room_demo_um01',
+      inviteCode: 'FROG-UM01',
+      name: 'Fokus Graf & Basis Data',
+      subject: 'Algoritma & Struktur Data',
+      hostUid: user.id,
+      hostName: user.name,
+      focusMinutes: 25,
+      isRunning: false,
+      timerEndsAt: null,
+      isActive: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  ];
+}
+
+export function getDemoReminders(userId: string): CalendarReminderItem[] {
+  const now = Date.now();
+  const inTwoDays = new Date(now + 2 * 86400000).toISOString().slice(0, 16);
+  const inFiveDays = new Date(now + 5 * 86400000).toISOString().slice(0, 16);
+  return [
+    {
+      id: 'rem_demo_1',
+      userId,
+      title: 'Kuis Graf & Shortest Path (Dijkstra)',
+      courseShortname: 'IF2120',
+      dueDate: inTwoDays,
+      isCompleted: false,
+      notes: 'Review kompleksitas min-heap & soal latihan.',
+      createdAt: new Date(now).toISOString(),
+      updatedAt: new Date(now).toISOString(),
+    },
+    {
+      id: 'rem_demo_2',
+      userId,
+      title: 'Review Integral Lipat Koordinat Polar',
+      courseShortname: 'MA1201',
+      dueDate: inFiveDays,
+      isCompleted: false,
+      notes: '',
+      createdAt: new Date(now).toISOString(),
+      updatedAt: new Date(now).toISOString(),
+    },
+  ];
+}
+
