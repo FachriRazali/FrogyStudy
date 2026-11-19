@@ -1105,7 +1105,10 @@ export function ArenaPage() {
                   const answered = quizSelected !== null;
                   const isCorrectOpt = idx === currentQuizQ.correctIndex;
                   const isPicked = quizSelected === idx;
-                  const letter = currentQuizQ.type === 'true_false' ? (idx === 0 ? 'B' : 'S') : String.fromCharCode(65 + idx);
+                  const letter =
+                    currentQuizQ.type === 'true_false'
+                      ? (opt.trim().charAt(0) || (idx === 0 ? 'T' : 'F')).toUpperCase()
+                      : String.fromCharCode(65 + idx);
 
                   let btnCls =
                     'border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] hover:border-[#64ffda] text-[#0a192f] dark:text-[#e6f1ff]';

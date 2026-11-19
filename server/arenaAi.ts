@@ -132,12 +132,14 @@ function buildSourceContext(input: ArenaGenerateInput): {
   const hasRealMaterialOrTopic = Boolean(topic) || hasFileContent;
 
   const sourceText = [
-    topic ? `Topik utama: ${topic}` : '',
-    fileTitle ? `Judul dokumen: ${fileTitle}` : '',
-    materialExcerpt ? `Isi Dokumen Materi (WAJIB jadi acuan utama soal):\n"""\n${materialExcerpt}\n"""` : '',
-    notesExcerpt ? `Catatan Pelajar:\n"""\n${notesExcerpt}\n"""` : '',
+    topic ? `Topic: ${topic}` : '',
+    fileTitle ? `Document Title: ${fileTitle}` : '',
+    materialExcerpt
+      ? `Document / Slide Content (PRIMARY SOURCE — match this exact language):\n"""\n${materialExcerpt}\n"""`
+      : '',
+    notesExcerpt ? `Student Notes:\n"""\n${notesExcerpt}\n"""` : '',
     !materialExcerpt && hasImage
-      ? '(Materi dilampirkan sebagai gambar/halaman dokumen — baca isi konsep, teks, dan diagram pada gambar tersebut.)'
+      ? '(Material is attached as a visual page/image — read the text, formulas, diagrams, and match the exact language shown in the image.)'
       : '',
   ]
     .filter(Boolean)
@@ -165,13 +167,13 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
   const ai = getGeminiClient();
 
   const systemInstruction = [
-    'Kamu adalah asisten akademik cerdas di FrogyStudy.',
-    'Buat materi latihan active recall berkualitas tinggi dalam Bahasa Indonesia yang jelas, akurat, dan benar-benar menguji isi konsep/materi yang diberikan.',
-    'ATURAN KETAT:',
-    '1. Fokus 100% pada konsep ilmu, teori, rumus, definisi, langkah, kasus, atau fakta akademik di dalam Isi Dokumen Materi / Catatan Pelajar / Gambar.',
-    '2. DILARANG KERAS membuat pertanyaan tentang ukuran file (KB/MB), format file (PDF/DOCX/PPTX), jumlah halaman, atau kalimat meta aplikasi seperti "Workspace Belajar".',
-    '3. Pertahankan istilah teknis resmi jika relevan dengan penjelasan Bahasa Indonesia.',
-    '4. Kembalikan HANYA JSON sesuai skema yang diminta.',
+    'You are an intelligent academic study assistant inside FrogyStudy.',
+    'Generate high-quality active recall study materials based strictly on the academic content provided.',
+    'STRICT RULES:',
+    '1. LANGUAGE MATCHING (CRITICAL): Automatically detect the primary language of the Document / Slide Content, Image, or Topic (for example: English, Bahasa Indonesia, Bahasa Melayu, etc.). Write EVERY field (`deckTitle`, flashcard `front`, `back`, `hint`, quiz `question`, `options`, and `explanation`) STRICTLY in that EXACT same language as the source material. Never translate English PDFs/PPTX into Indonesian, and never translate Indonesian materials into English.',
+    '2. CONTENT FOCUS: Focus 100% on academic concepts, theories, formulas, definitions, mechanisms, or facts inside the source material.',
+    '3. NO METADATA QUESTIONS: NEVER ask about file size (KB/MB), file format (PDF/PPTX/DOCX), page count, or app phrases.',
+    '4. Return ONLY valid JSON matching the requested schema.',
   ].join('\n');
 
   const wrapContents = (promptText: string) =>
@@ -189,11 +191,12 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
 
   if (input.mode === 'flashcards') {
     const prompt = [
-      'Berdasarkan isi materi berikut, buat TEPAT 6 flashcard (kartu hafalan interaktif) tentang konsep-konsep penting di dalam materi.',
-      'Setiap kartu memiliki:',
-      '- front: pertanyaan singkat, konsep kunci, atau istilah yang memicu active recall (maks 140 karakter).',
-      '- back: jawaban padat, jelas, dan mudah dipahami sesuai isi materi (maks 280 karakter).',
-      '- hint: petunjuk ringan 1 kalimat tanpa membocorkan seluruh jawaban (maks 110 karakter).',
+      'Based on the material below, create EXACTLY 6 interactive flashcards covering core concepts from the content.',
+      'Write all cards in the EXACT same language as the material/slide/PDF content.',
+      'Each card must have:',
+      '- front: concise question, key concept, or term prompting active recall (max 140 chars).',
+      '- back: clear, accurate answer grounded in the material (max 280 chars).',
+      '- hint: 1-sentence subtle clue in the same language without spoiling the full answer (max 110 chars).',
       '',
       sourceText,
     ].join('\n');
@@ -241,11 +244,11 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
           id: `fc_${Date.now().toString(36)}_${idx}`,
           front: c.front.trim(),
           back: c.back.trim(),
-          hint: (c.hint || 'Ingat konsep inti pada materi.').trim(),
+          hint: (c.hint || '').trim(),
         }));
       if (cards.length === 0) throw new Error('Gagal menyusun kartu flashcard dari materi.');
       return {
-        deckTitle: parsed.deckTitle?.trim() || input.fileTitle || input.topic || 'Dek Flashcard',
+        deckTitle: parsed.deckTitle?.trim() || input.fileTitle || input.topic || 'Flashcard Deck',
         flashcards: cards,
       };
     };
@@ -270,17 +273,18 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
 
   const formatInstruction =
     quizFormat === 'mcq'
-      ? `Semua ${targetCount} soal WAJIB bertipe "mcq" dengan TEPAT 4 pilihan jawaban pada array "options" dan "correctIndex" bernilai 0..3.`
+      ? `All ${targetCount} questions MUST have type "mcq" with EXACTLY 4 answer choices in "options" and "correctIndex" between 0..3.`
       : quizFormat === 'true_false'
-        ? `Semua ${targetCount} soal WAJIB bertipe "true_false" berupa pernyataan konseptual dengan "options" TEPAT ["Benar", "Salah"] dan "correctIndex" bernilai 0 (Benar) atau 1 (Salah).`
-        : `Buat TEPAT 5 soal campuran: 3 soal bertipe "mcq" (4 opsi jawaban, correctIndex 0..3) dan 2 soal bertipe "true_false" (opsi ["Benar", "Salah"], correctIndex 0 atau 1).`;
+        ? `All ${targetCount} questions MUST have type "true_false" with conceptual statements. Set "options" to the 2 True/False labels matching the material's language (use ["True", "False"] if the material is in English, or ["Benar", "Salah"] if Indonesian/Malay), with "correctIndex" 0 or 1.`
+        : `Create EXACTLY 5 mixed questions: 3 questions with type "mcq" (4 options, correctIndex 0..3) and 2 questions with type "true_false" (2 options matching the material's language such as ["True", "False"] for English or ["Benar", "Salah"] for Indonesian/Malay, correctIndex 0 or 1).`;
 
   const prompt = [
-    `Berdasarkan isi materi berikut, buat TEPAT ${targetCount} soal interaktif${isBoss ? ' untuk Boss Battle MCQ (urutkan tingkat kesulitan bervariasi: easy, medium, hard)' : ''}.`,
+    `Based on the material below, create EXACTLY ${targetCount} interactive questions${isBoss ? ' for an MCQ Boss Battle (varied difficulty: easy, medium, hard)' : ''}.`,
+    'Write EVERY question, option, and explanation in the EXACT same language as the material/PDF/PPTX content below.',
     formatInstruction,
-    'Semua soal harus menguji pemahaman isi dokumen/materi di bawah (bukan metadata/ukuran file).',
-    'Setiap soal WAJIB memiliki explanation (penjelasan ringkas 1-2 kalimat mengapa jawaban benar itu tepat).',
-    'Jangan menulis huruf A/B/C/D di awal teks opsi.',
+    'Every question must test conceptual understanding of the material content (never file size or file format).',
+    'Every question MUST include a concise 1-2 sentence explanation in the same language as the material.',
+    'Do not prefix option text with "A.", "B.", "C.", or "D.".',
     '',
     sourceText,
   ].join('\n');
@@ -350,7 +354,11 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
 
       let options = (raw.options || []).map((o) => String(o).trim()).filter(Boolean);
       if (normalizedType === 'true_false') {
-        options = ['Benar', 'Salah'];
+        if (options.length >= 2) {
+          options = options.slice(0, 2);
+        } else {
+          options = ['True', 'False'];
+        }
       } else {
         if (options.length < 4) continue;
         options = options.slice(0, 4);
@@ -371,9 +379,7 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
         question: raw.question.trim(),
         options,
         correctIndex: safeIdx,
-        explanation:
-          (raw.explanation || '').trim() ||
-          `Jawaban yang benar adalah "${options[safeIdx]}".`,
+        explanation: (raw.explanation || '').trim() || `"${options[safeIdx]}"`,
         difficulty: diff,
       });
     }
@@ -383,7 +389,7 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
     }
 
     return {
-      deckTitle: parsed.deckTitle?.trim() || input.fileTitle || input.topic || 'Paket Kuis',
+      deckTitle: parsed.deckTitle?.trim() || input.fileTitle || input.topic || 'Quiz Deck',
       questions: sanitized.slice(0, targetCount),
     };
   };

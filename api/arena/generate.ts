@@ -159,14 +159,14 @@ export default async function handler(req: any, res: any) {
     }
 
     const sourceContext = [
-      topic ? `Topik utama: ${topic}` : '',
-      fileTitle ? `Judul dokumen: ${fileTitle}` : '',
+      topic ? `Topic: ${topic}` : '',
+      fileTitle ? `Document Title: ${fileTitle}` : '',
       materialExcerpt
-        ? `Isi Dokumen Materi (WAJIB jadi acuan utama soal):\n"""\n${materialExcerpt}\n"""`
+        ? `Document / Slide Content (PRIMARY SOURCE — match this exact language):\n"""\n${materialExcerpt}\n"""`
         : '',
-      notesExcerpt ? `Catatan Pelajar:\n"""\n${notesExcerpt}\n"""` : '',
+      notesExcerpt ? `Student Notes:\n"""\n${notesExcerpt}\n"""` : '',
       !materialExcerpt && materialImage
-        ? '(Materi dilampirkan sebagai gambar/halaman dokumen — baca teks, rumus, dan diagram di gambar tersebut.)'
+        ? '(Material is attached as a visual page/image — read text, formulas, diagrams, and match the exact language shown in the image.)'
         : '',
     ]
       .filter(Boolean)
@@ -178,12 +178,13 @@ export default async function handler(req: any, res: any) {
     });
 
     const systemInstruction = [
-      'Kamu adalah asisten akademik cerdas di FrogyStudy.',
-      'Buat materi latihan active recall berkualitas tinggi dalam Bahasa Indonesia yang jelas, akurat, dan menguji pemahaman isi konsep dari materi.',
-      'ATURAN KETAT:',
-      '1. Fokus 100% pada isi akademik (konsep, teori, rumus, definisi, proses, studi kasus) di dalam materi.',
-      '2. DILARANG KERAS membuat pertanyaan tentang ukuran file (KB/MB), jenis file, jumlah halaman, atau teks meta aplikasi.',
-      '3. Kembalikan HANYA JSON sesuai skema yang diminta.',
+      'You are an intelligent academic study assistant inside FrogyStudy.',
+      'Generate high-quality active recall study materials based strictly on the academic content provided.',
+      'STRICT RULES:',
+      '1. LANGUAGE MATCHING (CRITICAL): Automatically detect the primary language of the Document / Slide Content, Image, or Topic (e.g., English, Bahasa Indonesia, Bahasa Melayu, etc.). Write EVERY field (`deckTitle`, flashcard `front`, `back`, `hint`, quiz `question`, `options`, and `explanation`) STRICTLY in that EXACT same language as the source material. Never translate English PDFs/PPTX into Indonesian, and never translate Indonesian materials into English.',
+      '2. CONTENT FOCUS: Focus 100% on academic concepts, theories, formulas, definitions, or facts inside the material.',
+      '3. NO METADATA QUESTIONS: NEVER ask about file size (KB/MB), file format, page count, or app phrases.',
+      '4. Return ONLY valid JSON matching the requested schema.',
     ].join('\n');
 
     const wrapContents = (promptText: string) =>
@@ -215,7 +216,7 @@ export default async function handler(req: any, res: any) {
         required: ['deckTitle', 'flashcards'],
       };
 
-      const prompt = `Berdasarkan isi materi berikut, buat TEPAT 6 flashcard (front, back, hint) dalam Bahasa Indonesia tentang konsep inti materi:\n\n${sourceContext}`;
+      const prompt = `Based on the material below, create EXACTLY 6 flashcards (front, back, hint) strictly in the EXACT same language as the source material:\n\n${sourceContext}`;
 
       const run = async (model: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite') => {
         const response = await ai.models.generateContent({
@@ -231,10 +232,10 @@ export default async function handler(req: any, res: any) {
             id: `fc_${Date.now().toString(36)}_${idx}`,
             front: String(c.front).trim(),
             back: String(c.back).trim(),
-            hint: String(c.hint || 'Ingat konsep inti materi.').trim(),
+            hint: String(c.hint || '').trim(),
           }));
         return {
-          deckTitle: String(parsed.deckTitle || fileTitle || topic || 'Dek Flashcard'),
+          deckTitle: String(parsed.deckTitle || fileTitle || topic || 'Flashcard Deck'),
           flashcards,
         };
       };
@@ -257,10 +258,10 @@ export default async function handler(req: any, res: any) {
     const effectiveFormat = isBoss ? 'mcq' : quizFormat;
     const formatRule =
       effectiveFormat === 'mcq'
-        ? `Semua ${targetCount} soal WAJIB bertipe "mcq" dengan 4 opsi dan correctIndex 0..3.`
+        ? `All ${targetCount} questions MUST have type "mcq" with 4 options and correctIndex 0..3.`
         : effectiveFormat === 'true_false'
-          ? `Semua ${targetCount} soal WAJIB bertipe "true_false" dengan opsi ["Benar", "Salah"] dan correctIndex 0 atau 1.`
-          : 'Buat 3 soal "mcq" (4 opsi) dan 2 soal "true_false" (opsi ["Benar", "Salah"]).';
+          ? `All ${targetCount} questions MUST have type "true_false" with 2 options matching the material language (["True", "False"] for English, ["Benar", "Salah"] for Indonesian/Malay) and correctIndex 0 or 1.`
+          : 'Create 3 "mcq" (4 options) and 2 "true_false" (2 options matching material language: ["True", "False"] or ["Benar", "Salah"]).';
 
     const schema = {
       type: Type.OBJECT,
@@ -285,7 +286,7 @@ export default async function handler(req: any, res: any) {
       required: ['deckTitle', 'questions'],
     };
 
-    const prompt = `Berdasarkan isi materi berikut, buat TEPAT ${targetCount} soal interaktif yang menguji konsep isi materi (bukan ukuran/format file).\n${formatRule}\nSetiap soal wajib punya explanation ringkas.\n\n${sourceContext}`;
+    const prompt = `Based on the material below, create EXACTLY ${targetCount} interactive questions testing the material's concepts (never file size or format), strictly in the EXACT same language as the source material.\n${formatRule}\nEach question must include a concise explanation in the same language.\n\n${sourceContext}`;
 
     const runQ = async (model: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite') => {
       const response = await ai.models.generateContent({
@@ -307,9 +308,13 @@ export default async function handler(req: any, res: any) {
           let options = Array.isArray(raw.options)
             ? raw.options.map((o: any) => String(o).trim()).filter(Boolean)
             : [];
-          if (type === 'true_false') options = ['Benar', 'Salah'];
-          else if (options.length < 4) return null;
-          else options = options.slice(0, 4);
+          if (type === 'true_false') {
+            options = options.length >= 2 ? options.slice(0, 2) : ['True', 'False'];
+          } else if (options.length < 4) {
+            return null;
+          } else {
+            options = options.slice(0, 4);
+          }
 
           const safeIdx =
             typeof raw.correctIndex === 'number' && Number.isInteger(raw.correctIndex)
@@ -321,9 +326,7 @@ export default async function handler(req: any, res: any) {
             question: String(raw.question || '').trim(),
             options,
             correctIndex: safeIdx,
-            explanation:
-              String(raw.explanation || '').trim() ||
-              `Jawaban yang benar adalah "${options[safeIdx]}".`,
+            explanation: String(raw.explanation || '').trim() || `"${options[safeIdx]}"`,
             difficulty: raw.difficulty === 'easy' || raw.difficulty === 'hard' ? raw.difficulty : 'medium',
           };
         })
@@ -331,7 +334,7 @@ export default async function handler(req: any, res: any) {
         .slice(0, targetCount);
 
       return {
-        deckTitle: String(parsed.deckTitle || fileTitle || topic || 'Paket Kuis'),
+        deckTitle: String(parsed.deckTitle || fileTitle || topic || 'Quiz Deck'),
         questions,
       };
     };
