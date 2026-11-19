@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   query,
   serverTimestamp,
   setDoc,
@@ -20,11 +21,14 @@ import {
   DailyQuestItem,
   FileStatus,
   FolderItem,
+  FrogyMood,
   LeaderboardEntry,
   RewardEvent,
   ShopCategory,
   ShopItemData,
   StudyFile,
+  TownPresenceEntry,
+  TownZoneId,
   UserProfile,
 } from '../types';
 
@@ -118,6 +122,7 @@ export function mapUserDoc(uid: string, data: Record<string, any>): UserProfile 
     equippedHat: data.equippedHat ?? null,
     equippedGlasses: data.equippedGlasses ?? null,
     equippedBackground: data.equippedBackground ?? null,
+    equippedMascot: data.equippedMascot ?? 'frogy',
     ...calcLevel(xp),
   };
 }
@@ -137,6 +142,7 @@ export async function syncLeaderboardDoc(uid: string, user: UserProfile, complet
       equippedHat: user.equippedHat ?? null,
       equippedGlasses: user.equippedGlasses ?? null,
       equippedBackground: user.equippedBackground ?? null,
+      equippedMascot: user.equippedMascot ?? 'frogy',
       updatedAt: serverTimestamp(),
     };
     if (snap.exists()) {
@@ -149,6 +155,7 @@ export async function syncLeaderboardDoc(uid: string, user: UserProfile, complet
         equippedHat: payload.equippedHat,
         equippedGlasses: payload.equippedGlasses,
         equippedBackground: payload.equippedBackground,
+        equippedMascot: payload.equippedMascot,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -219,6 +226,7 @@ export async function ensureUserSeededInFirestore(fbUser: FirebaseUser) {
         equippedHat: 'pita-pink',
         equippedGlasses: null,
         equippedBackground: 'bg-teratai',
+        equippedMascot: 'frogy',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -304,6 +312,13 @@ export async function ensureUserSeededInFirestore(fbUser: FirebaseUser) {
         purchasedAt: serverTimestamp(),
       });
 
+      batch.set(doc(db, `users/${uid}/inventory`, 'shop_mascot_frogy'), {
+        id: 'shop_mascot_frogy',
+        userId: uid,
+        shopItemId: 'shop_mascot_frogy',
+        purchasedAt: serverTimestamp(),
+      });
+
       // Public leaderboard doc
       batch.set(doc(db, 'leaderboard', uid), {
         id: uid,
@@ -315,6 +330,7 @@ export async function ensureUserSeededInFirestore(fbUser: FirebaseUser) {
         equippedHat: 'pita-pink',
         equippedGlasses: null,
         equippedBackground: 'bg-teratai',
+        equippedMascot: 'frogy',
         updatedAt: serverTimestamp(),
       });
 
@@ -758,7 +774,9 @@ export async function fsBuyShopItem(
       ? 'equippedHat'
       : item.category === 'Glasses'
         ? 'equippedGlasses'
-        : 'equippedBackground';
+        : item.category === 'Mascot'
+          ? 'equippedMascot'
+          : 'equippedBackground';
 
   const updatedUser: UserProfile = {
     ...user,
@@ -807,9 +825,15 @@ export async function fsEquipShopItem(
       ? 'equippedHat'
       : category === 'Glasses'
         ? 'equippedGlasses'
-        : 'equippedBackground';
+        : category === 'Mascot'
+          ? 'equippedMascot'
+          : 'equippedBackground';
 
-  const nextValue = unequipCategory ? null : item?.slug || null;
+  const nextValue = unequipCategory
+    ? category === 'Mascot'
+      ? 'frogy'
+      : null
+    : item?.slug || null;
   const questDone = !unequipCategory
     ? await advanceQuestInFirestore(uid, 'customize_frogy', quests)
     : null;
@@ -851,13 +875,15 @@ export async function fsEquipShopItem(
 }
 
 export function buildShopItems(user: UserProfile, ownedIds: Set<string>): ShopItemData[] {
+  const activeMascot = user.equippedMascot || 'frogy';
   return SHOP_CATALOG.map((item) => ({
     ...item,
-    owned: ownedIds.has(item.id),
+    owned: ownedIds.has(item.id) || item.slug === 'frogy',
     equipped:
       (item.category === 'Hat' && user.equippedHat === item.slug) ||
       (item.category === 'Glasses' && user.equippedGlasses === item.slug) ||
-      (item.category === 'Background' && user.equippedBackground === item.slug),
+      (item.category === 'Background' && user.equippedBackground === item.slug) ||
+      (item.category === 'Mascot' && activeMascot === item.slug),
   }));
 }
 
@@ -877,6 +903,7 @@ export function sortLeaderboardEntries(
     equippedHat: r.equippedHat ?? null,
     equippedGlasses: r.equippedGlasses ?? null,
     equippedBackground: r.equippedBackground ?? null,
+    equippedMascot: r.equippedMascot ?? 'frogy',
     isCurrentUser: r.id === currentUid,
   }));
 }
@@ -898,3 +925,109 @@ export function hydrateFoldersWithCounts(
     };
   });
 }
+
+const VALID_TOWN_ZONES: TownZoneId[] = ['library', 'cafe', 'sakura', 'pavilion', 'observatory'];
+const VALID_MOODS: FrogyMood[] = ['happy', 'studying', 'celebrating', 'reminder'];
+
+export function mapTownPresenceDoc(
+  data: Record<string, any>,
+  currentUid: string
+): TownPresenceEntry {
+  const zoneId = VALID_TOWN_ZONES.includes(data.zoneId) ? (data.zoneId as TownZoneId) : 'library';
+  const mood = VALID_MOODS.includes(data.mood) ? (data.mood as FrogyMood) : 'happy';
+  return {
+    id: data.id,
+    name: data.name || 'Pelajar Frogy',
+    zoneId,
+    seatIndex: typeof data.seatIndex === 'number' ? data.seatIndex : 0,
+    statusText: typeof data.statusText === 'string' ? data.statusText : '',
+    activeFileId: data.activeFileId ?? null,
+    activeFileTitle: data.activeFileTitle ?? null,
+    focusMinutes: typeof data.focusMinutes === 'number' ? data.focusMinutes : 25,
+    focusEndsAt: data.focusEndsAt ?? null,
+    isFocusing: Boolean(data.isFocusing),
+    mood,
+    equippedHat: data.equippedHat ?? null,
+    equippedGlasses: data.equippedGlasses ?? null,
+    equippedBackground: data.equippedBackground ?? null,
+    equippedMascot: data.equippedMascot ?? 'frogy',
+    cheerCount: typeof data.cheerCount === 'number' ? data.cheerCount : 0,
+    updatedAt: tsToIso(data.updatedAt),
+    isCurrentUser: data.id === currentUid,
+  };
+}
+
+export async function fsUpsertTownPresence(
+  uid: string,
+  user: UserProfile,
+  input: {
+    zoneId: TownZoneId;
+    seatIndex: number;
+    statusText: string;
+    activeFileId?: string | null;
+    activeFileTitle?: string | null;
+    focusMinutes: number;
+    focusEndsAt?: string | null;
+    isFocusing: boolean;
+    mood: FrogyMood;
+  }
+) {
+  const path = `townPresence/${uid}`;
+  try {
+    const ref = doc(db, 'townPresence', uid);
+    const snap = await getDoc(ref);
+    const safeMinutes = Math.max(1, Math.min(180, Math.round(input.focusMinutes || 25)));
+    const safeSeat = Math.max(0, Math.min(20, Math.round(input.seatIndex || 0)));
+    const fields = {
+      name: (user.name || 'Pelajar Frogy').slice(0, 100),
+      zoneId: VALID_TOWN_ZONES.includes(input.zoneId) ? input.zoneId : 'library',
+      seatIndex: safeSeat,
+      statusText: (input.statusText || '').trim().slice(0, 140),
+      activeFileId: input.activeFileId ? input.activeFileId.slice(0, 128) : null,
+      activeFileTitle: input.activeFileTitle ? input.activeFileTitle.slice(0, 160) : null,
+      focusMinutes: safeMinutes,
+      focusEndsAt: input.focusEndsAt ? input.focusEndsAt.slice(0, 40) : null,
+      isFocusing: Boolean(input.isFocusing),
+      mood: VALID_MOODS.includes(input.mood) ? input.mood : 'happy',
+      equippedHat: user.equippedHat ?? null,
+      equippedGlasses: user.equippedGlasses ?? null,
+      equippedBackground: user.equippedBackground ?? null,
+      equippedMascot: user.equippedMascot ?? 'frogy',
+      updatedAt: serverTimestamp(),
+    };
+
+    if (snap.exists()) {
+      await updateDoc(ref, fields);
+    } else {
+      await setDoc(ref, {
+        id: uid,
+        ...fields,
+        cheerCount: 0,
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function fsLeaveTownPresence(uid: string) {
+  const path = `townPresence/${uid}`;
+  try {
+    await deleteDoc(doc(db, 'townPresence', uid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function fsCheerTownBuddy(targetUid: string) {
+  const path = `townPresence/${targetUid}`;
+  try {
+    await updateDoc(doc(db, 'townPresence', targetUid), {
+      cheerCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+

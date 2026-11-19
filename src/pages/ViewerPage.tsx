@@ -23,6 +23,12 @@ import {
   CheckSquare,
   FileDown,
   Type,
+  Maximize2,
+  Minimize2,
+  RotateCw,
+  RectangleVertical,
+  RectangleHorizontal,
+  ZoomIn,
 } from 'lucide-react';
 import { formatFileSize } from '../lib/api';
 import { useApp } from '../context/AppContext';
@@ -79,6 +85,61 @@ const PAPER_STYLES: Array<{ key: PaperStyle; label: string }> = [
   { key: 'dot', label: 'Titik' },
 ];
 
+type PageOrientation = 'portrait' | 'landscape';
+type NoteZoomScale = 'standard' | 'large' | 'xlarge';
+type SplitRatioMode = 'even' | 'notes-wide' | 'notes-full' | 'material-wide';
+
+interface NoteLayoutPrefs {
+  defaultOrientation: PageOrientation;
+  pageOrientations: Record<string, PageOrientation>;
+  noteScale: NoteZoomScale;
+  splitRatio: SplitRatioMode;
+}
+
+const DEFAULT_NOTE_LAYOUT: NoteLayoutPrefs = {
+  defaultOrientation: 'portrait',
+  pageOrientations: {},
+  noteScale: 'standard',
+  splitRatio: 'even',
+};
+
+function loadNoteLayoutPrefs(fileId?: string): NoteLayoutPrefs {
+  if (!fileId || typeof window === 'undefined') return DEFAULT_NOTE_LAYOUT;
+  try {
+    const raw = window.localStorage.getItem(`frogystudy_note_layout_v1_${fileId}`);
+    if (!raw) return DEFAULT_NOTE_LAYOUT;
+    const parsed = JSON.parse(raw) as Partial<NoteLayoutPrefs>;
+    return {
+      defaultOrientation: parsed.defaultOrientation === 'landscape' ? 'landscape' : 'portrait',
+      pageOrientations:
+        parsed.pageOrientations && typeof parsed.pageOrientations === 'object'
+          ? parsed.pageOrientations
+          : {},
+      noteScale:
+        parsed.noteScale === 'large' || parsed.noteScale === 'xlarge'
+          ? parsed.noteScale
+          : 'standard',
+      splitRatio:
+        parsed.splitRatio === 'notes-wide' ||
+        parsed.splitRatio === 'notes-full' ||
+        parsed.splitRatio === 'material-wide'
+          ? parsed.splitRatio
+          : 'even',
+    };
+  } catch {
+    return DEFAULT_NOTE_LAYOUT;
+  }
+}
+
+function saveNoteLayoutPrefs(fileId: string, prefs: NoteLayoutPrefs) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`frogystudy_note_layout_v1_${fileId}`, JSON.stringify(prefs));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 function detectIsIpad(): boolean {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
@@ -108,8 +169,9 @@ export function ViewerPage() {
   const [textTab, setTextTab] = useState<'edit' | 'preview'>('edit');
   const [paperStyle, setPaperStyle] = useState<PaperStyle>('lined');
 
-  // Split Ratio (Left Blank Space : Right Material)
-  const [splitRatio, setSplitRatio] = useState<'even' | 'notes-wide' | 'material-wide'>('even');
+  // Split Ratio, Orientation & Paper Size (Persisted per file)
+  const [noteLayout, setNoteLayout] = useState<NoteLayoutPrefs>(() => loadNoteLayoutPrefs(fileId));
+  const splitRatio = noteLayout.splitRatio;
 
   // Drawing & iPad Apple Pencil State
   const [ipadMode, setIpadMode] = useState<boolean>(() => detectIsIpad());
@@ -176,6 +238,7 @@ export function ViewerPage() {
       setLoadedPptxSlides([]);
       setExtractedMaterialText('');
       setExtractedMaterialImage(null);
+      setNoteLayout(loadNoteLayoutPrefs(file.id));
 
       let active = true;
       loadWorkspacePages(file.id, uid, localBackendAvailable).then((pages) => {
@@ -411,6 +474,140 @@ export function ViewerPage() {
     });
   };
 
+  const updateNoteLayout = (updater: (prev: NoteLayoutPrefs) => NoteLayoutPrefs) => {
+    setNoteLayout((prev) => {
+      const next = updater(prev);
+      if (file) saveNoteLayoutPrefs(file.id, next);
+      return next;
+    });
+  };
+
+  const setSplitRatio = (ratio: SplitRatioMode) => {
+    updateNoteLayout((prev) => ({ ...prev, splitRatio: ratio }));
+  };
+
+  const rotateInkStrokes90 = (strokes: InkStroke[], dir: 'cw' | 'ccw'): InkStroke[] =>
+    strokes.map((stk) => ({
+      ...stk,
+      points: stk.points.map((pt) => {
+        const nx = dir === 'cw' ? 1 - pt.y : pt.y;
+        const ny = dir === 'cw' ? pt.x : 1 - pt.x;
+        return {
+          x: Math.max(0, Math.min(1, Math.round(nx * 10000) / 10000)),
+          y: Math.max(0, Math.min(1, Math.round(ny * 10000) / 10000)),
+          ...(pt.p !== undefined ? { p: pt.p } : {}),
+        };
+      }),
+    }));
+
+  const handleToggleSinglePageOrientation = (pageId: string) => {
+    const current = noteLayout.pageOrientations[pageId] || noteLayout.defaultOrientation;
+    const nextOrientation: PageOrientation = current === 'portrait' ? 'landscape' : 'portrait';
+    const dir: 'cw' | 'ccw' = current === 'portrait' ? 'cw' : 'ccw';
+
+    const targetPage = workspacePages.find((p) => p.id === pageId);
+    if (targetPage && targetPage.strokes.length > 0 && file) {
+      const rotatedStrokes = rotateInkStrokes90(targetPage.strokes, dir);
+      setUndoHistory((hist) => [
+        ...hist.slice(-39),
+        { pageId: targetPage.id, prevStrokes: targetPage.strokes },
+      ]);
+      setWorkspacePages((prev) => {
+        const updatedPage: WorkspacePage = {
+          ...targetPage,
+          userId: uid || file.userId,
+          strokes: rotatedStrokes,
+        };
+        const nextPages = prev.map((p) => (p.id === pageId ? updatedPage : p));
+        schedulePageSave(updatedPage, nextPages);
+        return nextPages;
+      });
+    }
+
+    if (
+      targetPage &&
+      targetPage.target === 'material' &&
+      targetPage.pdfPageNumber === 0 &&
+      targetPage.afterPdfPage > 0 &&
+      materialEdit?.kind === 'pdf' &&
+      materialEdit.pdfTextBoxes.length > 0
+    ) {
+      const nextBoxes = materialEdit.pdfTextBoxes.map((b) => {
+        if (b.afterPdfPage !== targetPage.afterPdfPage || b.pageNumber !== targetPage.orderIndex) {
+          return b;
+        }
+        const nx = dir === 'cw' ? Math.max(0.02, 1 - b.y - 0.14) : b.y;
+        const ny = dir === 'cw' ? b.x : Math.max(0.02, 1 - b.x - 0.14);
+        return {
+          ...b,
+          x: Math.max(0.02, Math.min(0.86, Math.round(nx * 10000) / 10000)),
+          y: Math.max(0.02, Math.min(0.9, Math.round(ny * 10000) / 10000)),
+        };
+      });
+      handleUpdateMaterialEdit({ kind: 'pdf', pdfTextBoxes: nextBoxes });
+    }
+
+    updateNoteLayout((prev) => ({
+      ...prev,
+      pageOrientations: {
+        ...prev.pageOrientations,
+        [pageId]: nextOrientation,
+      },
+    }));
+  };
+
+  const handleSetAllNoteOrientation = (nextOrientation: PageOrientation) => {
+    const dir: 'cw' | 'ccw' = nextOrientation === 'landscape' ? 'cw' : 'ccw';
+    const noteList = workspacePages.filter((p) => p.target === 'note');
+    const noteIds = noteList.map((p) => p.id);
+
+    if (file) {
+      const updatesById = new Map<string, WorkspacePage>();
+      const undoEntries: Array<{ pageId: string; prevStrokes: InkStroke[] }> = [];
+
+      for (const pg of noteList) {
+        const cur = noteLayout.pageOrientations[pg.id] || noteLayout.defaultOrientation;
+        if (cur !== nextOrientation && pg.strokes.length > 0) {
+          undoEntries.push({ pageId: pg.id, prevStrokes: pg.strokes });
+          updatesById.set(pg.id, {
+            ...pg,
+            userId: uid || file.userId,
+            strokes: rotateInkStrokes90(pg.strokes, dir),
+          });
+        }
+      }
+
+      if (updatesById.size > 0) {
+        setUndoHistory((hist) => [...hist.slice(-(40 - undoEntries.length)), ...undoEntries]);
+        setWorkspacePages((prev) => {
+          const nextPages = prev.map((p) => updatesById.get(p.id) || p);
+          for (const updated of updatesById.values()) {
+            schedulePageSave(updated, nextPages);
+          }
+          return nextPages;
+        });
+      }
+    }
+
+    updateNoteLayout((prev) => {
+      const nextMap = { ...prev.pageOrientations };
+      for (const id of noteIds) {
+        nextMap[id] = nextOrientation;
+      }
+      return {
+        ...prev,
+        defaultOrientation: nextOrientation,
+        pageOrientations: nextMap,
+      };
+    });
+
+    showToast(
+      `Ruang Catatan & isinya diputar ke ${nextOrientation === 'landscape' ? 'Landscape (Mendatar)' : 'Portrait (Tegak)'}`,
+      undefined,
+      'sage'
+    );
+  };
+
   const handleAddNotePage = () => {
     if (!file) return;
     const notePages = workspacePages.filter((p) => p.target === 'note');
@@ -429,6 +626,13 @@ export function ViewerPage() {
     const nextPages = [...workspacePages, newPage];
     setWorkspacePages(nextPages);
     setActivePageId(newPage.id);
+    updateNoteLayout((prev) => ({
+      ...prev,
+      pageOrientations: {
+        ...prev.pageOrientations,
+        [newPage.id]: prev.defaultOrientation,
+      },
+    }));
     if (tool === 'cursor') setTool('pen');
     if (leftSpaceMode === 'text') setLeftSpaceMode('canvas');
     schedulePageSave(newPage, nextPages);
@@ -718,19 +922,21 @@ export function ViewerPage() {
   if (loadingUser) {
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 animate-pulse">
-        <div className="lg:col-span-6 h-[75vh] rounded-2xl bg-[#EAE6DE] dark:bg-[#26221F]" />
-        <div className="lg:col-span-6 h-[75vh] rounded-2xl bg-[#EAE6DE] dark:bg-[#26221F]" />
+        <div className="lg:col-span-6 h-[75vh] rounded-2xl bg-[#d8e6f7] dark:bg-[#172a45]" />
+        <div className="lg:col-span-6 h-[75vh] rounded-2xl bg-[#d8e6f7] dark:bg-[#172a45]" />
       </div>
     );
   }
 
   if (!file) {
     return (
-      <div className="rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] p-12 text-center">
-        <h2 className="font-display text-lg font-bold">File materi tidak ditemukan</h2>
+      <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-12 text-center">
+        <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+          File materi tidak ditemukan
+        </h2>
         <Link
           to="/drive"
-          className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#839174] text-white text-sm font-semibold"
+          className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0284c7] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-sm font-semibold"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Kembali ke Study Drive</span>
@@ -751,18 +957,23 @@ export function ViewerPage() {
     file.fileType === 'PPTX' &&
     Boolean((materialEdit?.pptxSlides && materialEdit.pptxSlides.length > 0) || loadedPptxSlides.length > 0);
 
+  const isNotesFull = splitRatio === 'notes-full';
   const leftColSpan =
-    splitRatio === 'notes-wide'
-      ? 'lg:col-span-7'
-      : splitRatio === 'material-wide'
-        ? 'lg:col-span-5'
-        : 'lg:col-span-6';
+    splitRatio === 'notes-full'
+      ? 'lg:col-span-12'
+      : splitRatio === 'notes-wide'
+        ? 'lg:col-span-8'
+        : splitRatio === 'material-wide'
+          ? 'lg:col-span-4'
+          : 'lg:col-span-6';
   const rightColSpan =
-    splitRatio === 'notes-wide'
-      ? 'lg:col-span-5'
-      : splitRatio === 'material-wide'
-        ? 'lg:col-span-7'
-        : 'lg:col-span-6';
+    splitRatio === 'notes-full'
+      ? 'hidden'
+      : splitRatio === 'notes-wide'
+        ? 'lg:col-span-4'
+        : splitRatio === 'material-wide'
+          ? 'lg:col-span-8'
+          : 'lg:col-span-6';
 
   const materialExcerptForAi = useMemo(() => {
     if (file.fileType === 'MD') return notes || file.contentText || '';
@@ -813,19 +1024,19 @@ export function ViewerPage() {
   return (
     <div className="space-y-4 min-w-0 pb-24 sm:pb-28">
       {/* Studio Header Bar */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5 pb-3.5 border-b border-[#E6E2DA] dark:border-[#342F2A]">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5 pb-3.5 border-b border-[#c5d6ec] dark:border-[#233554]">
         <div className="min-w-0">
           <Link
             to="/drive"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5F6E51] dark:text-[#A5B694] hover:underline mb-1"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0284c7] dark:text-[#64ffda] hover:underline mb-1"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Kembali ke Study Drive</span>
           </Link>
-          <h1 className="font-display text-lg sm:text-2xl font-bold text-[#1F1D1A] dark:text-[#F4F1EC] truncate">
+          <h1 className="font-display text-lg sm:text-2xl font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
             {file.title}
           </h1>
-          <p className="text-xs text-[#6B655D] dark:text-[#9E968C] mt-0.5 font-mono tabular-nums truncate">
+          <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5 font-mono tabular-nums truncate">
             {file.folderName || 'Tanpa Folder'} · {file.fileType} · {formatFileSize(file.fileSize)}
             {pdfPageCount > 0 ? ` · ${pdfPageCount} hal PDF` : ''}
           </p>
@@ -838,8 +1049,8 @@ export function ViewerPage() {
             onClick={toggleIpadMode}
             className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer border ${
               ipadMode
-                ? 'bg-[#2B8A9E] border-[#2B8A9E] text-white shadow-xs'
-                : 'bg-white dark:bg-[#24201D] border-[#2B8A9E]/45 text-[#1F6A7A] dark:text-[#7CD0E2] hover:bg-[#EDF6F8] dark:hover:bg-[#1D282B]'
+                ? 'bg-[#0284c7] border-[#0284c7] text-white shadow-xs'
+                : 'bg-white dark:bg-[#172a45] border-[#c5d6ec] dark:border-[#233554] text-[#0284c7] dark:text-[#64ffda] hover:border-[#64ffda]'
             }`}
           >
             <Tablet className="w-4 h-4 shrink-0" />
@@ -853,12 +1064,13 @@ export function ViewerPage() {
           </button>
 
           {/* Split Ratio Control */}
-          <div className="hidden lg:inline-flex items-center p-1 rounded-xl bg-[#EFECE5] dark:bg-[#26221F]">
-            <Columns2 className="w-3.5 h-3.5 text-[#6B655D] mx-1.5" />
+          <div className="hidden lg:inline-flex items-center p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240]">
+            <Columns2 className="w-3.5 h-3.5 text-[#324a6d] dark:text-[#a8b2d1] mx-1.5" />
             {(
               [
                 ['even', '50:50'],
-                ['notes-wide', 'Lebar Catatan'],
+                ['notes-wide', 'Catatan Besar'],
+                ['notes-full', 'Fokus Catatan'],
                 ['material-wide', 'Lebar Materi'],
               ] as const
             ).map(([key, label]) => (
@@ -866,10 +1078,10 @@ export function ViewerPage() {
                 key={key}
                 type="button"
                 onClick={() => setSplitRatio(key)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   splitRatio === key
-                    ? 'bg-white dark:bg-[#35302B] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
-                    : 'text-[#6B655D] dark:text-[#9E968C]'
+                    ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
+                    : 'text-[#324a6d] dark:text-[#a8b2d1]'
                 }`}
               >
                 {label}
@@ -881,7 +1093,7 @@ export function ViewerPage() {
             type="button"
             disabled={downloading}
             onClick={handleDownloadOriginal}
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-white dark:bg-[#24201D] text-xs font-semibold text-[#3D3934] dark:text-[#E5DFD7] hover:border-[#839174] transition-colors whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>{downloading ? 'Menyiapkan...' : `Unduh ${file.fileType}`}</span>
@@ -892,7 +1104,7 @@ export function ViewerPage() {
               type="button"
               disabled={exportingMaterial}
               onClick={handleExportPdfWithExtras}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#2B8A9E]/40 bg-[#EDF6F8] dark:bg-[#1D282B] text-xs font-semibold text-[#154B57] dark:text-[#9BE2F0] hover:border-[#2B8A9E] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
             >
               <FileDown className="w-3.5 h-3.5" />
               <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor PDF (+Edit)'}</span>
@@ -904,7 +1116,7 @@ export function ViewerPage() {
               type="button"
               disabled={exportingMaterial}
               onClick={handleExportEditedDocx}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#2B8A9E]/40 bg-[#EDF6F8] dark:bg-[#1D282B] text-xs font-semibold text-[#154B57] dark:text-[#9BE2F0] hover:border-[#2B8A9E] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
             >
               <FileDown className="w-3.5 h-3.5" />
               <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor DOCX (Edit)'}</span>
@@ -916,7 +1128,7 @@ export function ViewerPage() {
               type="button"
               disabled={exportingMaterial}
               onClick={handleExportEditedPptx}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#E59524]/45 bg-[#FEF7EA] dark:bg-[#2B2418] text-xs font-semibold text-[#9B5D08] dark:text-[#F6C06B] hover:border-[#E59524] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#fbbf24]/45 bg-[#FEF7EA] dark:bg-[#232018] text-xs font-semibold text-[#9B5D08] dark:text-[#fbbf24] hover:border-[#fbbf24] transition-colors whitespace-nowrap cursor-pointer"
             >
               <FileDown className="w-3.5 h-3.5" />
               <span>{exportingMaterial ? 'Mengekspor...' : 'Ekspor PPTX (Edit)'}</span>
@@ -929,7 +1141,7 @@ export function ViewerPage() {
             onClick={handleMarkComplete}
             className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               isCompleted
-                ? 'bg-[#839174] text-white hover:bg-[#6E7C60]'
+                ? 'bg-[#10b981] text-white hover:bg-[#059669]'
                 : 'bg-[#FF4081] hover:bg-[#E73370] text-white'
             }`}
           >
@@ -940,7 +1152,7 @@ export function ViewerPage() {
       </div>
 
       {/* Unified Drawing & Apple Pencil Pen Dock */}
-      <div className="sticky top-[56px] sm:top-[64px] z-20 rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white/95 dark:bg-[#24201D]/95 px-3 py-2 sm:px-3.5 sm:py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2">
+      <div className="sticky top-[56px] sm:top-[64px] z-20 rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white/95 dark:bg-[#172a45]/95 px-3 py-2 sm:px-3.5 sm:py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 flex-wrap">
           {(
             [
@@ -960,8 +1172,8 @@ export function ViewerPage() {
                     ? 'bg-[#FF4081] text-white'
                     : key === 'eraser'
                       ? 'bg-[#DC2626] text-white'
-                      : 'bg-[#1F1D1A] dark:bg-[#F4F1EC] text-white dark:text-[#1F1D1A]'
-                  : 'bg-[#F5F2EC] dark:bg-[#2E2925] text-[#4C4740] dark:text-[#CFC8BF] hover:bg-[#EAE5DC]'
+                      : 'bg-[#0a192f] dark:bg-[#64ffda] text-[#e6f1ff] dark:text-[#0a192f]'
+                  : 'bg-[#edf4fc] dark:bg-[#0a192f] text-[#324a6d] dark:text-[#e6f1ff] hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -975,8 +1187,8 @@ export function ViewerPage() {
               onClick={() => setApplePencilOnly((v) => !v)}
               className={`inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                 applePencilOnly
-                  ? 'border-[#2B8A9E] bg-[#EDF6F8] dark:bg-[#1D282B] text-[#154B57] dark:text-[#9BE2F0]'
-                  : 'border-[#E6E2DA] dark:border-[#3A3530] bg-transparent text-[#5C564F] dark:text-[#B4ACA3]'
+                  ? 'border-[#38bdf8] bg-[#edf4fc] dark:bg-[#0a192f] text-[#0369a1] dark:text-[#64ffda]'
+                  : 'border-[#c5d6ec] dark:border-[#233554] bg-transparent text-[#324a6d] dark:text-[#a8b2d1]'
               }`}
               title="Jika aktif, hanya Apple Pencil yang menggambar; jari tetap bisa menggulir halaman."
             >
@@ -999,8 +1211,8 @@ export function ViewerPage() {
                 }}
                 className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 transition-transform cursor-pointer ${
                   inkColor === c.value
-                    ? 'scale-110 border-[#1F1D1A] dark:border-white ring-2 ring-offset-1 ring-[#FF4081]'
-                    : 'border-white dark:border-[#342F2A]'
+                    ? 'scale-110 border-[#0a192f] dark:border-[#64ffda] ring-2 ring-offset-1 ring-[#FF4081]'
+                    : 'border-white dark:border-[#233554]'
                 }`}
                 style={{ backgroundColor: c.value }}
                 aria-label={c.label}
@@ -1009,7 +1221,7 @@ export function ViewerPage() {
             ))}
           </div>
 
-          <div className="inline-flex items-center p-0.5 rounded-xl bg-[#EFECE5] dark:bg-[#1B1816]">
+          <div className="inline-flex items-center p-0.5 rounded-xl bg-[#d8e6f7] dark:bg-[#0a192f]">
             {[
               { w: 1.8, label: 'Tipis' },
               { w: 3.2, label: 'Sedang' },
@@ -1021,8 +1233,8 @@ export function ViewerPage() {
                 onClick={() => setStrokeWidth(sz.w)}
                 className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
                   Math.abs(strokeWidth - sz.w) < 0.5
-                    ? 'bg-white dark:bg-[#35302B] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
-                    : 'text-[#6B655D] dark:text-[#9E968C]'
+                    ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
+                    : 'text-[#324a6d] dark:text-[#a8b2d1]'
                 }`}
               >
                 {sz.label}
@@ -1035,7 +1247,7 @@ export function ViewerPage() {
               type="button"
               disabled={undoHistory.length === 0}
               onClick={handleUndo}
-              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] text-xs font-semibold disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] disabled:opacity-40 cursor-pointer"
               title="Urungkan coretan terakhir"
             >
               <Undo2 className="w-3.5 h-3.5" />
@@ -1044,7 +1256,7 @@ export function ViewerPage() {
             <button
               type="button"
               onClick={handleClearActivePage}
-              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] text-xs font-semibold text-[#DC2626] hover:bg-[#FEE2E2]/50 cursor-pointer"
+              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#DC2626] dark:text-[#f87171] hover:bg-[#FEE2E2]/50 dark:hover:bg-[#3b1c24] cursor-pointer"
               title="Bersihkan coretan pada halaman yang terakhir disentuh"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -1053,7 +1265,7 @@ export function ViewerPage() {
           </div>
 
           {(inkSaveState !== 'idle' || editSaveState !== 'idle') && (
-            <span className="text-[11px] font-mono text-[#6B655D] dark:text-[#9E968C]">
+            <span className="text-[11px] font-mono text-[#324a6d] dark:text-[#64ffda]">
               {inkSaveState === 'saving' || editSaveState === 'saving'
                 ? 'Menyimpan...'
                 : 'Perubahan tersimpan'}
@@ -1066,14 +1278,14 @@ export function ViewerPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* LEFT PANE: Blank Space (GDocs Text Notes + Apple Pencil Drawing Pages) */}
         <section className={`${leftColSpan} flex flex-col gap-4 min-w-0`}>
-          <div className="rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] flex flex-col overflow-hidden">
+          <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] flex flex-col overflow-hidden">
             {/* Left Pane Header */}
-            <div className="px-4 py-3 border-b border-[#EFECE5] dark:border-[#312C27] flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-[#1F1D1A] dark:text-[#F4F1EC]">
-                  Ruang Catatan & Coretan (Kiri)
+            <div className="px-4 py-3 border-b border-[#e2ecf8] dark:border-[#233554] flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                  Ruang Catatan & Coretan {isNotesFull ? '(Layar Penuh)' : '(Kiri)'}
                 </span>
-                <span className="text-[11px] font-mono text-[#6B655D] dark:text-[#9E968C]">
+                <span className="text-[11px] font-mono text-[#324a6d] dark:text-[#a8b2d1]">
                   {saveState === 'saving'
                     ? '· Menyimpan...'
                     : saveState === 'saved'
@@ -1083,7 +1295,7 @@ export function ViewerPage() {
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
-                <div className="inline-flex items-center p-0.5 rounded-lg bg-[#EFECE5] dark:bg-[#1B1816]">
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-[#d8e6f7] dark:bg-[#0a192f]">
                   {(
                     [
                       ['hybrid', 'Gabungan'],
@@ -1095,10 +1307,10 @@ export function ViewerPage() {
                       key={key}
                       type="button"
                       onClick={() => setLeftSpaceMode(key)}
-                      className={`px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                      className={`px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
                         leftSpaceMode === key
-                          ? 'bg-white dark:bg-[#312C28] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
-                          : 'text-[#6B655D] dark:text-[#9E968C]'
+                          ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
+                          : 'text-[#324a6d] dark:text-[#a8b2d1]'
                       }`}
                     >
                       {label}
@@ -1106,10 +1318,38 @@ export function ViewerPage() {
                   ))}
                 </div>
 
+                {/* Expand / Collapse Ruang Catatan */}
+                <button
+                  type="button"
+                  onClick={() => setSplitRatio(isNotesFull ? 'even' : 'notes-full')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    isNotesFull
+                      ? 'border-[#64ffda] bg-[#0a192f] text-[#64ffda]'
+                      : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda]'
+                  }`}
+                  title={
+                    isNotesFull
+                      ? 'Kembalikan ke tampilan split bersama File Materi'
+                      : 'Perluas Ruang Catatan hingga selebar layar penuh'
+                  }
+                >
+                  {isNotesFull ? (
+                    <>
+                      <Minimize2 className="w-3 h-3" />
+                      <span>Tampilkan Materi</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="w-3 h-3" />
+                      <span>Perbesar Ruang</span>
+                    </>
+                  )}
+                </button>
+
                 <button
                   type="button"
                   onClick={handleDownloadPersonalNotes}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DFDBD2] dark:border-[#3A3530] text-[11px] font-semibold text-[#5C564F] dark:text-[#CFC8BF] hover:border-[#839174] cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#233554] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer whitespace-nowrap shrink-0"
                   title="Unduh catatan teks sebagai file Markdown (.md)"
                 >
                   <Download className="w-3 h-3" />
@@ -1119,7 +1359,7 @@ export function ViewerPage() {
                 <button
                   type="button"
                   onClick={() => persistNotes(notes)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#839174]/16 text-[#4D5D40] dark:text-[#C4D3B4] hover:bg-[#839174]/26 text-[11px] font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0ea5e9]/15 dark:bg-[#64ffda]/15 text-[#0369a1] dark:text-[#64ffda] hover:opacity-90 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Save className="w-3 h-3" />
                   <span>Simpan</span>
@@ -1127,14 +1367,14 @@ export function ViewerPage() {
               </div>
             </div>
 
-            {/* GDocs Formatting Toolbar & Paper Style Selector */}
-            <div className="px-4 py-2 border-b border-[#EFECE5] dark:border-[#312C27] bg-[#FAF9F7] dark:bg-[#1E1B18] flex items-center justify-between gap-2 flex-wrap">
+            {/* GDocs Formatting Toolbar & Paper Orientation / Size / Style Selector */}
+            <div className="px-4 py-2 border-b border-[#e2ecf8] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#112240] flex items-center justify-between gap-2.5 flex-wrap">
               {leftSpaceMode !== 'canvas' ? (
                 <div className="flex items-center gap-1 flex-wrap">
                   <button
                     type="button"
                     onClick={() => insertMarkdownFormat('# ')}
-                    className="p-1.5 rounded-lg hover:bg-[#EAE6DE] dark:hover:bg-[#2E2925] text-[#4C4740] dark:text-[#CFC8BF] cursor-pointer"
+                    className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
                     title="Heading 1"
                   >
                     <Heading1 className="w-3.5 h-3.5" />
@@ -1142,7 +1382,7 @@ export function ViewerPage() {
                   <button
                     type="button"
                     onClick={() => insertMarkdownFormat('## ')}
-                    className="p-1.5 rounded-lg hover:bg-[#EAE6DE] dark:hover:bg-[#2E2925] text-[#4C4740] dark:text-[#CFC8BF] cursor-pointer"
+                    className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
                     title="Heading 2"
                   >
                     <Heading2 className="w-3.5 h-3.5" />
@@ -1150,7 +1390,7 @@ export function ViewerPage() {
                   <button
                     type="button"
                     onClick={() => insertMarkdownFormat('**', '**')}
-                    className="p-1.5 rounded-lg hover:bg-[#EAE6DE] dark:hover:bg-[#2E2925] text-[#4C4740] dark:text-[#CFC8BF] cursor-pointer"
+                    className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
                     title="Tebal"
                   >
                     <Bold className="w-3.5 h-3.5" />
@@ -1158,7 +1398,7 @@ export function ViewerPage() {
                   <button
                     type="button"
                     onClick={() => insertMarkdownFormat('- ')}
-                    className="p-1.5 rounded-lg hover:bg-[#EAE6DE] dark:hover:bg-[#2E2925] text-[#4C4740] dark:text-[#CFC8BF] cursor-pointer"
+                    className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
                     title="Daftar Poin"
                   >
                     <List className="w-3.5 h-3.5" />
@@ -1166,7 +1406,7 @@ export function ViewerPage() {
                   <button
                     type="button"
                     onClick={() => insertMarkdownFormat('- [ ] ')}
-                    className="p-1.5 rounded-lg hover:bg-[#EAE6DE] dark:hover:bg-[#2E2925] text-[#4C4740] dark:text-[#CFC8BF] cursor-pointer"
+                    className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
                     title="Checklist"
                   >
                     <CheckSquare className="w-3.5 h-3.5" />
@@ -1174,7 +1414,7 @@ export function ViewerPage() {
                   <button
                     type="button"
                     onClick={() => setTextTab((t) => (t === 'edit' ? 'preview' : 'edit'))}
-                    className="ml-1 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#2A2521] border border-[#E6E2DA] dark:border-[#342F2A] text-[11px] font-semibold cursor-pointer"
+                    className="ml-1 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#172a45] border border-[#c5d6ec] dark:border-[#233554] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer whitespace-nowrap shrink-0"
                   >
                     {textTab === 'edit' ? (
                       <>
@@ -1190,114 +1430,245 @@ export function ViewerPage() {
                   </button>
                 </div>
               ) : (
-                <span className="text-[11px] font-medium text-[#6B655D] dark:text-[#9E968C]">
+                <span className="text-[11px] font-medium text-[#324a6d] dark:text-[#a8b2d1]">
                   Kertas Kanvas Bebas ({notePages.length} halaman)
                 </span>
               )}
 
-              {/* Paper Texture Switcher */}
-              {leftSpaceMode !== 'text' && (
-                <div className="flex items-center gap-1 flex-wrap">
-                  {PAPER_STYLES.map((ps) => (
+              {/* Paper Orientation (Portrait/Landscape), Paper Scale & Paper Texture */}
+              <div className="flex items-center gap-2 flex-wrap">
+                {/* Orientation Toggle (Portrait / Landscape) */}
+                <div
+                  className="inline-flex items-center p-0.5 rounded-lg bg-[#d8e6f7] dark:bg-[#0a192f]"
+                  title="Putar Ruang Catatan beserta isinya (Portrait / Landscape)"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleSetAllNoteOrientation('portrait')}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                      noteLayout.defaultOrientation === 'portrait'
+                        ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
+                        : 'text-[#324a6d] dark:text-[#a8b2d1]'
+                    }`}
+                  >
+                    <RectangleVertical className="w-3 h-3" />
+                    <span>Portrait</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetAllNoteOrientation('landscape')}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                      noteLayout.defaultOrientation === 'landscape'
+                        ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
+                        : 'text-[#324a6d] dark:text-[#a8b2d1]'
+                    }`}
+                  >
+                    <RectangleHorizontal className="w-3 h-3" />
+                    <span>Landscape</span>
+                  </button>
+                </div>
+
+                {/* Paper Size / Zoom Control */}
+                <div
+                  className="inline-flex items-center p-0.5 rounded-lg bg-[#d8e6f7] dark:bg-[#0a192f]"
+                  title="Perbesar ukuran kertas untuk ruang tulis lebih lega"
+                >
+                  <ZoomIn className="w-3 h-3 text-[#324a6d] dark:text-[#a8b2d1] mx-1.5" />
+                  {(
+                    [
+                      ['standard', 'Standar'],
+                      ['large', 'Besar'],
+                      ['xlarge', 'Ekstra'],
+                    ] as const
+                  ).map(([szKey, szLabel]) => (
                     <button
-                      key={ps.key}
+                      key={szKey}
                       type="button"
-                      onClick={() => handleChangeNotePaperStyle(ps.key)}
-                      className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
-                        paperStyle === ps.key
-                          ? 'bg-[#839174] text-white'
-                          : 'bg-white dark:bg-[#2A2521] text-[#6B655D] dark:text-[#9E968C] border border-[#E6E2DA] dark:border-[#342F2A]'
+                      onClick={() =>
+                        updateNoteLayout((prev) => ({ ...prev, noteScale: szKey }))
+                      }
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                        noteLayout.noteScale === szKey
+                          ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
+                          : 'text-[#324a6d] dark:text-[#a8b2d1]'
                       }`}
                     >
-                      {ps.label}
+                      {szLabel}
                     </button>
                   ))}
                 </div>
-              )}
+
+                {/* Paper Texture Switcher */}
+                {leftSpaceMode !== 'text' && (
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {PAPER_STYLES.map((ps) => (
+                      <button
+                        key={ps.key}
+                        type="button"
+                        onClick={() => handleChangeNotePaperStyle(ps.key)}
+                        className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                          paperStyle === ps.key
+                            ? 'bg-[#0284c7] dark:bg-[#64ffda] text-white dark:text-[#0a192f]'
+                            : 'bg-white dark:bg-[#172a45] text-[#324a6d] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554]'
+                        }`}
+                      >
+                        {ps.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
-            {/* Left Pane Body */}
-            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto max-h-[720px]">
+            {/* Left Pane Body (Generous height without cramped inner box) */}
+            <div className="p-4 sm:p-6 space-y-5">
               {/* GDocs Text Editor Block */}
               {leftSpaceMode !== 'canvas' && (
-                <div className="rounded-xl border border-[#EFECE5] dark:border-[#312C27] bg-[#FCFBF9] dark:bg-[#1D1A17]">
+                <div
+                  className={`mx-auto w-full rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] transition-all ${
+                    noteLayout.defaultOrientation === 'landscape'
+                      ? 'max-w-[1120px]'
+                      : 'max-w-[840px]'
+                  }`}
+                >
                   {textTab === 'edit' ? (
                     <textarea
                       ref={textareaRef}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
                       placeholder="Ketik rangkuman, poin kuliah, atau catatan seperti Google Docs di sini (mendukung # judul, - daftar, dan - [ ] checklist)..."
-                      className={`w-full p-4 bg-transparent text-sm text-[#1F1D1A] dark:text-[#F4F1EC] placeholder:text-[#9C948A] focus:outline-none resize-y leading-relaxed font-sans ${
-                        leftSpaceMode === 'text' ? 'min-h-[540px]' : 'min-h-[210px]'
+                      className={`w-full p-4 sm:p-5 bg-transparent text-sm sm:text-[15px] text-[#0a192f] dark:text-[#e6f1ff] placeholder:text-[#4a6285] dark:placeholder:text-[#8892b0] focus:outline-none resize-y leading-relaxed font-sans ${
+                        leftSpaceMode === 'text'
+                          ? isNotesFull
+                            ? 'min-h-[68vh]'
+                            : 'min-h-[620px]'
+                          : isNotesFull || splitRatio === 'notes-wide'
+                            ? 'min-h-[300px]'
+                            : 'min-h-[260px]'
                       }`}
                     />
                   ) : (
                     <div
-                      className={`p-4 overflow-y-auto ${
-                        leftSpaceMode === 'text' ? 'min-h-[540px]' : 'min-h-[210px]'
+                      className={`p-4 sm:p-5 overflow-y-auto ${
+                        leftSpaceMode === 'text'
+                          ? isNotesFull
+                            ? 'min-h-[68vh]'
+                            : 'min-h-[620px]'
+                          : isNotesFull || splitRatio === 'notes-wide'
+                            ? 'min-h-[300px]'
+                            : 'min-h-[260px]'
                       }`}
                     >
                       {notes.trim() ? (
                         renderMarkdownBlocks(notes)
                       ) : (
-                        <p className="text-sm text-[#8C857B]">Belum ada catatan teks yang ditulis.</p>
+                        <p className="text-sm text-[#4a6285] dark:text-[#8892b0]">
+                          Belum ada catatan teks yang ditulis.
+                        </p>
                       )}
                     </div>
                   )}
                 </div>
               )}
 
-              {/* Blank / Lined / Grid / Dot Apple Pencil Drawing Sheets */}
+              {/* Blank / Lined / Grid / Dot Apple Pencil Drawing Sheets (Portrait / Landscape + Zoomable) */}
               {leftSpaceMode !== 'text' && (
-                <div className="space-y-4">
-                  {notePages.map((pg, idx) => (
-                    <div
-                      key={pg.id}
-                      className={`relative rounded-xl border overflow-hidden transition-colors ${
-                        activePageId === pg.id
-                          ? 'border-[#FF4081]/60 ring-2 ring-[#FF4081]/15'
-                          : 'border-[#DFDBD2] dark:border-[#3A3530]'
-                      }`}
-                      style={{
-                        height: leftSpaceMode === 'canvas' ? '520px' : '400px',
-                      }}
-                    >
-                      <div className="absolute top-2.5 left-3 right-3 z-10 flex items-center justify-between pointer-events-none">
-                        <span className="px-2 py-0.5 rounded-md bg-[#1F1D1A]/70 text-white font-mono text-[10px]">
-                          Halaman Catatan {idx + 1} ·{' '}
-                          {PAPER_STYLES.find((p) => p.key === pg.paperStyle)?.label || 'Bergaris'}
-                        </span>
-                        {notePages.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeletePage(pg.id)}
-                            className="pointer-events-auto p-1 rounded-lg bg-white/90 dark:bg-[#2A2521]/90 text-[#DC2626] border border-[#E6E2DA] dark:border-[#3A3530] cursor-pointer"
-                            title="Hapus halaman catatan ini"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
+                <div className="space-y-5">
+                  {notePages.map((pg, idx) => {
+                    const pageOrientation: PageOrientation =
+                      noteLayout.pageOrientations[pg.id] || noteLayout.defaultOrientation || 'portrait';
+                    const isLandscape = pageOrientation === 'landscape';
 
-                      <InkCanvas
-                        strokes={pg.strokes}
-                        onChangeStrokes={(s) => handleUpdatePageStrokes(pg, s)}
-                        tool={tool === 'cursor' ? 'pen' : tool}
-                        color={inkColor}
-                        strokeWidth={strokeWidth}
-                        ipadMode={ipadMode}
-                        applePencilOnly={applePencilOnly}
-                        paperStyle={pg.paperStyle || paperStyle}
-                        darkInkSurface={false}
-                        onActivateCanvas={() => setActivePageId(pg.id)}
-                      />
-                    </div>
-                  ))}
+                    const sheetSizeClasses =
+                      noteLayout.noteScale === 'xlarge'
+                        ? isLandscape
+                          ? 'w-full min-w-[1160px] max-w-[1440px]'
+                          : 'w-full min-w-[1000px] max-w-[1180px]'
+                        : noteLayout.noteScale === 'large'
+                          ? isLandscape
+                            ? 'w-full min-w-[920px] max-w-[1140px]'
+                            : 'w-full min-w-[820px] max-w-[960px]'
+                          : isLandscape
+                            ? 'w-full max-w-[1120px]'
+                            : 'w-full max-w-[840px]';
+
+                    return (
+                      <div key={pg.id} className="w-full overflow-x-auto pb-1">
+                        <div
+                          className={`relative mx-auto rounded-xl border overflow-hidden transition-all shadow-xs ${sheetSizeClasses} ${
+                            activePageId === pg.id
+                              ? 'border-[#FF4081]/75 ring-2 ring-[#FF4081]/20'
+                              : 'border-[#c5d6ec] dark:border-[#233554]'
+                          }`}
+                          style={{
+                            aspectRatio: isLandscape ? '297 / 210' : '210 / 297',
+                            minHeight: isLandscape
+                              ? noteLayout.noteScale === 'standard'
+                                ? '420px'
+                                : '540px'
+                              : leftSpaceMode === 'canvas'
+                                ? '620px'
+                                : '540px',
+                          }}
+                        >
+                          <div className="absolute top-2.5 left-3 right-3 z-10 flex items-center justify-between gap-2 pointer-events-none">
+                            <span className="px-2.5 py-1 rounded-lg bg-[#0a192f]/85 text-[#e6f1ff] font-mono text-[10px] sm:text-[11px] font-medium">
+                              Hal. {idx + 1} ·{' '}
+                              {PAPER_STYLES.find((p) => p.key === pg.paperStyle)?.label || 'Bergaris'} ·{' '}
+                              {isLandscape ? 'Landscape' : 'Portrait'}
+                            </span>
+
+                            <div className="flex items-center gap-1.5 pointer-events-auto">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleSinglePageOrientation(pg.id)}
+                                className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg bg-white/95 dark:bg-[#172a45]/95 text-[#0a192f] dark:text-[#64ffda] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda] text-[11px] font-semibold cursor-pointer shadow-xs whitespace-nowrap"
+                                title={
+                                  isLandscape
+                                    ? 'Putar halaman ini ke Portrait (Tegak)'
+                                    : 'Putar halaman ini ke Landscape (Mendatar)'
+                                }
+                              >
+                                <RotateCw className="w-3 h-3" />
+                                <span>{isLandscape ? 'Portrait' : 'Landscape'}</span>
+                              </button>
+
+                              {notePages.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeletePage(pg.id)}
+                                  className="min-h-[30px] p-1.5 rounded-lg bg-white/95 dark:bg-[#172a45]/95 text-[#DC2626] border border-[#c5d6ec] dark:border-[#233554] hover:bg-[#FEE2E2] cursor-pointer shadow-xs"
+                                  title="Hapus halaman catatan ini"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <InkCanvas
+                            key={pg.id}
+                            pageId={pg.id}
+                            strokes={pg.strokes}
+                            onChangeStrokes={(s) => handleUpdatePageStrokes(pg, s)}
+                            tool={tool === 'cursor' ? 'pen' : tool}
+                            color={inkColor}
+                            strokeWidth={strokeWidth}
+                            ipadMode={ipadMode}
+                            applePencilOnly={applePencilOnly}
+                            paperStyle={pg.paperStyle || paperStyle}
+                            darkInkSurface={false}
+                            onActivateCanvas={() => setActivePageId(pg.id)}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
 
                   <button
                     type="button"
                     onClick={handleAddNotePage}
-                    className="w-full py-2.5 px-4 rounded-xl border border-dashed border-[#839174]/60 hover:border-[#FF4081] bg-[#FAF9F7] dark:bg-[#1E1B18] text-xs font-semibold text-[#4C4740] dark:text-[#CFC8BF] hover:text-[#FF4081] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="w-full py-3 px-4 rounded-xl border border-dashed border-[#93b3db] dark:border-[#2e4a72] hover:border-[#FF4081] bg-[#edf4fc] dark:bg-[#0a192f] text-xs font-semibold text-[#324a6d] dark:text-[#e6f1ff] hover:text-[#FF4081] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <FilePlus className="w-4 h-4" />
                     <span>+ Tambah Halaman Blank Space Baru</span>
@@ -1310,11 +1681,11 @@ export function ViewerPage() {
 
         {/* RIGHT PANE: Study Material Viewer & Editor (DOCX / PPTX / PDF + Text + Pages / MD / TXT / IMAGE) */}
         <section
-          className={`${rightColSpan} rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] flex flex-col min-h-[640px] overflow-hidden min-w-0`}
+          className={`${rightColSpan} rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] flex flex-col min-h-[640px] overflow-hidden min-w-0`}
         >
-          <div className="px-4 py-3 border-b border-[#EFECE5] dark:border-[#312C27] flex items-center justify-between gap-2 flex-wrap">
+          <div className="px-4 py-3 border-b border-[#e2ecf8] dark:border-[#233554] flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-xs font-bold text-[#1F1D1A] dark:text-[#F4F1EC]">
+              <span className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff]">
                 File Materi ({file.fileType})
               </span>
               {tool !== 'cursor' && !isEditingMaterial && !pdfTextMode && (
@@ -1323,12 +1694,12 @@ export function ViewerPage() {
                 </span>
               )}
               {isEditingMaterial && (
-                <span className="text-[11px] font-mono text-[#2B8A9E]">
+                <span className="text-[11px] font-mono text-[#0284c7] dark:text-[#64ffda]">
                   · Mode Edit
                 </span>
               )}
               {pdfTextMode && (
-                <span className="text-[11px] font-mono text-[#2B8A9E]">
+                <span className="text-[11px] font-mono text-[#0284c7] dark:text-[#64ffda]">
                   · Mode Teks PDF
                 </span>
               )}
@@ -1341,8 +1712,8 @@ export function ViewerPage() {
                   onClick={handleToggleEditMaterial}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
                     isEditingMaterial
-                      ? 'bg-[#3E7B58] text-white'
-                      : 'bg-[#2B8A9E]/12 hover:bg-[#2B8A9E]/20 text-[#154B57] dark:text-[#9BE2F0]'
+                      ? 'bg-[#10b981] text-white'
+                      : 'bg-[#0ea5e9]/15 dark:bg-[#64ffda]/15 hover:opacity-90 text-[#0369a1] dark:text-[#64ffda]'
                   }`}
                 >
                   <Edit3 className="w-3.5 h-3.5" />
@@ -1357,8 +1728,8 @@ export function ViewerPage() {
                     onClick={handleTogglePdfTextMode}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
                       pdfTextMode
-                        ? 'bg-[#2B8A9E] text-white'
-                        : 'bg-[#EFECE5] dark:bg-[#2E2925] text-[#4C4740] dark:text-[#CFC8BF] hover:bg-[#E2DDD3]'
+                        ? 'bg-[#0284c7] text-white'
+                        : 'bg-[#edf4fc] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff] hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456]'
                     }`}
                   >
                     <Type className="w-3.5 h-3.5" />
@@ -1368,7 +1739,7 @@ export function ViewerPage() {
                   <button
                     type="button"
                     onClick={() => handleAddPdfBlankPage(pdfPageCount, paperStyle)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2B8A9E]/12 hover:bg-[#2B8A9E]/20 text-[#154B57] dark:text-[#9BE2F0] text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0ea5e9]/15 dark:bg-[#64ffda]/15 hover:opacity-90 text-[#0369a1] dark:text-[#64ffda] text-xs font-semibold cursor-pointer whitespace-nowrap"
                   >
                     <FilePlus className="w-3.5 h-3.5" />
                     <span>+ Halaman PDF</span>
@@ -1393,6 +1764,8 @@ export function ViewerPage() {
             ipadMode={ipadMode}
             applePencilOnly={applePencilOnly}
             defaultPaperStyle={paperStyle}
+            pageOrientations={noteLayout.pageOrientations}
+            onTogglePageOrientation={handleToggleSinglePageOrientation}
             onUpdatePageStrokes={handleUpdatePageStrokes}
             onAddPdfBlankPage={handleAddPdfBlankPage}
             onDeleteBlankPage={handleDeletePage}
@@ -1417,7 +1790,7 @@ export function ViewerPage() {
         </section>
       </div>
 
-      {/* Left-Corner Half-Body Interactive Frogy Mascot + Gemini Study Buddy Chat */}
+      {/* Left-Corner Half-Body Interactive Mascot + Gemini Study Buddy Chat */}
       <ViewerMascotBuddy
         fileId={file.id}
         fileTitle={file.title}
@@ -1428,6 +1801,7 @@ export function ViewerPage() {
         isCompleted={isCompleted}
         userName={user?.name}
         streakCount={user?.streakCount}
+        equippedMascot={user?.equippedMascot}
         equippedHat={user?.equippedHat}
         equippedGlasses={user?.equippedGlasses}
         activityHint={activeHintForAi}

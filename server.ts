@@ -855,13 +855,15 @@ async function startServer() {
       .prepare('SELECT id, slug, name, description, category, price, image_url as imageUrl FROM shop_items ORDER BY category, price ASC')
       .all()
       .map((item: any) => {
+        const activeMascot = user.equippedMascot || 'frogy';
         const equipped =
           (item.category === 'Hat' && user.equippedHat === item.slug) ||
           (item.category === 'Glasses' && user.equippedGlasses === item.slug) ||
-          (item.category === 'Background' && user.equippedBackground === item.slug);
+          (item.category === 'Background' && user.equippedBackground === item.slug) ||
+          (item.category === 'Mascot' && activeMascot === item.slug);
         return {
           ...item,
-          owned: ownedSet.has(item.id),
+          owned: ownedSet.has(item.id) || item.slug === 'frogy',
           equipped,
         };
       });
@@ -899,7 +901,9 @@ async function startServer() {
         ? 'equipped_hat'
         : item.category === 'Glasses'
           ? 'equipped_glasses'
-          : 'equipped_background';
+          : item.category === 'Mascot'
+            ? 'equipped_mascot'
+            : 'equipped_background';
 
     const beforeUser = getUserProfile(userId)!;
     const tx = db.transaction(() => {
@@ -943,7 +947,7 @@ async function startServer() {
     const userId = req.userId!;
     const { itemId, unequipCategory } = req.body as {
       itemId?: string;
-      unequipCategory?: 'Hat' | 'Glasses' | 'Background';
+      unequipCategory?: 'Hat' | 'Glasses' | 'Background' | 'Mascot';
     };
 
     if (unequipCategory) {
@@ -952,8 +956,13 @@ async function startServer() {
           ? 'equipped_hat'
           : unequipCategory === 'Glasses'
             ? 'equipped_glasses'
-            : 'equipped_background';
-      db.prepare(`UPDATE users SET ${col} = NULL WHERE id = ?`).run(userId);
+            : unequipCategory === 'Mascot'
+              ? 'equipped_mascot'
+              : 'equipped_background';
+      db.prepare(`UPDATE users SET ${col} = ? WHERE id = ?`).run(
+        unequipCategory === 'Mascot' ? 'frogy' : null,
+        userId
+      );
       const user = getUserProfile(userId)!;
       broadcastUpdate('shop_updated', { userId });
       return res.json({ user });
@@ -964,9 +973,11 @@ async function startServer() {
       | undefined;
     if (!item) return res.status(404).json({ error: 'Item tidak ditemukan.' });
 
-    const owned = db
-      .prepare('SELECT id FROM user_inventory WHERE user_id = ? AND shop_item_id = ?')
-      .get(userId, item.id);
+    const owned =
+      item.slug === 'frogy' ||
+      db
+        .prepare('SELECT id FROM user_inventory WHERE user_id = ? AND shop_item_id = ?')
+        .get(userId, item.id);
     if (!owned) {
       return res.status(403).json({ error: 'Beli aksesoris ini terlebih dahulu sebelum dipasang.' });
     }
@@ -977,7 +988,9 @@ async function startServer() {
         ? 'equipped_hat'
         : item.category === 'Glasses'
           ? 'equipped_glasses'
-          : 'equipped_background';
+          : item.category === 'Mascot'
+            ? 'equipped_mascot'
+            : 'equipped_background';
 
     db.prepare(`UPDATE users SET equipped_item = ?, ${col} = ? WHERE id = ?`).run(
       item.slug,
@@ -1064,7 +1077,7 @@ async function startServer() {
       .prepare(
         `SELECT u.id, u.name, u.xp, u.streak_count as streakCount,
                 u.equipped_hat as equippedHat, u.equipped_glasses as equippedGlasses,
-                u.equipped_background as equippedBackground,
+                u.equipped_background as equippedBackground, u.equipped_mascot as equippedMascot,
                 (SELECT COUNT(*) FROM file_items fi WHERE fi.user_id = u.id AND fi.status = 'COMPLETED') as completedFiles
          FROM users u
          ORDER BY u.xp DESC, u.streak_count DESC`
@@ -1082,6 +1095,7 @@ async function startServer() {
       equippedHat: row.equippedHat,
       equippedGlasses: row.equippedGlasses,
       equippedBackground: row.equippedBackground,
+      equippedMascot: row.equippedMascot ?? 'frogy',
       isCurrentUser: row.id === currentUserId,
     }));
 
@@ -1175,6 +1189,92 @@ async function startServer() {
         error: error?.message || 'Gagal memuat tips Frogy dari Gemini.',
       });
     }
+  });
+
+  // --- FOCUSTOWN LOBBY PRESENCE (Local Server-Authoritative State) ---
+  const localTownPresence = new Map<
+    string,
+    { id: string; cheerCount: number; updatedAt: string; [key: string]: any }
+  >();
+
+  app.get('/api/lobby/presence', attachUser, (req: AuthedRequest, res) => {
+    const entries = Array.from(localTownPresence.values())
+      .map((entry) => ({
+        ...entry,
+        isCurrentUser: entry.id === req.userId,
+      }))
+      .sort(
+        (a, b) =>
+          new Date(String(b.updatedAt || 0)).getTime() -
+          new Date(String(a.updatedAt || 0)).getTime()
+      );
+    res.json({ entries });
+  });
+
+  app.post('/api/lobby/presence', attachUser, (req: AuthedRequest, res) => {
+    const uid = req.userId || DEFAULT_USER_ID;
+    const profile = getUserProfile(uid);
+    if (!profile) {
+      return res.status(404).json({ error: 'Profil pengguna tidak ditemukan.' });
+    }
+    const existing = localTownPresence.get(uid);
+    const {
+      zoneId = 'library',
+      seatIndex = 0,
+      statusText = '',
+      activeFileId = null,
+      activeFileTitle = null,
+      focusMinutes = 25,
+      focusEndsAt = null,
+      isFocusing = false,
+      mood = 'happy',
+    } = req.body || {};
+
+    const entry = {
+      id: uid,
+      name: profile.name,
+      zoneId,
+      seatIndex: Math.max(0, Math.min(20, Number(seatIndex) || 0)),
+      statusText: String(statusText || '').slice(0, 140),
+      activeFileId: activeFileId ? String(activeFileId).slice(0, 128) : null,
+      activeFileTitle: activeFileTitle ? String(activeFileTitle).slice(0, 160) : null,
+      focusMinutes: Math.max(1, Math.min(180, Number(focusMinutes) || 25)),
+      focusEndsAt: focusEndsAt ? String(focusEndsAt).slice(0, 40) : null,
+      isFocusing: Boolean(isFocusing),
+      mood,
+      equippedHat: profile.equippedHat ?? null,
+      equippedGlasses: profile.equippedGlasses ?? null,
+      equippedBackground: profile.equippedBackground ?? null,
+      equippedMascot: profile.equippedMascot ?? 'frogy',
+      cheerCount: existing?.cheerCount ?? 0,
+      updatedAt: new Date().toISOString(),
+    };
+    localTownPresence.set(uid, entry);
+    broadcastUpdate('lobby_presence');
+    res.json({ entry: { ...entry, isCurrentUser: true } });
+  });
+
+  app.delete('/api/lobby/presence', attachUser, (req: AuthedRequest, res) => {
+    const uid = req.userId || DEFAULT_USER_ID;
+    localTownPresence.delete(uid);
+    broadcastUpdate('lobby_presence');
+    res.json({ ok: true });
+  });
+
+  app.post('/api/lobby/presence/:targetId/cheer', attachUser, (req: AuthedRequest, res) => {
+    const targetId = req.params.targetId;
+    const existing = localTownPresence.get(targetId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Pelajar tidak lagi di FocusTown.' });
+    }
+    const updated = {
+      ...existing,
+      cheerCount: (existing.cheerCount || 0) + 1,
+      updatedAt: new Date().toISOString(),
+    };
+    localTownPresence.set(targetId, updated);
+    broadcastUpdate('lobby_presence');
+    res.json({ entry: updated });
   });
 
   // --- FRONTEND SERVING (Vite dev middleware or built dist) ---

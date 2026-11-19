@@ -45,7 +45,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'name', 'email', 'xp', 'coins', 'streakCount', 'lastActiveDate', 'createdAt'])
         && data.keys().hasOnly([
           'id', 'name', 'email', 'xp', 'coins', 'streakCount', 'lastActiveDate',
-          'equippedHat', 'equippedGlasses', 'equippedBackground', 'createdAt', 'updatedAt'
+          'equippedHat', 'equippedGlasses', 'equippedBackground', 'equippedMascot', 'createdAt', 'updatedAt'
         ])
         && data.id == userId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
@@ -57,6 +57,7 @@ service cloud.firestore {
         && (!('equippedHat' in data) || isOptionalNullableString(data.equippedHat, 64))
         && (!('equippedGlasses' in data) || isOptionalNullableString(data.equippedGlasses, 64))
         && (!('equippedBackground' in data) || isOptionalNullableString(data.equippedBackground, 64))
+        && (!('equippedMascot' in data) || isOptionalNullableString(data.equippedMascot, 64))
         && data.createdAt is timestamp;
     }
 
@@ -191,7 +192,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'name', 'xp', 'level', 'streakCount', 'completedFiles', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'name', 'xp', 'level', 'streakCount', 'completedFiles',
-          'equippedHat', 'equippedGlasses', 'equippedBackground', 'updatedAt'
+          'equippedHat', 'equippedGlasses', 'equippedBackground', 'equippedMascot', 'updatedAt'
         ])
         && data.id == userId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
@@ -202,6 +203,37 @@ service cloud.firestore {
         && (!('equippedHat' in data) || isOptionalNullableString(data.equippedHat, 64))
         && (!('equippedGlasses' in data) || isOptionalNullableString(data.equippedGlasses, 64))
         && (!('equippedBackground' in data) || isOptionalNullableString(data.equippedBackground, 64))
+        && (!('equippedMascot' in data) || isOptionalNullableString(data.equippedMascot, 64))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTownPresence(data, userId) {
+      return data.keys().hasAll([
+          'id', 'name', 'zoneId', 'seatIndex', 'statusText',
+          'focusMinutes', 'isFocusing', 'mood', 'cheerCount', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'zoneId', 'seatIndex', 'statusText',
+          'activeFileId', 'activeFileTitle', 'focusMinutes', 'focusEndsAt',
+          'isFocusing', 'mood', 'equippedHat', 'equippedGlasses',
+          'equippedBackground', 'equippedMascot', 'cheerCount', 'updatedAt'
+        ])
+        && data.id == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.zoneId in ['library', 'cafe', 'sakura', 'pavilion', 'observatory']
+        && data.seatIndex is int && data.seatIndex >= 0 && data.seatIndex <= 20
+        && data.statusText is string && data.statusText.size() <= 140
+        && (!('activeFileId' in data) || isOptionalNullableString(data.activeFileId, 128))
+        && (!('activeFileTitle' in data) || isOptionalNullableString(data.activeFileTitle, 160))
+        && data.focusMinutes is int && data.focusMinutes >= 1 && data.focusMinutes <= 180
+        && (!('focusEndsAt' in data) || isOptionalNullableString(data.focusEndsAt, 40))
+        && data.isFocusing is bool
+        && data.mood in ['happy', 'studying', 'celebrating', 'reminder']
+        && (!('equippedHat' in data) || isOptionalNullableString(data.equippedHat, 64))
+        && (!('equippedGlasses' in data) || isOptionalNullableString(data.equippedGlasses, 64))
+        && (!('equippedBackground' in data) || isOptionalNullableString(data.equippedBackground, 64))
+        && (!('equippedMascot' in data) || isOptionalNullableString(data.equippedMascot, 64))
+        && data.cheerCount is int && data.cheerCount >= 0 && data.cheerCount <= 1000000
         && data.updatedAt is timestamp;
     }
 
@@ -224,7 +256,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'xp', 'coins', 'streakCount', 'lastActiveDate',
-          'equippedHat', 'equippedGlasses', 'equippedBackground', 'updatedAt'
+          'equippedHat', 'equippedGlasses', 'equippedBackground', 'equippedMascot', 'updatedAt'
         ]);
       allow delete: if false;
 
@@ -367,9 +399,40 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'xp', 'level', 'streakCount', 'completedFiles',
-          'equippedHat', 'equippedGlasses', 'equippedBackground', 'updatedAt'
+          'equippedHat', 'equippedGlasses', 'equippedBackground', 'equippedMascot', 'updatedAt'
         ]);
       allow delete: if false;
+    }
+
+    // Public Non-PII FocusTown Lobby Presence
+    match /townPresence/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.seatIndex >= 0;
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidTownPresence(incoming(), userId)
+        && incoming().cheerCount == 0
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidTownPresence(incoming(), userId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && (
+          (isVerifiedOwner(userId)
+            && incoming().cheerCount == existing().cheerCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'zoneId', 'seatIndex', 'statusText',
+              'activeFileId', 'activeFileTitle', 'focusMinutes', 'focusEndsAt',
+              'isFocusing', 'mood', 'equippedHat', 'equippedGlasses',
+              'equippedBackground', 'equippedMascot', 'updatedAt'
+            ]))
+          ||
+          (isVerifiedUser()
+            && request.auth.uid != userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['cheerCount', 'updatedAt'])
+            && incoming().cheerCount == existing().cheerCount + 1)
+        );
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
     }
   }
 }

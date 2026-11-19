@@ -74,6 +74,7 @@ interface ViewerMascotBuddyProps {
   streakCount?: number;
   equippedHat?: string | null;
   equippedGlasses?: string | null;
+  equippedMascot?: string | null;
   activityHint?: string;
 }
 
@@ -154,6 +155,7 @@ export function ViewerMascotBuddy({
   streakCount,
   equippedHat,
   equippedGlasses,
+  equippedMascot,
   activityHint,
 }: ViewerMascotBuddyProps) {
   const [chatOpen, setChatOpen] = useState(false);
@@ -404,14 +406,15 @@ export function ViewerMascotBuddy({
             exit={{ opacity: 0, y: 14, scale: 0.96 }}
             transition={{ duration: 0.2, ease: 'easeOut' }}
             aria-label="Obrolan Frogy Study Buddy"
-            className="pointer-events-auto mb-1.5 w-[calc(100vw-1rem)] max-w-[390px] rounded-2xl border border-[#DFDBD2] dark:border-[#3A3530] bg-[#FAF9F7] dark:bg-[#221E1B] shadow-2xl overflow-hidden flex flex-col max-h-[min(68vh,510px)]"
+            className="pointer-events-auto mb-1.5 w-[calc(100vw-1rem)] max-w-[390px] rounded-2xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] shadow-2xl overflow-hidden flex flex-col max-h-[min(68vh,510px)]"
           >
             {/* Chat Header */}
-            <div className="px-3.5 py-2.5 border-b border-[#E8E4DC] dark:border-[#342F2A] bg-white dark:bg-[#2A2521] flex items-center justify-between gap-2">
+            <div className="px-3.5 py-2.5 border-b border-[#dbe7f7] dark:border-[#233554] bg-white dark:bg-[#172a45] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#ECEFE8] dark:bg-[#2F352A] flex items-end justify-center overflow-hidden shrink-0 border border-[#839174]/30">
+                <div className="w-9 h-9 rounded-xl bg-[#e6f1ff] dark:bg-[#0a192f] flex items-end justify-center overflow-hidden shrink-0 border border-[#c5d6ec] dark:border-[#233554]">
                   <FrogyHalfBody
                     mood={mascotMood}
+                    equippedMascot={equippedMascot}
                     equippedHat={equippedHat}
                     equippedGlasses={equippedGlasses}
                     isWaving={isWaving}
@@ -420,11 +423,11 @@ export function ViewerMascotBuddy({
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <h2 className="font-display text-sm font-bold text-[#1F1D1A] dark:text-[#F4F1EC] truncate">
+                    <h2 className="font-display text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
                       Frogy Study Buddy
                     </h2>
                   </div>
-                  <p className="text-[11px] text-[#6B655D] dark:text-[#9E968C] truncate">
+                  <p className="text-[11px] text-[#4a6285] dark:text-[#8892b0] truncate">
                     {fileTitle}
                     {materialExcerpt.trim().length > 0
                       ? ' · Isi file terbaca'
@@ -438,7 +441,7 @@ export function ViewerMascotBuddy({
               <div className="flex items-center gap-1 shrink-0">
                 {/* Model Mode Toggle */}
                 <div
-                  className="inline-flex items-center p-0.5 rounded-lg bg-[#EFECE5] dark:bg-[#1B1816]"
+                  className="inline-flex items-center p-0.5 rounded-lg bg-[#e6f1ff] dark:bg-[#0a192f]"
                   title="Pilih kecepatan vs kedalaman jawaban Frogy"
                 >
                   <button
@@ -446,8 +449,8 @@ export function ViewerMascotBuddy({
                     onClick={() => setSelectedModel('gemini-4-hydrogen')}
                     className={`px-2 py-1 rounded-md text-[10px] font-semibold cursor-pointer transition-colors ${
                       selectedModel === 'gemini-4-hydrogen'
-                        ? 'bg-white dark:bg-[#35302B] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
-                        : 'text-[#6B655D] dark:text-[#9E968C]'
+                        ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
+                        : 'text-[#4a6285] dark:text-[#8892b0]'
                     }`}
                   >
                     Cerdas
@@ -457,8 +460,8 @@ export function ViewerMascotBuddy({
                     onClick={() => setSelectedModel('gemini-3.1-flash-lite')}
                     className={`px-2 py-1 rounded-md text-[10px] font-semibold cursor-pointer transition-colors ${
                       selectedModel === 'gemini-3.1-flash-lite'
-                        ? 'bg-white dark:bg-[#35302B] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
-                        : 'text-[#6B655D] dark:text-[#9E968C]'
+                        ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
+                        : 'text-[#4a6285] dark:text-[#8892b0]'
                     }`}
                   >
                     Cepat
@@ -468,7 +471,7 @@ export function ViewerMascotBuddy({
                 <button
                   type="button"
                   onClick={handleResetChat}
-                  className="p-1.5 rounded-lg text-[#6B655D] dark:text-[#9E968C] hover:bg-[#EFECE5] dark:hover:bg-[#342F2A] cursor-pointer"
+                  className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] cursor-pointer"
                   title="Mulai percakapan baru"
                   aria-label="Reset percakapan"
                 >
@@ -477,7 +480,7 @@ export function ViewerMascotBuddy({
                 <button
                   type="button"
                   onClick={() => setChatOpen(false)}
-                  className="p-1.5 rounded-lg text-[#6B655D] dark:text-[#9E968C] hover:bg-[#EFECE5] dark:hover:bg-[#342F2A] cursor-pointer"
+                  className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] cursor-pointer"
                   title="Tutup panel chat"
                   aria-label="Tutup panel chat"
                 >
@@ -498,8 +501,8 @@ export function ViewerMascotBuddy({
                     <div
                       className={`max-w-[86%] rounded-2xl px-3 py-2 text-xs ${
                         isUser
-                          ? 'bg-[#839174] text-white rounded-br-sm'
-                          : 'bg-white dark:bg-[#2B2622] border border-[#E8E4DC] dark:border-[#3A3530] text-[#1F1D1A] dark:text-[#F4F1EC] rounded-bl-sm shadow-2xs'
+                          ? 'bg-[#FF4081] text-white rounded-br-sm'
+                          : 'bg-white dark:bg-[#172a45] border border-[#c5d6ec] dark:border-[#233554] text-[#0a192f] dark:text-[#e6f1ff] rounded-bl-sm shadow-2xs'
                       }`}
                     >
                       {renderFormattedText(msg.text)}
@@ -510,19 +513,19 @@ export function ViewerMascotBuddy({
 
               {sending && (
                 <div className="flex justify-start">
-                  <div className="rounded-2xl rounded-bl-sm bg-white dark:bg-[#2B2622] border border-[#E8E4DC] dark:border-[#3A3530] px-3.5 py-2.5 text-xs text-[#6B655D] dark:text-[#B4ACA3] flex items-center gap-2">
+                  <div className="rounded-2xl rounded-bl-sm bg-white dark:bg-[#172a45] border border-[#c5d6ec] dark:border-[#233554] px-3.5 py-2.5 text-xs text-[#4a6285] dark:text-[#a8b2d1] flex items-center gap-2">
                     <span className="inline-flex gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#839174] animate-bounce [animation-delay:-0.2s]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#64ffda] animate-bounce [animation-delay:-0.2s]" />
                       <span className="w-1.5 h-1.5 rounded-full bg-[#FF4081] animate-bounce [animation-delay:-0.1s]" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#839174] animate-bounce" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#64ffda] animate-bounce" />
                     </span>
-                    <span>Frogy sedang berpikir...</span>
+                    <span>Sedang berpikir...</span>
                   </div>
                 </div>
               )}
 
               {chatError && (
-                <div className="rounded-xl border border-[#DC2626]/35 bg-[#FEE2E2]/80 dark:bg-[#3A1E1E] px-3 py-2 text-xs text-[#991B1B] dark:text-[#FCA5A5] flex items-start gap-2">
+                <div className="rounded-xl border border-[#ef4444]/40 bg-[#fee2e2] dark:bg-[#2b1724] px-3 py-2 text-xs text-[#991b1b] dark:text-[#fca5a5] flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{chatError}</span>
                 </div>
@@ -532,14 +535,14 @@ export function ViewerMascotBuddy({
             </div>
 
             {/* Quick Encouragement & Study Tip Starters */}
-            <div className="px-3 py-2 border-t border-[#ECE8E0] dark:border-[#312C27] bg-[#F5F2EC]/80 dark:bg-[#1C1916] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <div className="px-3 py-2 border-t border-[#dbe7f7] dark:border-[#233554] bg-[#e6f1ff] dark:bg-[#112240] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {QUICK_PROMPTS.map((qp) => (
                 <button
                   key={qp.label}
                   type="button"
                   disabled={sending}
                   onClick={() => handleSendMessage(qp.prompt)}
-                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-[#2B2622] border border-[#E2DDD4] dark:border-[#3A3530] hover:border-[#FF4081] text-[11px] font-semibold text-[#3D3934] dark:text-[#E5DFD7] whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50"
+                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-[#172a45] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50"
                 >
                   <Sparkles className="w-3 h-3 text-[#FF4081]" />
                   <span>{qp.label}</span>
@@ -553,7 +556,7 @@ export function ViewerMascotBuddy({
                 e.preventDefault();
                 handleSendMessage();
               }}
-              className="p-2.5 border-t border-[#E8E4DC] dark:border-[#342F2A] bg-white dark:bg-[#2A2521] flex items-end gap-2"
+              className="p-2.5 border-t border-[#dbe7f7] dark:border-[#233554] bg-white dark:bg-[#172a45] flex items-end gap-2"
             >
               <textarea
                 ref={inputRef}
@@ -567,7 +570,7 @@ export function ViewerMascotBuddy({
                   }
                 }}
                 placeholder="Tanya materi, minta tips, atau semangat..."
-                className="flex-1 min-h-[40px] max-h-24 px-3 py-2 rounded-xl border border-[#E2DDD4] dark:border-[#3A3530] bg-[#FAF9F7] dark:bg-[#1C1916] text-xs text-[#1F1D1A] dark:text-[#F4F1EC] placeholder:text-[#9C948A] focus:outline-none focus:border-[#839174] resize-none"
+                className="flex-1 min-h-[40px] max-h-24 px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff] placeholder:text-[#64748b] focus:outline-none focus:border-[#64ffda] resize-none"
               />
               <button
                 type="submit"
@@ -614,6 +617,7 @@ export function ViewerMascotBuddy({
             <div className="w-[88px] sm:w-[106px] flex items-end justify-center drop-shadow-[0_6px_14px_rgba(31,29,26,0.18)]">
               <FrogyHalfBody
                 mood={mascotMood}
+                equippedMascot={equippedMascot}
                 equippedHat={equippedHat}
                 equippedGlasses={equippedGlasses}
                 isWaving={isWaving}
@@ -630,7 +634,7 @@ export function ViewerMascotBuddy({
           </motion.button>
         </div>
 
-        {/* Floating Study Tip / Frogy-Encouragement Bubble beside Frogy */}
+        {/* Floating Study Tip / Frogy-Encouragement Bubble beside Mascot */}
         <AnimatePresence>
           {!chatOpen && bubbleVisible && (
             <motion.div
@@ -638,16 +642,16 @@ export function ViewerMascotBuddy({
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: -8, scale: 0.95 }}
               transition={{ duration: 0.18 }}
-              className="pointer-events-auto mb-2 max-w-[225px] sm:max-w-[275px] rounded-2xl rounded-bl-sm border border-[#E2DDD4] dark:border-[#3A3530] bg-white/96 dark:bg-[#24201D]/96 backdrop-blur-xs px-3 py-2.5 shadow-lg"
+              className="pointer-events-auto mb-2 max-w-[225px] sm:max-w-[275px] rounded-2xl rounded-bl-sm border border-[#c5d6ec] dark:border-[#2e4a72] bg-white/96 dark:bg-[#172a45]/96 backdrop-blur-xs px-3 py-2.5 shadow-lg"
             >
               <div className="flex items-start justify-between gap-2">
-                <p className="text-[11px] sm:text-xs font-medium text-[#2C2824] dark:text-[#EFEBE4] leading-snug">
+                <p className="text-[11px] sm:text-xs font-medium text-[#0a192f] dark:text-[#e6f1ff] leading-snug">
                   {loadingTip ? (
-                    <span className="text-[#6B655D] dark:text-[#9E968C]">
-                      Frogy lagi merangkai semangat buatmu...
+                    <span className="text-[#4a6285] dark:text-[#a8b2d1]">
+                      Lagi merangkai semangat buatmu...
                     </span>
                   ) : bubbleError ? (
-                    <span className="text-[#DC2626] dark:text-[#FCA5A5]">{bubbleError}</span>
+                    <span className="text-[#ef4444] dark:text-[#fca5a5]">{bubbleError}</span>
                   ) : (
                     bubbleText
                   )}
@@ -658,7 +662,7 @@ export function ViewerMascotBuddy({
                     setBubbleVisible(false);
                     setBubbleDismissedManually(true);
                   }}
-                  className="p-0.5 rounded-md text-[#8C857B] hover:text-[#1F1D1A] dark:hover:text-white cursor-pointer shrink-0"
+                  className="p-0.5 rounded-md text-[#4a6285] dark:text-[#8892b0] hover:text-[#0a192f] dark:hover:text-[#e6f1ff] cursor-pointer shrink-0"
                   aria-label="Tutup gelembung tips"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -670,7 +674,7 @@ export function ViewerMascotBuddy({
                   type="button"
                   disabled={loadingTip}
                   onClick={() => handleFetchAiTip('encouragement')}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#839174]/14 hover:bg-[#839174]/24 text-[#455538] dark:text-[#C4D3B4] text-[10px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0f766e]/12 dark:bg-[#0a192f] hover:bg-[#0f766e]/20 text-[#0f766e] dark:text-[#64ffda] text-[10px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw className={`w-2.5 h-2.5 ${loadingTip ? 'animate-spin' : ''}`} />
                   <span>Tips AI</span>

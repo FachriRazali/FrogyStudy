@@ -50,48 +50,49 @@ export function AuthModal() {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{ duration: 0.18 }}
-            className="relative z-10 w-full max-w-md rounded-3xl border border-[#E6E2DA] dark:border-[#36312C] bg-white dark:bg-[#24201D] p-6 shadow-xl"
+            className="relative z-10 w-full max-w-md rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6 shadow-xl"
           >
             <div className="flex items-start justify-between gap-4 mb-4">
               <div>
-                <h2 className="font-display text-xl font-bold text-[#1F1D1A] dark:text-[#F4F1EC]">
+                <h2 className="font-display text-xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
                   {isFirebaseMode ? 'Akun Firebase Terhubung' : 'Hubungkan Akun Google'}
                 </h2>
-                <p className="text-sm text-[#6B655D] dark:text-[#A39B91] mt-1">
+                <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1">
                   {isFirebaseMode
-                    ? 'Seluruh file, catatan, XP, koin, dan aksesoris Frogy tersinkron otomatis ke Cloud Firestore.'
+                    ? 'Seluruh file, catatan, XP, koin, dan aksesoris maskot tersinkron otomatis ke Cloud Firestore.'
                     : 'Masuk dengan Google agar progres belajar, XP, misi harian, dan Study Drive tersimpan di Firebase.'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setAuthModalOpen(false)}
-                className="p-1.5 rounded-lg text-[#7D766D] hover:bg-[#F1EFEA] dark:hover:bg-[#312C28] cursor-pointer"
+                className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#8892b0] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
                 aria-label="Tutup dialog akun"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="flex items-center gap-4 p-4 rounded-2xl bg-[#EEF4EE] dark:bg-[#222B23] border border-[#839174]/30 mb-5">
+            <div className="flex items-center gap-4 p-4 rounded-2xl bg-[#edf4fc] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554] mb-5">
               <FrogyMascot
                 mood={isFirebaseMode ? 'celebrating' : 'happy'}
+                equippedMascot={user?.equippedMascot}
                 equippedHat={user?.equippedHat}
                 equippedGlasses={user?.equippedGlasses}
                 equippedBackground={user?.equippedBackground}
                 size="sm"
               />
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-bold text-[#1F1D1A] dark:text-[#F4F1EC] truncate">
+                <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
                   {isFirebaseMode ? firebaseUser?.displayName || user?.name : 'Mode Pratinjau Lokal'}
                 </p>
-                <p className="text-xs text-[#5C564F] dark:text-[#B4ACA3] truncate">
+                <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] truncate">
                   {isFirebaseMode
                     ? firebaseUser?.email
                     : 'Masuk dengan Google untuk menyimpan ke Cloud Firestore'}
                 </p>
                 {isFirebaseMode && (
-                  <p className="inline-flex items-center gap-1 text-xs font-semibold text-[#3E7B58] dark:text-[#86CFA4] mt-1">
+                  <p className="inline-flex items-center gap-1 text-xs font-semibold text-[#15803d] dark:text-[#64ffda] mt-1">
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>Sinkronisasi Real-Time Aktif</span>
                   </p>
@@ -104,7 +105,7 @@ export function AuthModal() {
                 type="button"
                 disabled={busy}
                 onClick={handleSignOut}
-                className="w-full py-2.5 px-4 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] hover:border-[#DC2626] text-sm font-semibold text-[#5C564F] dark:text-[#E5DFD7] hover:text-[#DC2626] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-xl border border-[#c5d6ec] dark:border-[#233554] hover:border-[#DC2626] text-sm font-semibold text-[#324a6d] dark:text-[#e6f1ff] hover:text-[#DC2626] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 <span>{busy ? 'Memproses...' : 'Keluar dari Akun Google'}</span>

@@ -73,21 +73,21 @@ export function UploadModal() {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 10 }}
             transition={{ duration: 0.18 }}
-            className="relative z-10 w-full max-w-lg rounded-2xl border border-[#E6E2DA] dark:border-[#36312C] bg-white dark:bg-[#24201D] p-6 shadow-xl"
+            className="relative z-10 w-full max-w-lg rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6 shadow-xl"
           >
             <div className="flex items-start justify-between gap-4 mb-5">
               <div>
-                <h2 className="font-display text-xl font-bold text-[#1F1D1A] dark:text-[#F4F1EC]">
+                <h2 className="font-display text-xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
                   Unggah Materi Belajar
                 </h2>
-                <p className="text-sm text-[#6B655D] dark:text-[#A39B91] mt-1">
+                <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1">
                   Mendukung PDF, DOCX, PPTX, Gambar, Markdown, dan TXT hingga 20 MB.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setUploadModalOpen(false)}
-                className="p-1.5 rounded-lg text-[#7D766D] hover:bg-[#F1EFEA] dark:hover:bg-[#312C28]"
+                className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#8892b0] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
                 aria-label="Tutup dialog unggah"
               >
                 <X className="w-5 h-5" />
@@ -105,8 +105,8 @@ export function UploadModal() {
                 onClick={() => inputRef.current?.click()}
                 className={`rounded-2xl border-2 border-dashed p-6 text-center cursor-pointer transition-colors ${
                   dragActive
-                    ? 'border-[#FF4081] bg-[#FF4081]/6'
-                    : 'border-[#D5D0C5] dark:border-[#3E3933] hover:border-[#839174] bg-[#FAF9F7] dark:bg-[#1D1A17]'
+                    ? 'border-[#FF4081] bg-[#FF4081]/8'
+                    : 'border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda] bg-[#edf4fc] dark:bg-[#0a192f]'
                 }`}
               >
                 <input
@@ -121,26 +121,26 @@ export function UploadModal() {
 
                 {selectedFile ? (
                   <div className="flex items-center justify-center gap-3 text-left">
-                    <div className="w-10 h-10 rounded-xl bg-[#839174]/18 text-[#5F6E51] dark:text-[#B4C4A3] flex items-center justify-center shrink-0">
+                    <div className="w-10 h-10 rounded-xl bg-[#0ea5e9]/15 dark:bg-[#64ffda]/15 text-[#0369a1] dark:text-[#64ffda] flex items-center justify-center shrink-0">
                       <FileText className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#1F1D1A] dark:text-[#F4F1EC] truncate max-w-[280px]">
+                      <p className="text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] truncate max-w-[280px]">
                         {selectedFile.name}
                       </p>
-                      <p className="text-xs text-[#6B655D] dark:text-[#9E968C] font-mono tabular-nums">
+                      <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] font-mono tabular-nums">
                         {formatFileSize(selectedFile.size)} · Klik untuk ganti file
                       </p>
                     </div>
-                    <Check className="w-5 h-5 text-[#839174] shrink-0" />
+                    <Check className="w-5 h-5 text-[#10b981] dark:text-[#64ffda] shrink-0" />
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    <UploadCloud className="w-8 h-8 mx-auto text-[#839174]" />
-                    <p className="text-sm font-semibold text-[#1F1D1A] dark:text-[#F4F1EC]">
+                    <UploadCloud className="w-8 h-8 mx-auto text-[#0284c7] dark:text-[#64ffda]" />
+                    <p className="text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff]">
                       Seret & lepas file di sini, atau klik untuk memilih
                     </p>
-                    <p className="text-xs text-[#6B655D] dark:text-[#9E968C]">
+                    <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1]">
                       PDF · DOCX · PPTX · PNG/JPG · Markdown
                     </p>
                   </div>
@@ -148,7 +148,7 @@ export function UploadModal() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#5C564F] dark:text-[#B4ACA3] mb-1.5">
+                <label className="block text-xs font-medium text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
                   Judul Materi
                 </label>
                 <input
@@ -156,18 +156,18 @@ export function UploadModal() {
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="Contoh: Rangkuman Bab 5 Basis Data"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-[#FAF9F7] dark:bg-[#1B1816] text-sm text-[#1F1D1A] dark:text-[#F4F1EC] focus:outline-none focus:border-[#839174]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#5C564F] dark:text-[#B4ACA3] mb-1.5">
+                <label className="block text-xs font-medium text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
                   Simpan ke Folder Mata Kuliah
                 </label>
                 <select
                   value={folderId}
                   onChange={(e) => setFolderId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-[#FAF9F7] dark:bg-[#1B1816] text-sm text-[#1F1D1A] dark:text-[#F4F1EC] focus:outline-none focus:border-[#839174]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
                 >
                   <option value="">Tanpa Folder</option>
                   {folders.map((folder) => (
@@ -186,7 +186,7 @@ export function UploadModal() {
                 <button
                   type="button"
                   onClick={() => setUploadModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl text-sm font-medium text-[#5C564F] dark:text-[#B4ACA3] hover:bg-[#F1EFEA] dark:hover:bg-[#2F2A26] transition-colors"
+                  className="px-4 py-2.5 rounded-xl text-sm font-medium text-[#324a6d] dark:text-[#a8b2d1] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] transition-colors cursor-pointer"
                 >
                   Batal
                 </button>

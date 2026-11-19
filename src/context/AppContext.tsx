@@ -10,7 +10,31 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
-import { buildShopItems, calcLevel, ensureUserSeededInFirestore, fsBuyShopItem, fsCreateFileRecord, fsCreateFolder, fsDeleteFile, fsDeleteFolder, fsEquipShopItem, fsMoveFileFolder, fsSaveFileNotes, fsTriggerQuest, fsUpdateFileStatus, getTodayStr, hydrateFoldersWithCounts, makeFsId, mapUserDoc, sortLeaderboardEntries, tsToIso } from '../lib/firestoreStore';
+import {
+  buildShopItems,
+  calcLevel,
+  ensureUserSeededInFirestore,
+  fsBuyShopItem,
+  fsCheerTownBuddy,
+  fsCreateFileRecord,
+  fsCreateFolder,
+  fsDeleteFile,
+  fsDeleteFolder,
+  fsEquipShopItem,
+  fsLeaveTownPresence,
+  fsMoveFileFolder,
+  fsSaveFileNotes,
+  fsTriggerQuest,
+  fsUpdateFileStatus,
+  fsUpsertTownPresence,
+  getTodayStr,
+  hydrateFoldersWithCounts,
+  makeFsId,
+  mapTownPresenceDoc,
+  mapUserDoc,
+  sortLeaderboardEntries,
+  tsToIso,
+} from '../lib/firestoreStore';
 import {
   deleteFileBlobFromIdb,
   inferMimeFromFileType,
@@ -23,11 +47,14 @@ import {
   DailyQuestItem,
   FileStatus,
   FolderItem,
+  FrogyMood,
   LeaderboardEntry,
   RewardEvent,
   ShopCategory,
   ShopItemData,
   StudyFile,
+  TownPresenceEntry,
+  TownZoneId,
   UserProfile,
 } from '../types';
 
@@ -45,6 +72,7 @@ interface AppContextValue {
   files: StudyFile[];
   shopItems: ShopItemData[];
   leaderboard: LeaderboardEntry[];
+  townPresence: TownPresenceEntry[];
   loadingUser: boolean;
   authReady: boolean;
   isFirebaseMode: boolean;
@@ -80,6 +108,19 @@ interface AppContextValue {
   triggerMission: (questKey: 'daily_checkin' | 'focus_sprint') => Promise<void>;
   buyShopItem: (item: ShopItemData) => Promise<void>;
   equipShopItem: (item: ShopItemData | null, unequipCategory?: ShopCategory | null) => Promise<void>;
+  updateTownPresence: (input: {
+    zoneId: TownZoneId;
+    seatIndex: number;
+    statusText: string;
+    activeFileId?: string | null;
+    activeFileTitle?: string | null;
+    focusMinutes: number;
+    focusEndsAt?: string | null;
+    isFocusing: boolean;
+    mood: FrogyMood;
+  }) => Promise<void>;
+  leaveTownPresence: () => Promise<void>;
+  cheerTownBuddy: (targetUid: string) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -95,6 +136,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [ownedIds, setOwnedIds] = useState<Set<string>>(new Set());
   const [rawShopItems, setRawShopItems] = useState<ShopItemData[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [townPresence, setTownPresence] = useState<TownPresenceEntry[]>([]);
 
   const [loadingUser, setLoadingUser] = useState(true);
   const [localBackendAvailable, setLocalBackendAvailable] = useState(false);
@@ -108,12 +150,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
-      const saved = localStorage.getItem('frogystudy_theme');
+      const saved = localStorage.getItem('frogystudy_theme_v2');
       if (saved === 'dark' || saved === 'light') return saved;
     } catch {
       // ignore
     }
-    return 'light';
+    return 'dark';
   });
 
   useEffect(() => {
@@ -121,7 +163,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (theme === 'dark') root.classList.add('dark');
     else root.classList.remove('dark');
     try {
-      localStorage.setItem('frogystudy_theme', theme);
+      localStorage.setItem('frogystudy_theme_v2', theme);
     } catch {
       // ignore
     }
@@ -212,6 +254,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setRawFiles(fileRes.files);
       setRawShopItems(shopRes.items);
       setLeaderboard(lbRes.entries);
+      try {
+        const lobbyRes = await apiRequest<{ entries: TownPresenceEntry[] }>('/api/lobby/presence');
+        setTownPresence(lobbyRes.entries || []);
+      } catch {
+        // ignore
+      }
     } catch {
       // Static / serverless deployment (e.g. Vercel): hydrate instant preview state cleanly
       setLocalBackendAvailable(false);
@@ -310,6 +358,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (err) => handleFirestoreError(err, OperationType.LIST, 'leaderboard')
     );
 
+    const unsubTownPresence = onSnapshot(
+      query(collection(db, 'townPresence'), where('seatIndex', '>=', 0)),
+      (snap) => {
+        const list = snap.docs.map((d) => mapTownPresenceDoc(d.data(), uid));
+        list.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+        setTownPresence(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'townPresence')
+    );
+
     return () => {
       unsubUser();
       unsubFolders();
@@ -317,6 +375,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       unsubQuests();
       unsubInventory();
       unsubLeaderboard();
+      unsubTownPresence();
     };
   }, [authReady, firebaseUser, loadLocalBackend]);
 
@@ -940,7 +999,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ? 'equippedHat'
             : item.category === 'Glasses'
               ? 'equippedGlasses'
-              : 'equippedBackground';
+              : item.category === 'Mascot'
+                ? 'equippedMascot'
+                : 'equippedBackground';
         setUser({ ...user, coins: user.coins - item.price, [slotField]: item.slug });
         setRawShopItems((prev) =>
           prev.map((s) =>
@@ -964,7 +1025,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       );
       setUser(res.user);
       if (res.reward) triggerReward(res.reward, `Berhasil membeli ${item.name}!`);
-      else showToast(`Berhasil membeli ${item.name}!`, 'Langsung terpasang pada Frogy', 'pink');
+      else showToast(`Berhasil membeli ${item.name}!`, 'Langsung terpasang pada maskotmu', 'pink');
       await loadLocalBackend();
     },
     [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
@@ -1000,13 +1061,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ? 'equippedHat'
             : category === 'Glasses'
               ? 'equippedGlasses'
-              : 'equippedBackground';
-        const nextSlug = unequipCategory ? null : item?.slug || null;
+              : category === 'Mascot'
+                ? 'equippedMascot'
+                : 'equippedBackground';
+        const nextSlug = unequipCategory
+          ? category === 'Mascot'
+            ? 'frogy'
+            : null
+          : item?.slug || null;
         setUser({ ...user, [slotField]: nextSlug });
         setRawShopItems((prev) =>
           prev.map((s) =>
             s.category === category
-              ? { ...s, equipped: !unequipCategory && s.id === item?.id }
+              ? { ...s, equipped: (!unequipCategory && s.id === item?.id) || (Boolean(unequipCategory) && category === 'Mascot' && s.slug === 'frogy') }
               : s
           )
         );
@@ -1036,6 +1103,96 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser, user, quests, completedFilesCount, localBackendAvailable, triggerReward, showToast, loadLocalBackend]
   );
 
+  const updateTownPresence = useCallback(
+    async (input: {
+      zoneId: TownZoneId;
+      seatIndex: number;
+      statusText: string;
+      activeFileId?: string | null;
+      activeFileTitle?: string | null;
+      focusMinutes: number;
+      focusEndsAt?: string | null;
+      isFocusing: boolean;
+      mood: FrogyMood;
+    }) => {
+      if (firebaseUser && user) {
+        await fsUpsertTownPresence(firebaseUser.uid, user, input);
+        return;
+      }
+
+      if (!localBackendAvailable && user) {
+        setTownPresence((prev) => {
+          const existing = prev.find((p) => p.id === user.id);
+          const nextEntry: TownPresenceEntry = {
+            id: user.id,
+            name: user.name,
+            zoneId: input.zoneId,
+            seatIndex: input.seatIndex,
+            statusText: input.statusText,
+            activeFileId: input.activeFileId ?? null,
+            activeFileTitle: input.activeFileTitle ?? null,
+            focusMinutes: input.focusMinutes,
+            focusEndsAt: input.focusEndsAt ?? null,
+            isFocusing: input.isFocusing,
+            mood: input.mood,
+            equippedHat: user.equippedHat,
+            equippedGlasses: user.equippedGlasses,
+            equippedBackground: user.equippedBackground,
+            equippedMascot: user.equippedMascot ?? 'frogy',
+            cheerCount: existing?.cheerCount ?? 0,
+            updatedAt: new Date().toISOString(),
+            isCurrentUser: true,
+          };
+          return [nextEntry, ...prev.filter((p) => p.id !== user.id)];
+        });
+        return;
+      }
+
+      const res = await apiRequest<{ entry: TownPresenceEntry }>('/api/lobby/presence', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      setTownPresence((prev) => [res.entry, ...prev.filter((p) => p.id !== res.entry.id)]);
+    },
+    [firebaseUser, user, localBackendAvailable]
+  );
+
+  const leaveTownPresence = useCallback(async () => {
+    if (firebaseUser) {
+      await fsLeaveTownPresence(firebaseUser.uid);
+      return;
+    }
+    if (!localBackendAvailable && user) {
+      setTownPresence((prev) => prev.filter((p) => p.id !== user.id));
+      return;
+    }
+    await apiRequest('/api/lobby/presence', { method: 'DELETE' });
+    if (user) {
+      setTownPresence((prev) => prev.filter((p) => p.id !== user.id));
+    }
+  }, [firebaseUser, localBackendAvailable, user]);
+
+  const cheerTownBuddy = useCallback(
+    async (targetUid: string) => {
+      if (firebaseUser) {
+        if (targetUid === firebaseUser.uid) return;
+        await fsCheerTownBuddy(targetUid);
+        showToast('Semangat terkirim!', 'Frogy temanmu menerima dukunganmu', 'pink');
+        return;
+      }
+      if (!localBackendAvailable) {
+        setTownPresence((prev) =>
+          prev.map((p) => (p.id === targetUid ? { ...p, cheerCount: p.cheerCount + 1 } : p))
+        );
+        return;
+      }
+      await apiRequest(`/api/lobby/presence/${targetUid}/cheer`, { method: 'POST' });
+      showToast('Semangat terkirim!', undefined, 'pink');
+      await loadLocalBackend();
+    },
+    [firebaseUser, localBackendAvailable, showToast, loadLocalBackend]
+  );
+
   return (
     <AppContext.Provider
       value={{
@@ -1045,6 +1202,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         files,
         shopItems,
         leaderboard,
+        townPresence,
         loadingUser,
         authReady,
         isFirebaseMode,
@@ -1079,6 +1237,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         triggerMission,
         buyShopItem,
         equipShopItem,
+        updateTownPresence,
+        leaveTownPresence,
+        cheerTownBuddy,
       }}
     >
       {children}

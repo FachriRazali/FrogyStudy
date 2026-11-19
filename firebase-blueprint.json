@@ -46,6 +46,10 @@
           "type": "string",
           "maxLength": 64
         },
+        "equippedMascot": {
+          "type": "string",
+          "maxLength": 64
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -265,6 +269,10 @@
           "type": "string",
           "maxLength": 64
         },
+        "equippedMascot": {
+          "type": "string",
+          "maxLength": 64
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -417,6 +425,92 @@
         }
       },
       "required": ["id", "fileId", "userId", "kind", "docxHtml", "pptxSlides", "pdfTextBoxes", "plainText", "updatedAt"]
+    },
+    "TownPresence": {
+      "title": "TownPresence",
+      "description": "Public non-PII live study presence and seat placement inside FocusTown Lobby.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "zoneId": {
+          "type": "string",
+          "enum": ["library", "cafe", "sakura", "pavilion", "observatory"]
+        },
+        "seatIndex": {
+          "type": "integer"
+        },
+        "statusText": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "activeFileId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "activeFileTitle": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "focusMinutes": {
+          "type": "integer"
+        },
+        "focusEndsAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "isFocusing": {
+          "type": "boolean"
+        },
+        "mood": {
+          "type": "string",
+          "enum": ["happy", "studying", "celebrating", "reminder"]
+        },
+        "equippedHat": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "equippedGlasses": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "equippedBackground": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "equippedMascot": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "cheerCount": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "zoneId",
+        "seatIndex",
+        "statusText",
+        "focusMinutes",
+        "isFocusing",
+        "mood",
+        "cheerCount",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -455,6 +549,10 @@
     "/leaderboard/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },
       "description": "Public non-PII leaderboard rankings readable by authenticated learners."
+    },
+    "/townPresence/{userId}": {
+      "schema": { "$ref": "#/entities/TownPresence" },
+      "description": "Public non-PII FocusTown lobby presence and study cheers."
     }
   }
 }

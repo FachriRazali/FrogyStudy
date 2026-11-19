@@ -6,10 +6,11 @@
   --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
-  --color-canvas-light: #F9F8F6;
-  --color-canvas-dark: #1A1715;
-  --color-sage: #839174;
-  --color-sage-deep: #5F6E51;
+  --color-navy-deep: #0a192f;
+  --color-slate-surface: #172a45;
+  --color-slate-border: #233554;
+  --color-soft-white: #e6f1ff;
+  --color-mint-accent: #64ffda;
   --color-pink-frogy: #FF4081;
 }
 
@@ -29,16 +30,16 @@
   }
 }
 
-/* Niche botanical stationery dot-grid canvas */
+/* Crisp Deep Navy Slate study canvas (plus clean Soft White light mode option) */
 .pond-canvas-bg {
-  background-color: #F9F8F6;
-  background-image: radial-gradient(rgba(131, 145, 116, 0.16) 1px, transparent 1px);
+  background-color: #e6f1ff;
+  background-image: radial-gradient(rgba(23, 42, 69, 0.14) 1px, transparent 1px);
   background-size: 22px 22px;
 }
 
 .dark .pond-canvas-bg {
-  background-color: #1A1715;
-  background-image: radial-gradient(rgba(131, 145, 116, 0.14) 1px, transparent 1px);
+  background-color: #0a192f;
+  background-image: radial-gradient(rgba(230, 241, 255, 0.08) 1px, transparent 1px);
   background-size: 22px 22px;
 }
 
@@ -53,17 +54,17 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(131, 145, 116, 0.35);
+  background: rgba(136, 146, 176, 0.35);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(131, 145, 116, 0.6);
+  background: rgba(100, 255, 218, 0.45);
 }
 
 /* docx-preview authentic Word / Docs page wrapper */
 .docx-frogy-stage {
-  color: #1f1d1a;
+  color: #0a192f;
 }
 
 .docx-frogy-stage .docx-frogy-wrapper {
@@ -76,13 +77,13 @@
 }
 
 .docx-frogy-stage .docx-frogy-wrapper > section.docx-frogy {
-  box-shadow: 0 2px 12px rgba(31, 29, 26, 0.08) !important;
-  border: 1px solid #e6e2da;
+  box-shadow: 0 2px 14px rgba(10, 25, 47, 0.18) !important;
+  border: 1px solid #cbd8eb;
   border-radius: 10px;
   margin-bottom: 0 !important;
   overflow: hidden;
 }
 
 .dark .docx-frogy-stage .docx-frogy-wrapper > section.docx-frogy {
-  border-color: #342f2a;
+  border-color: #233554;
 }

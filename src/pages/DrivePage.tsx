@@ -219,10 +219,10 @@ export function DrivePage() {
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#1F1D1A] dark:text-[#F4F1EC]">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
               Study Drive
             </h1>
-            <p className="text-sm text-[#6B655D] dark:text-[#A39B91]">
+            <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1]">
               Pilih folder mata kuliah di bawah, buat catatan cepat, atau seret file untuk langsung menyimpan.
             </p>
           </div>
@@ -230,9 +230,9 @@ export function DrivePage() {
           <button
             type="button"
             onClick={() => setAddingFolder((v) => !v)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#839174]/40 bg-white dark:bg-[#24201D] hover:border-[#839174] text-xs font-semibold text-[#3E4C32] dark:text-[#D5E0CA] transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] hover:border-[#64ffda] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] transition-colors cursor-pointer whitespace-nowrap"
           >
-            <FolderPlus className="w-4 h-4 text-[#3E7B58] dark:text-[#86CFA4]" />
+            <FolderPlus className="w-4 h-4 text-[#0284c7] dark:text-[#64ffda]" />
             <span>{addingFolder ? 'Tutup Form Folder' : '+ Folder Mata Kuliah'}</span>
           </button>
         </div>
@@ -241,7 +241,7 @@ export function DrivePage() {
         {addingFolder && (
           <form
             onSubmit={handleCreateFolder}
-            className="rounded-2xl border border-[#839174]/40 bg-[#EEF4EE] dark:bg-[#222B23] p-4 flex flex-col sm:flex-row sm:items-center gap-3"
+            className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 flex flex-col sm:flex-row sm:items-center gap-3"
           >
             <input
               type="text"
@@ -249,7 +249,7 @@ export function DrivePage() {
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
               placeholder="Nama folder baru, misal: Pemrograman Web..."
-              className="flex-1 px-3.5 py-2 rounded-xl border border-[#D4DFD5] dark:border-[#39483B] bg-white dark:bg-[#1B221C] text-sm text-[#1F1D1A] dark:text-[#F4F1EC] focus:outline-none focus:border-[#3E7B58]"
+              className="flex-1 px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
             />
             <div className="flex items-center gap-2">
               {FOLDER_COLORS.map((c) => (
@@ -258,7 +258,7 @@ export function DrivePage() {
                   type="button"
                   onClick={() => setNewFolderColor(c)}
                   className={`w-6 h-6 rounded-full cursor-pointer transition-transform ${
-                    newFolderColor === c ? 'scale-115 ring-2 ring-offset-2 ring-[#1F1D1A] dark:ring-white' : ''
+                    newFolderColor === c ? 'scale-115 ring-2 ring-offset-2 ring-[#0a192f] dark:ring-[#64ffda]' : ''
                   }`}
                   style={{ backgroundColor: c }}
                   aria-label={`Warna ${c}`}
@@ -267,7 +267,7 @@ export function DrivePage() {
             </div>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-[#3E7B58] hover:bg-[#316346] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              className="px-4 py-2 rounded-xl bg-[#0284c7] dark:bg-[#64ffda] hover:opacity-90 text-white dark:text-[#0a192f] text-xs font-bold cursor-pointer whitespace-nowrap"
             >
               Simpan Folder (+30 XP)
             </button>
@@ -275,27 +275,32 @@ export function DrivePage() {
         )}
 
         {/* Tactile Colorful Folder Tabs Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
           <button
             type="button"
             onClick={() => selectFolder('all')}
-            className={`text-left rounded-2xl border p-3.5 transition-all cursor-pointer ${
+            className={`text-left rounded-2xl border p-3.5 min-h-[106px] flex flex-col justify-between transition-all cursor-pointer ${
               activeFolderId === 'all'
-                ? 'border-[#1F1D1A] dark:border-[#F4F1EC] bg-white dark:bg-[#2A2521] shadow-sm'
-                : 'border-[#E6E2DA] dark:border-[#342F2A] bg-white/75 dark:bg-[#24201D] hover:border-[#839174]'
+                ? 'border-[#0a192f] dark:border-[#64ffda] bg-white dark:bg-[#1d3456] shadow-sm'
+                : 'border-[#c5d6ec] dark:border-[#233554] bg-white/85 dark:bg-[#172a45] hover:border-[#64ffda]'
             }`}
           >
-            <div className="flex items-center justify-between">
-              <span className="w-8 h-8 rounded-xl bg-[#1F1D1A] dark:bg-[#F4F1EC] text-white dark:text-[#1F1D1A] flex items-center justify-center">
+            <div className="flex items-center justify-between w-full">
+              <span className="w-8 h-8 rounded-xl bg-[#0a192f] dark:bg-[#64ffda] text-[#e6f1ff] dark:text-[#0a192f] flex items-center justify-center">
                 <Folder className="w-4 h-4" />
               </span>
-              <span className="font-mono text-xs font-bold tabular-nums text-[#6B655D] dark:text-[#A39B91]">
+              <span className="font-mono text-xs font-bold tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
                 {allFiles.length} file
               </span>
             </div>
-            <p className="mt-2.5 text-sm font-bold text-[#1F1D1A] dark:text-[#F4F1EC] truncate">
-              Semua Materi
-            </p>
+            <div>
+              <p className="mt-2.5 text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
+                Semua Materi
+              </p>
+              <div className="mt-2 h-1 rounded-full bg-[#e2ecf8] dark:bg-[#0a192f] overflow-hidden">
+                <div className="h-full rounded-full bg-[#0a192f] dark:bg-[#64ffda] w-full opacity-35" />
+              </div>
+            </div>
           </button>
 
           {folders.map((folder) => {
@@ -311,31 +316,31 @@ export function DrivePage() {
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => e.key === 'Enter' && selectFolder(folder.id)}
-                className={`group relative rounded-2xl border p-3.5 transition-all cursor-pointer overflow-hidden ${
+                className={`group relative rounded-2xl border p-3.5 min-h-[106px] flex flex-col justify-between transition-all cursor-pointer overflow-hidden ${
                   isSelected
-                    ? 'border-[#1F1D1A] dark:border-[#F4F1EC] bg-white dark:bg-[#2A2521] shadow-sm'
-                    : 'border-[#E6E2DA] dark:border-[#342F2A] bg-white/75 dark:bg-[#24201D] hover:border-[#839174]'
+                    ? 'border-[#0a192f] dark:border-[#64ffda] bg-white dark:bg-[#1d3456] shadow-sm'
+                    : 'border-[#c5d6ec] dark:border-[#233554] bg-white/85 dark:bg-[#172a45] hover:border-[#64ffda]'
                 }`}
               >
                 <div
                   className="absolute inset-x-0 top-0 h-1"
-                  style={{ backgroundColor: folder.color || '#839174' }}
+                  style={{ backgroundColor: folder.color || '#64ffda' }}
                 />
                 <div className="flex items-center justify-between pt-0.5">
                   <span
                     className="w-8 h-8 rounded-xl flex items-center justify-center text-white"
-                    style={{ backgroundColor: folder.color || '#839174' }}
+                    style={{ backgroundColor: folder.color || '#64ffda' }}
                   >
                     <Folder className="w-4 h-4" />
                   </span>
                   <div className="flex items-center gap-1">
-                    <span className="font-mono text-xs font-semibold tabular-nums text-[#6B655D] dark:text-[#A39B91]">
+                    <span className="font-mono text-xs font-semibold tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
                       {folder.fileCount}
                     </span>
                     <button
                       type="button"
                       onClick={(e) => handleDeleteFolder(folder, e)}
-                      className="opacity-70 sm:opacity-45 group-hover:opacity-100 hover:opacity-100 p-1 rounded-md text-[#8C857B] hover:text-[#DC2626] transition-opacity cursor-pointer"
+                      className="opacity-70 sm:opacity-45 group-hover:opacity-100 hover:opacity-100 p-1 rounded-md text-[#4a6285] dark:text-[#8892b0] hover:text-[#DC2626] transition-opacity cursor-pointer"
                       aria-label={`Hapus folder ${folder.name}`}
                       title={`Hapus folder ${folder.name}`}
                     >
@@ -343,13 +348,13 @@ export function DrivePage() {
                     </button>
                   </div>
                 </div>
-                <p className="mt-2.5 text-sm font-bold text-[#1F1D1A] dark:text-[#F4F1EC] truncate">
+                <p className="mt-2.5 text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
                   {folder.name}
                 </p>
-                <div className="mt-2 h-1 rounded-full bg-[#EFECE5] dark:bg-[#312C27] overflow-hidden">
+                <div className="mt-2 h-1 rounded-full bg-[#e2ecf8] dark:bg-[#0a192f] overflow-hidden">
                   <div
                     className="h-full rounded-full"
-                    style={{ width: `${pct}%`, backgroundColor: folder.color || '#839174' }}
+                    style={{ width: `${pct}%`, backgroundColor: folder.color || '#64ffda' }}
                   />
                 </div>
               </div>
@@ -374,8 +379,8 @@ export function DrivePage() {
           onClick={() => fileInputRef.current?.click()}
           className={`lg:col-span-8 rounded-2xl border-2 border-dashed p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer transition-colors ${
             dragActive
-              ? 'border-[#FF4081] bg-[#FFF0F5] dark:bg-[#331E26]'
-              : 'border-[#839174]/45 bg-[#EEF4EE]/75 dark:bg-[#212A22]/75 hover:border-[#3E7B58]'
+              ? 'border-[#FF4081] bg-[#FFF0F5] dark:bg-[#2b172c]'
+              : 'border-[#93b3db] dark:border-[#233554] bg-white dark:bg-[#172a45] hover:border-[#64ffda]'
           }`}
         >
           <input
@@ -387,14 +392,14 @@ export function DrivePage() {
             onChange={(e) => handleDirectUpload(e.target.files)}
           />
           <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-[#3E7B58] text-white flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#0284c7] dark:bg-[#64ffda] text-white dark:text-[#0a192f] flex items-center justify-center shrink-0">
               <UploadCloud className="w-5 h-5" />
             </div>
             <div>
-              <p className="font-display text-base font-bold text-[#1F1D1A] dark:text-[#F4F1EC]">
+              <p className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
                 {uploading ? 'Sedang mengunggah file...' : 'Seret & Lepas File Materi ke Sini'}
               </p>
-              <p className="text-xs text-[#4F5B4A] dark:text-[#A9B9A4] mt-0.5">
+              <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5">
                 PDF, DOCX, PPTX, Gambar, atau Markdown · Tersimpan otomatis ke folder yang aktif
               </p>
             </div>
@@ -406,19 +411,19 @@ export function DrivePage() {
         </div>
 
         {/* Quick Note Trigger Card */}
-        <div className="lg:col-span-4 rounded-2xl border border-[#2B8A9E]/35 bg-[#EDF6F8] dark:bg-[#1D282B] p-5 flex flex-col justify-between">
+        <div className="lg:col-span-4 rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 flex flex-col justify-between">
           <div>
-            <p className="font-display text-base font-bold text-[#154B57] dark:text-[#9BE2F0]">
+            <p className="font-display text-base font-bold text-[#0369a1] dark:text-[#64ffda]">
               Tulis Catatan Langsung
             </p>
-            <p className="text-xs text-[#36646E] dark:text-[#8DC0CB] mt-0.5">
+            <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5">
               Tidak punya file PDF? Buat catatan belajar Markdown instan dan buka Mode Split-Screen.
             </p>
           </div>
           <button
             type="button"
             onClick={() => setCreatingNote((v) => !v)}
-            className="mt-3 w-full py-2 px-4 rounded-xl bg-[#2B8A9E] hover:bg-[#227182] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="mt-3 w-full py-2 px-4 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <FilePlus2 className="w-4 h-4" />
             <span>{creatingNote ? 'Tutup Editor Cepat' : '+ Buat Catatan Baru'}</span>
@@ -430,16 +435,16 @@ export function DrivePage() {
       {creatingNote && (
         <form
           onSubmit={handleCreateQuickNote}
-          className="rounded-2xl border border-[#2B8A9E]/40 bg-white dark:bg-[#24201D] p-5 space-y-3"
+          className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 space-y-3"
         >
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-[#1F1D1A] dark:text-[#F4F1EC]">
+            <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
               Buat Catatan Belajar Baru (.md)
             </h2>
             <button
               type="button"
               onClick={() => setCreatingNote(false)}
-              className="p-1 rounded-lg text-[#7B746B] hover:bg-[#F1EFEA] dark:hover:bg-[#312C27]"
+              className="p-1 rounded-lg text-[#4a6285] dark:text-[#8892b0] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -451,20 +456,20 @@ export function DrivePage() {
             value={noteTitle}
             onChange={(e) => setNoteTitle(e.target.value)}
             placeholder="Judul catatan, misal: Ringkasan Bab 6 Basis Data Relasional"
-            className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-[#FAF9F7] dark:bg-[#1B1816] text-sm text-[#1F1D1A] dark:text-[#F4F1EC] focus:outline-none focus:border-[#2B8A9E]"
+            className="w-full px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
           />
           <textarea
             rows={3}
             value={noteContent}
             onChange={(e) => setNoteContent(e.target.value)}
             placeholder="Isi awal catatan (opsional)..."
-            className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] bg-[#FAF9F7] dark:bg-[#1B1816] text-sm text-[#1F1D1A] dark:text-[#F4F1EC] focus:outline-none focus:border-[#2B8A9E]"
+            className="w-full px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
           />
           <div className="flex justify-end">
             <button
               type="submit"
               disabled={savingNote}
-              className="px-4 py-2 rounded-xl bg-[#2B8A9E] hover:bg-[#227182] text-white text-xs font-semibold cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold cursor-pointer"
             >
               {savingNote ? 'Menyimpan...' : 'Simpan & Buka Mode Belajar'}
             </button>
@@ -475,18 +480,18 @@ export function DrivePage() {
       {/* Section 3: Search, Filter Bar & Grid/List Toggle */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-[#8C857B] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[#4a6285] dark:text-[#8892b0] absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari judul materi, mata kuliah, atau PDF/DOCX..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] text-sm text-[#1F1D1A] dark:text-[#F4F1EC] focus:outline-none focus:border-[#839174]"
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
           />
         </div>
 
         <div className="flex items-center justify-between sm:justify-end gap-2.5 flex-wrap">
-          <div className="inline-flex items-center p-1 rounded-xl bg-[#EFECE5] dark:bg-[#26221F]">
+          <div className="inline-flex items-center p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240]">
             {(
               [
                 ['ALL', 'Semua'],
@@ -501,8 +506,8 @@ export function DrivePage() {
                 onClick={() => setStatusFilter(key)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   statusFilter === key
-                    ? 'bg-white dark:bg-[#35302B] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
-                    : 'text-[#6B655D] dark:text-[#9E968C] hover:text-[#1F1D1A] dark:hover:text-[#F4F1EC]'
+                    ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
+                    : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
                 }`}
               >
                 {label}
@@ -510,14 +515,14 @@ export function DrivePage() {
             ))}
           </div>
 
-          <div className="inline-flex items-center p-1 rounded-xl bg-[#EFECE5] dark:bg-[#26221F]">
+          <div className="inline-flex items-center p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240]">
             <button
               type="button"
               onClick={() => setViewMode('grid')}
               className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                 viewMode === 'grid'
-                  ? 'bg-white dark:bg-[#35302B] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
-                  : 'text-[#6B655D] dark:text-[#9E968C]'
+                  ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
+                  : 'text-[#324a6d] dark:text-[#a8b2d1]'
               }`}
               aria-label="Tampilan Grid"
             >
@@ -528,8 +533,8 @@ export function DrivePage() {
               onClick={() => setViewMode('list')}
               className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                 viewMode === 'list'
-                  ? 'bg-white dark:bg-[#35302B] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
-                  : 'text-[#6B655D] dark:text-[#9E968C]'
+                  ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
+                  : 'text-[#324a6d] dark:text-[#a8b2d1]'
               }`}
               aria-label="Tampilan Daftar"
             >
@@ -543,17 +548,17 @@ export function DrivePage() {
       {loadingUser ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 animate-pulse">
           {[1, 2, 3, 4, 5, 6].map((n) => (
-            <div key={n} className="h-52 rounded-2xl bg-[#EAE6DE] dark:bg-[#26221F]" />
+            <div key={n} className="h-52 rounded-2xl bg-[#d8e6f7] dark:bg-[#172a45]" />
           ))}
         </div>
       ) : files.length === 0 ? (
-        <div className="rounded-3xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] p-12 text-center">
-          <FileText className="w-10 h-10 text-[#839174] mx-auto" />
-          <h3 className="font-display text-lg font-bold text-[#1F1D1A] dark:text-[#F4F1EC] mt-3">
+        <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-12 text-center">
+          <FileText className="w-10 h-10 text-[#64ffda] mx-auto" />
+          <h3 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-3">
             Folder ini masih kosong
           </h3>
-          <p className="text-sm text-[#6B655D] dark:text-[#A39B91] mt-1 max-w-sm mx-auto">
-            Seret file ke area hijau di atas atau klik "Buat Catatan Baru" untuk mulai mengisi materi.
+          <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1 max-w-sm mx-auto">
+            Seret file ke area unggah di atas atau klik "Buat Catatan Baru" untuk mulai mengisi materi.
           </p>
         </div>
       ) : viewMode === 'grid' ? (
@@ -564,7 +569,7 @@ export function DrivePage() {
             return (
               <article
                 key={file.id}
-                className="relative overflow-hidden rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] p-5 flex flex-col justify-between hover:border-[#839174] transition-colors"
+                className="relative overflow-hidden rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 flex flex-col justify-between hover:border-[#64ffda] transition-colors"
               >
                 {/* Colorful top edge indicator */}
                 <div className={`absolute inset-x-0 top-0 h-1 ${style.strip}`} />
@@ -584,11 +589,11 @@ export function DrivePage() {
                       <div className="min-w-0">
                         <Link
                           to={`/viewer/${file.id}`}
-                          className="font-display text-base font-bold text-[#1F1D1A] dark:text-[#F4F1EC] hover:text-[#FF4081] transition-colors line-clamp-2"
+                          className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff] hover:text-[#FF4081] transition-colors line-clamp-2"
                         >
                           {file.title}
                         </Link>
-                        <p className="text-xs text-[#6B655D] dark:text-[#9E968C] mt-1 font-mono tabular-nums">
+                        <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-1 font-mono tabular-nums">
                           {formatFileSize(file.fileSize)} · {formatRelativeDate(file.updatedAt)}
                         </p>
                       </div>
@@ -598,7 +603,7 @@ export function DrivePage() {
                       type="button"
                       onClick={() => handleDeleteFile(file)}
                       disabled={busyFileId === file.id}
-                      className="p-1.5 rounded-lg text-[#9C948A] hover:text-[#DC2626] hover:bg-[#F5F2EC] dark:hover:bg-[#312C27] transition-colors shrink-0 cursor-pointer"
+                      className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#8892b0] hover:text-[#DC2626] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] transition-colors shrink-0 cursor-pointer"
                       aria-label={`Hapus ${file.title}`}
                     >
                       <Trash2 className="w-4 h-4" />
@@ -611,7 +616,7 @@ export function DrivePage() {
                       value={file.folderId || ''}
                       onChange={(e) => handleMoveFolder(file.id, e.target.value)}
                       aria-label={`Folder untuk ${file.title}`}
-                      className="max-w-[155px] px-2.5 py-1 rounded-lg border border-[#E6E2DA] dark:border-[#342F2A] bg-[#FAF9F7] dark:bg-[#1B1816] text-xs font-medium text-[#4D4740] dark:text-[#C8C0B6] focus:outline-none focus:border-[#839174] truncate cursor-pointer"
+                      className="max-w-[155px] px-2.5 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs font-medium text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda] truncate cursor-pointer"
                     >
                       <option value="">Tanpa Folder</option>
                       {folders.map((f) => (
@@ -624,8 +629,8 @@ export function DrivePage() {
                     <span className="inline-flex items-center gap-1 font-medium shrink-0">
                       {isCompleted ? (
                         <>
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#3E7B58] dark:text-[#86CFA4]" />
-                          <span className="text-[#3E7B58] dark:text-[#86CFA4]">Selesai</span>
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#15803d] dark:text-[#64ffda]" />
+                          <span className="text-[#15803d] dark:text-[#64ffda]">Selesai</span>
                         </>
                       ) : file.status === 'IN_PROGRESS' ? (
                         <>
@@ -634,18 +639,18 @@ export function DrivePage() {
                         </>
                       ) : (
                         <>
-                          <Circle className="w-3.5 h-3.5 text-[#8C857B]" />
-                          <span className="text-[#7B746B] dark:text-[#9E968C]">Baru</span>
+                          <Circle className="w-3.5 h-3.5 text-[#4a6285] dark:text-[#8892b0]" />
+                          <span className="text-[#324a6d] dark:text-[#a8b2d1]">Baru</span>
                         </>
                       )}
                     </span>
                   </div>
                 </div>
 
-                <div className="mt-5 pt-3.5 border-t border-[#EFECE5] dark:border-[#312C27] flex items-center justify-between gap-2">
+                <div className="mt-5 pt-3.5 border-t border-[#e2ecf8] dark:border-[#233554] flex items-center justify-between gap-2">
                   <Link
                     to={`/viewer/${file.id}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#DFDBD2] dark:border-[#3A3530] text-xs font-semibold text-[#2E2A26] dark:text-[#E8E2DA] hover:border-[#2B8A9E] hover:text-[#2B8A9E] transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] hover:text-[#0284c7] dark:hover:text-[#64ffda] transition-colors whitespace-nowrap"
                   >
                     <BookOpen className="w-3.5 h-3.5" />
                     <span>Buka</span>
@@ -657,7 +662,7 @@ export function DrivePage() {
                     onClick={() => handleToggleComplete(file)}
                     className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       isCompleted
-                        ? 'bg-[#EDF4EE] dark:bg-[#232E24] text-[#3E7B58] dark:text-[#86CFA4]'
+                        ? 'bg-[#ecfdf5] dark:bg-[#0f3834] text-[#15803d] dark:text-[#64ffda]'
                         : 'bg-[#FF4081] hover:bg-[#E73370] text-white'
                     }`}
                   >
@@ -670,10 +675,10 @@ export function DrivePage() {
           })}
         </div>
       ) : (
-        <div className="rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] overflow-x-auto">
+        <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-[#EFECE5] dark:border-[#312C27] text-xs text-[#6B655D] dark:text-[#9E968C]">
+              <tr className="border-b border-[#e2ecf8] dark:border-[#233554] text-xs text-[#324a6d] dark:text-[#a8b2d1]">
                 <th className="py-3 px-4 font-semibold">Judul Materi</th>
                 <th className="py-3 px-4 font-semibold">Folder</th>
                 <th className="py-3 px-4 font-semibold">Status</th>
@@ -681,14 +686,14 @@ export function DrivePage() {
                 <th className="py-3 px-4 font-semibold text-right">Aksi</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#EFECE5] dark:divide-[#312C27] text-sm">
+            <tbody className="divide-y divide-[#e2ecf8] dark:divide-[#233554] text-sm">
               {files.map((file) => {
                 const isCompleted = file.status === 'COMPLETED';
                 const style = getFileVisualStyle(file.fileType);
                 return (
                   <tr
                     key={file.id}
-                    className="hover:bg-[#FAF9F7] dark:hover:bg-[#2B2622] transition-colors"
+                    className="hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] transition-colors"
                   >
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2.5">
@@ -697,7 +702,7 @@ export function DrivePage() {
                         </span>
                         <Link
                           to={`/viewer/${file.id}`}
-                          className="font-semibold text-[#1F1D1A] dark:text-[#F4F1EC] hover:text-[#FF4081]"
+                          className="font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:text-[#FF4081]"
                         >
                           {file.title}
                         </Link>
@@ -707,7 +712,7 @@ export function DrivePage() {
                       <select
                         value={file.folderId || ''}
                         onChange={(e) => handleMoveFolder(file.id, e.target.value)}
-                        className="px-2 py-1 rounded-lg border border-[#E6E2DA] dark:border-[#342F2A] bg-transparent text-xs text-[#5C564F] dark:text-[#B4ACA3]"
+                        className="px-2 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff]"
                       >
                         <option value="">Tanpa Folder</option>
                         {folders.map((f) => (
@@ -719,21 +724,21 @@ export function DrivePage() {
                     </td>
                     <td className="py-3 px-4 text-xs">
                       {isCompleted ? (
-                        <span className="text-[#3E7B58] dark:text-[#86CFA4] font-semibold">Selesai</span>
+                        <span className="text-[#15803d] dark:text-[#64ffda] font-semibold">Selesai</span>
                       ) : file.status === 'IN_PROGRESS' ? (
                         <span className="text-[#B46E0D] dark:text-[#F6C06B] font-semibold">Diproses</span>
                       ) : (
-                        <span className="text-[#7B746B] dark:text-[#9E968C]">Baru</span>
+                        <span className="text-[#324a6d] dark:text-[#a8b2d1]">Baru</span>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-[#6B655D] dark:text-[#A39B91]">
+                    <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
                       {formatFileSize(file.fileSize)}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center gap-2">
                         <Link
                           to={`/viewer/${file.id}`}
-                          className="text-xs font-semibold text-[#2B8A9E] dark:text-[#7CD0E2] hover:underline"
+                          className="text-xs font-semibold text-[#0284c7] dark:text-[#64ffda] hover:underline"
                         >
                           Buka
                         </Link>
@@ -743,7 +748,7 @@ export function DrivePage() {
                           onClick={() => handleToggleComplete(file)}
                           className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
                             isCompleted
-                              ? 'bg-[#EDF4EE] dark:bg-[#232E24] text-[#3E7B58] dark:text-[#86CFA4]'
+                              ? 'bg-[#ecfdf5] dark:bg-[#0f3834] text-[#15803d] dark:text-[#64ffda]'
                               : 'bg-[#FF4081] text-white'
                           }`}
                         >
@@ -753,7 +758,7 @@ export function DrivePage() {
                           type="button"
                           disabled={busyFileId === file.id}
                           onClick={() => handleDeleteFile(file)}
-                          className="p-1.5 rounded-lg text-[#9C948A] hover:text-[#DC2626] hover:bg-[#F5F2EC] dark:hover:bg-[#312C27] cursor-pointer"
+                          className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#8892b0] hover:text-[#DC2626] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
                           aria-label={`Hapus ${file.title}`}
                         >
                           <Trash2 className="w-3.5 h-3.5" />

@@ -1,5 +1,5 @@
 export type FileStatus = 'UNREAD' | 'IN_PROGRESS' | 'COMPLETED';
-export type ShopCategory = 'Hat' | 'Glasses' | 'Background';
+export type ShopCategory = 'Hat' | 'Glasses' | 'Background' | 'Mascot';
 export type FrogyMood = 'happy' | 'studying' | 'celebrating' | 'reminder';
 
 export interface UserProfile {
@@ -14,6 +14,7 @@ export interface UserProfile {
   equippedHat: string | null;
   equippedGlasses: string | null;
   equippedBackground: string | null;
+  equippedMascot: string | null;
   level: number;
   xpInCurrentLevel: number;
   xpForNextLevel: number;
@@ -82,6 +83,7 @@ export interface LeaderboardEntry {
   equippedHat: string | null;
   equippedGlasses: string | null;
   equippedBackground: string | null;
+  equippedMascot: string | null;
   isCurrentUser: boolean;
 }
 
@@ -177,3 +179,28 @@ export interface MaterialEditDoc {
   plainText: string;
   updatedAt?: string;
 }
+
+export type TownZoneId = 'library' | 'cafe' | 'sakura' | 'pavilion' | 'observatory';
+export type TownWeather = 'morning' | 'sunset' | 'night' | 'rain';
+
+export interface TownPresenceEntry {
+  id: string;
+  name: string;
+  zoneId: TownZoneId;
+  seatIndex: number;
+  statusText: string;
+  activeFileId: string | null;
+  activeFileTitle: string | null;
+  focusMinutes: number;
+  focusEndsAt: string | null;
+  isFocusing: boolean;
+  mood: FrogyMood;
+  equippedHat: string | null;
+  equippedGlasses: string | null;
+  equippedBackground: string | null;
+  equippedMascot: string | null;
+  cheerCount: number;
+  updatedAt: string;
+  isCurrentUser?: boolean;
+}
+

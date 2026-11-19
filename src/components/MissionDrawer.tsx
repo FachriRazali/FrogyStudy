@@ -147,24 +147,25 @@ export function MissionDrawer() {
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 w-full max-w-md h-full bg-[#FAF9F7] dark:bg-[#201D1A] border-l border-[#E6E2DA] dark:border-[#342F2A] flex flex-col shadow-2xl"
+            className="relative z-10 w-full max-w-md h-full bg-[#e6f1ff] dark:bg-[#0a192f] border-l border-[#c5d6ec] dark:border-[#233554] flex flex-col shadow-2xl"
           >
             {/* Header */}
-            <div className="p-5 border-b border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#25211E]">
+            <div className="p-5 border-b border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45]">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <FrogyMascot
                     mood={completedCount === quests.length && quests.length > 0 ? 'celebrating' : 'happy'}
+                    equippedMascot={user?.equippedMascot}
                     equippedHat={user?.equippedHat}
                     equippedGlasses={user?.equippedGlasses}
                     equippedBackground={user?.equippedBackground}
                     size="sm"
                   />
                   <div>
-                    <h2 className="font-display text-lg font-bold text-[#1F1D1A] dark:text-[#F4F1EC]">
+                    <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
                       Daftar Misi Belajar
                     </h2>
-                    <p className="text-xs text-[#6B655D] dark:text-[#A39B91] mt-0.5 font-mono tabular-nums">
+                    <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5 font-mono tabular-nums">
                       {completedCount} dari {quests.length} misi selesai hari ini
                     </p>
                   </div>
@@ -172,7 +173,7 @@ export function MissionDrawer() {
                 <button
                   type="button"
                   onClick={() => setMissionDrawerOpen(false)}
-                  className="p-2 rounded-xl text-[#7D766D] hover:bg-[#F1EFEA] dark:hover:bg-[#312C27] cursor-pointer"
+                  className="p-2 rounded-xl text-[#4a6285] dark:text-[#8892b0] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
                   aria-label="Tutup daftar misi"
                 >
                   <X className="w-5 h-5" />
@@ -180,7 +181,7 @@ export function MissionDrawer() {
               </div>
 
               {/* Earnable Today Summary Strip */}
-              <div className="mt-4 p-3 rounded-xl bg-[#FFF3F7] dark:bg-[#331F27] border border-[#FF4081]/20 flex items-center justify-between text-xs">
+              <div className="mt-4 p-3 rounded-xl bg-[#FFF3F7] dark:bg-[#2b172c] border border-[#FF4081]/30 flex items-center justify-between text-xs">
                 <span className="font-medium text-[#7A2845] dark:text-[#FFB3CD]">
                   Potensi hadiah tersisa hari ini
                 </span>
@@ -202,8 +203,8 @@ export function MissionDrawer() {
                     key={quest.id}
                     className={`rounded-2xl border p-4 transition-colors ${
                       quest.isCompleted
-                        ? 'border-[#839174]/30 bg-[#EEF3EC]/65 dark:bg-[#242B23]/70'
-                        : 'border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#26221F]'
+                        ? 'border-[#10b981]/35 bg-[#ecfdf5]/85 dark:bg-[#112240]'
+                        : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45]'
                     }`}
                   >
                     <div className="flex items-start gap-3">
@@ -218,7 +219,7 @@ export function MissionDrawer() {
                       </div>
 
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B655D] dark:text-[#9E968C]">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#324a6d] dark:text-[#8892b0]">
                           <span className="font-medium">{meta.category}</span>
                           <span className="font-mono tabular-nums font-semibold">
                             {quest.currentCount}/{quest.targetCount}
@@ -228,17 +229,17 @@ export function MissionDrawer() {
                         <p
                           className={`text-sm font-semibold mt-0.5 ${
                             quest.isCompleted
-                              ? 'line-through text-[#7B746B] dark:text-[#8E867C]'
-                              : 'text-[#1F1D1A] dark:text-[#F4F1EC]'
+                              ? 'line-through text-[#4a6285] dark:text-[#8892b0]'
+                              : 'text-[#0a192f] dark:text-[#e6f1ff]'
                           }`}
                         >
                           {quest.title}
                         </p>
 
-                        <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#EFECE5] dark:bg-[#312C27] overflow-hidden">
+                        <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#e2ecf8] dark:bg-[#0a192f] overflow-hidden">
                           <div
                             className={`h-full rounded-full transition-all duration-300 ${
-                              quest.isCompleted ? 'bg-[#839174]' : meta.barColor
+                              quest.isCompleted ? 'bg-[#10b981] dark:bg-[#64ffda]' : meta.barColor
                             }`}
                             style={{ width: `${pct}%` }}
                           />
@@ -255,7 +256,7 @@ export function MissionDrawer() {
                           </span>
 
                           {quest.isCompleted ? (
-                            <span className="text-xs font-semibold text-[#4F6D3F] dark:text-[#9EC489]">
+                            <span className="text-xs font-semibold text-[#15803d] dark:text-[#64ffda]">
                               Tuntas ✓
                             </span>
                           ) : (
@@ -266,7 +267,7 @@ export function MissionDrawer() {
                               className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                                 quest.questKey === 'daily_checkin'
                                   ? 'bg-[#FF4081] hover:bg-[#E73370] text-white'
-                                  : 'bg-[#F3F1EC] dark:bg-[#322D28] hover:bg-[#839174] hover:text-white text-[#1F1D1A] dark:text-[#F4F1EC]'
+                                  : 'bg-[#edf4fc] dark:bg-[#0a192f] hover:bg-[#64ffda] hover:text-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff]'
                               }`}
                             >
                               <span>

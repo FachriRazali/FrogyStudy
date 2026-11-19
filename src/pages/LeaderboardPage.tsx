@@ -14,16 +14,16 @@ export function LeaderboardPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#1F1D1A] dark:text-[#F4F1EC]">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
             Papan Peringkat Pelajar
           </h1>
-          <p className="text-sm text-[#6B655D] dark:text-[#A39B91] mt-1">
+          <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1">
             Diurutkan berdasarkan total XP belajar dan konsistensi streak harian secara real-time.
           </p>
         </div>
 
         {myEntry && (
-          <div className="text-sm font-mono tabular-nums text-[#5C564F] dark:text-[#C4BCB2]">
+          <div className="text-sm font-mono tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
             Posisimu: <span className="font-bold text-[#FF4081]">#{myEntry.rank}</span> · {myEntry.xp} XP · Streak {myEntry.streakCount}h
           </div>
         )}
@@ -33,7 +33,7 @@ export function LeaderboardPage() {
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 animate-pulse">
           {[1, 2, 3].map((n) => (
-            <div key={n} className="h-56 rounded-2xl bg-[#EAE6DE] dark:bg-[#26221F]" />
+            <div key={n} className="h-56 rounded-2xl bg-[#d6e4f7] dark:bg-[#172a45]" />
           ))}
         </div>
       ) : (
@@ -42,10 +42,10 @@ export function LeaderboardPage() {
             const isFirst = entry.rank === 1;
             const podiumTint =
               entry.rank === 1
-                ? 'border-[#E59524]/50 bg-gradient-to-b from-[#FEF8E8] to-white dark:from-[#2F2719] dark:to-[#24201D]'
+                ? 'border-[#fbbf24]/60 bg-gradient-to-b from-[#fef8e8] to-white dark:from-[#1f3352] dark:to-[#172a45]'
                 : entry.rank === 2
-                  ? 'border-[#839174]/45 bg-gradient-to-b from-[#EEF4EE] to-white dark:from-[#212A22] dark:to-[#24201D]'
-                  : 'border-[#FF4081]/35 bg-gradient-to-b from-[#FFF1F6] to-white dark:from-[#2F1F25] dark:to-[#24201D]';
+                  ? 'border-[#64ffda]/50 bg-gradient-to-b from-[#eafaf6] to-white dark:from-[#17334c] dark:to-[#172a45]'
+                  : 'border-[#FF4081]/45 bg-gradient-to-b from-[#fff0f6] to-white dark:from-[#232b4a] dark:to-[#172a45]';
             return (
               <article
                 key={entry.id}
@@ -54,12 +54,12 @@ export function LeaderboardPage() {
                 <div className="w-full flex items-center justify-between text-xs font-mono tabular-nums">
                   <span
                     className={`font-bold ${
-                      isFirst ? 'text-[#FF4081]' : 'text-[#5F6E51] dark:text-[#A5B694]'
+                      isFirst ? 'text-[#d97706] dark:text-[#fbbf24]' : 'text-[#0f766e] dark:text-[#64ffda]'
                     }`}
                   >
                     Peringkat #{entry.rank}
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[#D94E28] dark:text-[#FF8562] font-semibold">
+                  <span className="inline-flex items-center gap-1 text-[#ea580c] dark:text-[#fb923c] font-semibold">
                     <Flame className="w-3.5 h-3.5" />
                     {entry.streakCount}h
                   </span>
@@ -68,6 +68,7 @@ export function LeaderboardPage() {
                 <div className="my-3">
                   <FrogyMascot
                     mood={isFirst ? 'celebrating' : 'happy'}
+                    equippedMascot={entry.equippedMascot}
                     equippedHat={entry.equippedHat}
                     equippedGlasses={entry.equippedGlasses}
                     equippedBackground={entry.equippedBackground}
@@ -76,10 +77,10 @@ export function LeaderboardPage() {
                 </div>
 
                 <div>
-                  <h2 className="font-display text-base font-bold text-[#1F1D1A] dark:text-[#F4F1EC]">
+                  <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
                     {entry.name} {entry.isCurrentUser ? '(Kamu)' : ''}
                   </h2>
-                  <p className="text-xs text-[#6B655D] dark:text-[#9E968C] mt-0.5 font-mono tabular-nums">
+                  <p className="text-xs text-[#4a6285] dark:text-[#8892b0] mt-0.5 font-mono tabular-nums">
                     Level {entry.level} · {entry.completedFiles} materi tuntas
                   </p>
                   <p className="font-mono text-xl font-bold tabular-nums text-[#FF4081] mt-2">
@@ -93,10 +94,10 @@ export function LeaderboardPage() {
       )}
 
       {/* Full Rankings Table */}
-      <section className="rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] overflow-x-auto">
-        <table className="w-full text-left border-collapse">
+      <section className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] overflow-x-auto">
+        <table className="w-full min-w-[640px] text-left border-collapse">
           <thead>
-            <tr className="border-b border-[#EFECE5] dark:border-[#312C27] text-xs text-[#6B655D] dark:text-[#9E968C]">
+            <tr className="border-b border-[#dbe7f7] dark:border-[#233554] text-xs text-[#4a6285] dark:text-[#8892b0]">
               <th className="py-3.5 px-5 font-semibold w-20">Peringkat</th>
               <th className="py-3.5 px-5 font-semibold">Pelajar</th>
               <th className="py-3.5 px-5 font-semibold">Level</th>
@@ -105,20 +106,20 @@ export function LeaderboardPage() {
               <th className="py-3.5 px-5 font-semibold text-right">Total XP</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#EFECE5] dark:divide-[#312C27] text-sm">
+          <tbody className="divide-y divide-[#dbe7f7] dark:divide-[#233554] text-sm">
             {entries.map((entry) => (
               <tr
                 key={entry.id}
                 className={`transition-colors ${
                   entry.isCurrentUser
-                    ? 'bg-[#FF4081]/6 dark:bg-[#FF4081]/10'
-                    : 'hover:bg-[#FAF9F7] dark:hover:bg-[#2B2622]'
+                    ? 'bg-[#FF4081]/8 dark:bg-[#0a192f]/70'
+                    : 'hover:bg-[#f0f6ff] dark:hover:bg-[#1d3456]'
                 }`}
               >
                 <td className="py-3.5 px-5 font-mono font-bold tabular-nums">
                   <span className="inline-flex items-center gap-1.5">
-                    {entry.rank === 1 && <Trophy className="w-4 h-4 text-[#D99B1E]" />}
-                    <span className={entry.rank <= 3 ? 'text-[#1F1D1A] dark:text-[#F4F1EC]' : 'text-[#7B746B]'}>
+                    {entry.rank === 1 && <Trophy className="w-4 h-4 text-[#fbbf24]" />}
+                    <span className={entry.rank <= 3 ? 'text-[#0a192f] dark:text-[#e6f1ff]' : 'text-[#4a6285] dark:text-[#8892b0]'}>
                       #{entry.rank}
                     </span>
                   </span>
@@ -127,13 +128,14 @@ export function LeaderboardPage() {
                   <div className="flex items-center gap-3">
                     <FrogyMascot
                       mood="happy"
+                      equippedMascot={entry.equippedMascot}
                       equippedHat={entry.equippedHat}
                       equippedGlasses={entry.equippedGlasses}
                       equippedBackground={entry.equippedBackground}
                       size="xs"
                     />
                     <div>
-                      <p className="font-semibold text-[#1F1D1A] dark:text-[#F4F1EC]">
+                      <p className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">
                         {entry.name}
                         {entry.isCurrentUser && (
                           <span className="ml-2 text-xs font-medium text-[#FF4081]">· Kamu</span>
@@ -142,22 +144,22 @@ export function LeaderboardPage() {
                     </div>
                   </div>
                 </td>
-                <td className="py-3.5 px-5 font-mono text-xs tabular-nums text-[#5C564F] dark:text-[#B4ACA3]">
+                <td className="py-3.5 px-5 font-mono text-xs tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
                   Lv. {entry.level}
                 </td>
-                <td className="py-3.5 px-5 text-right font-mono text-xs tabular-nums text-[#5C564F] dark:text-[#B4ACA3]">
+                <td className="py-3.5 px-5 text-right font-mono text-xs tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
                   <span className="inline-flex items-center gap-1 justify-end">
-                    <BookCheck className="w-3.5 h-3.5 text-[#839174]" />
+                    <BookCheck className="w-3.5 h-3.5 text-[#0f766e] dark:text-[#64ffda]" />
                     {entry.completedFiles}
                   </span>
                 </td>
-                <td className="py-3.5 px-5 text-right font-mono text-xs font-semibold tabular-nums text-[#D94E28] dark:text-[#FF8562]">
+                <td className="py-3.5 px-5 text-right font-mono text-xs font-semibold tabular-nums text-[#ea580c] dark:text-[#fb923c]">
                   <span className="inline-flex items-center gap-1 justify-end">
                     <Flame className="w-3.5 h-3.5" />
                     {entry.streakCount} hari
                   </span>
                 </td>
-                <td className="py-3.5 px-5 text-right font-mono font-bold tabular-nums text-[#1F1D1A] dark:text-[#F4F1EC]">
+                <td className="py-3.5 px-5 text-right font-mono font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff]">
                   {entry.xp} XP
                 </td>
               </tr>

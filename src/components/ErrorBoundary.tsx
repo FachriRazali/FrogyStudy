@@ -18,10 +18,10 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center p-6 bg-[#F9F8F6] dark:bg-[#1A1715] text-[#1F1D1A] dark:text-[#F4F1EC]">
-          <div className="max-w-md w-full rounded-2xl border border-[#E6E2DA] dark:border-[#342F2A] bg-white dark:bg-[#24201D] p-6 space-y-3">
+        <div className="min-h-screen flex items-center justify-center p-6 bg-[#e6f1ff] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff]">
+          <div className="max-w-md w-full rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6 space-y-3">
             <h2 className="font-display text-lg font-bold">Ups, terjadi kendala sinkronisasi</h2>
-            <p className="text-xs text-[#6B655D] dark:text-[#A39B91] break-words font-mono">
+            <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] break-words font-mono">
               {this.state.message}
             </p>
             <button

@@ -12,6 +12,7 @@ interface InkCanvasProps {
   paperStyle?: PaperStyle;
   transparent?: boolean;
   darkInkSurface?: boolean;
+  pageId?: string;
   className?: string;
   onActivateCanvas?: () => void;
 }
@@ -71,10 +72,10 @@ export function getPaperBackgroundStyle(
 ): React.CSSProperties {
   if (transparent) return { backgroundColor: 'transparent' };
 
-  const baseBg = dark ? '#1E1B18' : '#FFFFFF';
-  const lineCol = dark ? 'rgba(165, 182, 148, 0.16)' : 'rgba(131, 145, 116, 0.22)';
-  const gridCol = dark ? 'rgba(165, 182, 148, 0.13)' : 'rgba(131, 145, 116, 0.16)';
-  const dotCol = dark ? 'rgba(165, 182, 148, 0.28)' : 'rgba(95, 110, 81, 0.28)';
+  const baseBg = dark ? '#172a45' : '#FFFFFF';
+  const lineCol = dark ? 'rgba(100, 255, 218, 0.14)' : 'rgba(23, 42, 69, 0.16)';
+  const gridCol = dark ? 'rgba(100, 255, 218, 0.12)' : 'rgba(23, 42, 69, 0.12)';
+  const dotCol = dark ? 'rgba(100, 255, 218, 0.24)' : 'rgba(23, 42, 69, 0.22)';
 
   if (paperStyle === 'lined') {
     return {
@@ -111,6 +112,7 @@ export function InkCanvas({
   paperStyle = 'blank',
   transparent = false,
   darkInkSurface = false,
+  pageId,
   className = '',
   onActivateCanvas,
 }: InkCanvasProps) {
@@ -119,6 +121,14 @@ export function InkCanvas({
   const activeStrokeRef = useRef<InkStroke | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
   const isErasingRef = useRef(false);
+  const prevPageIdRef = useRef<string | undefined>(pageId);
+
+  if (prevPageIdRef.current !== pageId) {
+    prevPageIdRef.current = pageId;
+    activeStrokeRef.current = null;
+    activePointerIdRef.current = null;
+    isErasingRef.current = false;
+  }
 
   strokesRef.current = strokes;
 
@@ -150,8 +160,13 @@ export function InkCanvas({
   }, []);
 
   useEffect(() => {
+    strokesRef.current = strokes;
+    if (activePointerIdRef.current === null) {
+      activeStrokeRef.current = null;
+      isErasingRef.current = false;
+    }
     redrawAll();
-  }, [strokes, redrawAll]);
+  }, [strokes, pageId, redrawAll]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

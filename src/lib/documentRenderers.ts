@@ -1207,8 +1207,9 @@ export async function parsePptxBuffer(buffer: ArrayBuffer): Promise<ParsedPptxSl
       notes = noteParagraphs.join('\n');
     }
 
+    const slideIndex = slides.length + 1;
     slides.push({
-      slideNumber: num,
+      slideNumber: slideIndex,
       title,
       paragraphs: body,
       notes,

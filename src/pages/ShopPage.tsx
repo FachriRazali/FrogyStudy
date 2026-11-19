@@ -7,6 +7,7 @@ import { FrogyMascot, ShopItemPreview } from '../components/FrogyMascot';
 
 const CATEGORY_LABELS: Record<'ALL' | ShopCategory, string> = {
   ALL: 'Semua Koleksi',
+  Mascot: 'Maskot Hewan',
   Hat: 'Topi & Pita',
   Glasses: 'Kacamata',
   Background: 'Latar Belakang',
@@ -42,7 +43,7 @@ export function ShopPage() {
           particleCount: 55,
           spread: 60,
           origin: { y: 0.65 },
-          colors: ['#FF4081', '#839174', '#E59524', '#7C5CBF'],
+          colors: ['#FF4081', '#64ffda', '#fbbf24', '#38bdf8'],
         });
       } catch {
         // ignore
@@ -57,7 +58,14 @@ export function ShopPage() {
   const handleEquip = async (item: ShopItemData) => {
     setBusyId(item.id);
     try {
-      await equipShopItem(item, item.equipped ? item.category : null);
+      // For Mascot category, clicking an equipped non-frogy mascot reverts to default Frogy; clicking already-equipped Frogy is a no-op
+      if (item.category === 'Mascot' && item.equipped) {
+        if (item.slug !== 'frogy') {
+          await equipShopItem(item, 'Mascot');
+        }
+      } else {
+        await equipShopItem(item, item.equipped ? item.category : null);
+      }
       pulseCelebrate();
     } catch (err: any) {
       showToast('Gagal mengubah aksesoris', err.message, 'error');
@@ -78,6 +86,8 @@ export function ShopPage() {
     category === 'ALL' ? items : items.filter((item) => item.category === category);
 
   // Merge active equipped slots with hovered preview item
+  const previewMascot =
+    previewItem?.category === 'Mascot' ? previewItem.slug : profile?.equippedMascot ?? 'frogy';
   const previewHat =
     previewItem?.category === 'Hat' ? previewItem.slug : profile?.equippedHat ?? null;
   const previewGlasses =
@@ -88,11 +98,12 @@ export function ShopPage() {
   return (
     <div className="space-y-6">
       {/* Dressing Stage Hero */}
-      <section className="rounded-3xl border border-[#7C5CBF]/30 bg-gradient-to-br from-[#F4F0FC] via-white to-[#FFF2F6] dark:from-[#262033] dark:via-[#24201D] dark:to-[#2F1E26] p-6 sm:p-7">
+      <section className="rounded-3xl border border-[#b9cde8] dark:border-[#233554] bg-gradient-to-br from-white via-[#edf4fc] to-[#e6f1ff] dark:from-[#172a45] dark:via-[#13243d] dark:to-[#0d1d35] p-6 sm:p-7">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="flex flex-col sm:flex-row sm:items-center gap-6">
             <FrogyMascot
               mood={celebrate ? 'celebrating' : 'happy'}
+              equippedMascot={previewMascot}
               equippedHat={previewHat}
               equippedGlasses={previewGlasses}
               equippedBackground={previewBg}
@@ -100,39 +111,40 @@ export function ShopPage() {
             />
 
             <div>
-              <p className="text-xs font-medium text-[#5F6E51] dark:text-[#A5B694]">
+              <p className="text-xs font-semibold text-[#0f766e] dark:text-[#64ffda]">
                 Frogy’s Wardrobe · Pratinjau Langsung
               </p>
-              <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#1F1D1A] dark:text-[#F4F1EC] mt-1">
-                Dandani Maskot Frogy
+              <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-1">
+                Koleksi Maskot & Aksesoris
               </h1>
-              <p className="text-sm text-[#5C564F] dark:text-[#B4ACA3] mt-1.5 max-w-md leading-relaxed">
+              <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1.5 max-w-md leading-relaxed">
                 {previewItem
-                  ? `Sedang mencoba: ${previewItem.name} (${previewItem.price} Koin).`
-                  : 'Tukar koin hasil belajarmu dengan topi, kacamata, dan latar belakang. Item yang dipasang langsung tampil di seluruh aplikasi.'}
+                  ? `Sedang mencoba: ${previewItem.name} (${previewItem.price === 0 ? 'Gratis' : `${previewItem.price} Koin`}).`
+                  : 'Pilih karakter hewan favoritmu, lalu padukan dengan topi, kacamata, dan latar belakang belajar yang cocok.'}
               </p>
 
               {/* Active Equipped Slots Summary */}
               {profile && (
-                <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#5C564F] dark:text-[#B4ACA3]">
+                <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#324a6d] dark:text-[#a8b2d1]">
                   {(
                     [
+                      ['Mascot', 'Maskot', profile.equippedMascot || 'frogy'],
                       ['Hat', 'Topi', profile.equippedHat],
                       ['Glasses', 'Kacamata', profile.equippedGlasses],
                       ['Background', 'Latar', profile.equippedBackground],
                     ] as const
                   ).map(([slot, label, slug]) => (
                     <span key={slot} className="inline-flex items-center gap-1.5">
-                      <span className="text-[#8C857B]">{label}:</span>
-                      <span className="font-semibold text-[#1F1D1A] dark:text-[#F4F1EC]">
-                        {items.find((i) => i.slug === slug)?.name || 'Polos'}
+                      <span className="text-[#4a6285] dark:text-[#8892b0]">{label}:</span>
+                      <span className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">
+                        {items.find((i) => i.slug === slug)?.name || (slot === 'Mascot' ? 'Frogy Si Katak' : 'Polos')}
                       </span>
-                      {slug && (
+                      {slug && (slot !== 'Mascot' || slug !== 'frogy') && (
                         <button
                           type="button"
                           onClick={() => handleUnequipSlot(slot)}
-                          className="text-[#8C857B] hover:text-[#FF4081] cursor-pointer"
-                          title={`Lepas ${label}`}
+                          className="text-[#4a6285] dark:text-[#8892b0] hover:text-[#FF4081] cursor-pointer"
+                          title={slot === 'Mascot' ? 'Kembali ke Frogy' : `Lepas ${label}`}
                         >
                           <RotateCcw className="w-3 h-3" />
                         </button>
@@ -145,15 +157,15 @@ export function ShopPage() {
           </div>
 
           {/* Coin Wallet Display */}
-          <div className="md:text-right border-t md:border-t-0 md:border-l border-[#EFECE5] dark:border-[#312C27] pt-4 md:pt-0 md:pl-6 shrink-0">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6B655D] dark:text-[#A39B91]">
-              <Coins className="w-4 h-4 text-[#A47910] dark:text-[#F5C542]" />
+          <div className="md:text-right border-t md:border-t-0 md:border-l border-[#c5d6ec] dark:border-[#233554] pt-4 md:pt-0 md:pl-6 shrink-0">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4a6285] dark:text-[#a8b2d1]">
+              <Coins className="w-4 h-4 text-[#b45309] dark:text-[#fbbf24]" />
               <span>Saldo Koinmu</span>
             </span>
-            <p className="font-mono text-3xl font-bold tabular-nums text-[#1F1D1A] dark:text-[#F4F1EC] mt-1">
+            <p className="font-mono text-3xl font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff] mt-1">
               {profile?.coins ?? 0}
             </p>
-            <p className="text-xs text-[#6B655D] dark:text-[#9E968C] mt-1 font-mono tabular-nums">
+            <p className="text-xs text-[#4a6285] dark:text-[#8892b0] mt-1 font-mono tabular-nums">
               {items.filter((i) => i.owned).length} / {items.length} item dimiliki
             </p>
           </div>
@@ -162,24 +174,24 @@ export function ShopPage() {
 
       {/* Category Filter Tabs */}
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="inline-flex items-center p-1 rounded-xl bg-[#EFECE5] dark:bg-[#26221F]">
-          {(['ALL', 'Hat', 'Glasses', 'Background'] as const).map((cat) => (
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#d6e4f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554]">
+          {(['ALL', 'Mascot', 'Hat', 'Glasses', 'Background'] as const).map((cat) => (
             <button
               key={cat}
               type="button"
               onClick={() => setCategory(cat)}
               className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 category === cat
-                  ? 'bg-white dark:bg-[#35302B] text-[#1F1D1A] dark:text-[#F4F1EC] shadow-xs'
-                  : 'text-[#6B655D] dark:text-[#9E968C] hover:text-[#1F1D1A] dark:hover:text-[#F4F1EC]'
+                  ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
+                  : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
               }`}
             >
               {CATEGORY_LABELS[cat]}
             </button>
           ))}
         </div>
-        <span className="text-xs text-[#6B655D] dark:text-[#9E968C]">
-          Arahkan kursor pada item untuk mencoba di Frogy
+        <span className="text-xs text-[#4a6285] dark:text-[#8892b0]">
+          Arahkan kursor pada item untuk mencoba di panggung pratinjau
         </span>
       </div>
 
@@ -187,22 +199,23 @@ export function ShopPage() {
       {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 animate-pulse">
           {[1, 2, 3, 4, 5, 6].map((n) => (
-            <div key={n} className="h-64 rounded-2xl bg-[#EAE6DE] dark:bg-[#26221F]" />
+            <div key={n} className="h-64 rounded-2xl bg-[#d6e4f7] dark:bg-[#172a45]" />
           ))}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {visibleItems.map((item) => {
             const canAfford = (profile?.coins ?? 0) >= item.price;
+            const isDefaultMascotEquipped = item.category === 'Mascot' && item.slug === 'frogy' && item.equipped;
             return (
               <article
                 key={item.id}
                 onMouseEnter={() => setPreviewItem(item)}
                 onMouseLeave={() => setPreviewItem(null)}
-                className={`rounded-2xl border bg-white dark:bg-[#24201D] p-5 flex flex-col justify-between transition-colors ${
+                className={`rounded-2xl border bg-white dark:bg-[#172a45] p-5 flex flex-col justify-between transition-colors ${
                   item.equipped
-                    ? 'border-[#FF4081]'
-                    : 'border-[#E6E2DA] dark:border-[#342F2A] hover:border-[#839174]'
+                    ? 'border-[#64ffda] dark:border-[#64ffda]'
+                    : 'border-[#c5d6ec] dark:border-[#233554] hover:border-[#38bdf8]'
                 }`}
               >
                 <div>
@@ -212,36 +225,46 @@ export function ShopPage() {
 
                   <div className="mt-2">
                     <div className="flex items-baseline justify-between gap-2">
-                      <h3 className="font-display text-base font-bold text-[#1F1D1A] dark:text-[#F4F1EC]">
+                      <h3 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
                         {item.name}
                       </h3>
-                      <span className="font-mono text-xs font-semibold tabular-nums text-[#A47910] dark:text-[#F5C542] shrink-0">
-                        {item.price} Koin
+                      <span className="font-mono text-xs font-semibold tabular-nums text-[#b45309] dark:text-[#fbbf24] shrink-0">
+                        {item.price === 0 ? 'Bawaan' : `${item.price} Koin`}
                       </span>
                     </div>
-                    <p className="text-xs text-[#6B655D] dark:text-[#9E968C] mt-1">
+                    <p className="text-xs text-[#4a6285] dark:text-[#8892b0] mt-1">
                       {CATEGORY_LABELS[item.category]} · {item.owned ? (item.equipped ? 'Sedang dipakai' : 'Sudah dimiliki') : 'Tersedia di toko'}
                     </p>
-                    <p className="text-xs text-[#5C564F] dark:text-[#B4ACA3] mt-2 leading-relaxed">
+                    <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-2 leading-relaxed">
                       {item.description}
                     </p>
                   </div>
                 </div>
 
-                <div className="mt-5 pt-4 border-t border-[#EFECE5] dark:border-[#312C27]">
+                <div className="mt-5 pt-4 border-t border-[#dbe7f7] dark:border-[#233554]">
                   {item.owned ? (
                     <button
                       type="button"
-                      disabled={busyId === item.id}
+                      disabled={busyId === item.id || isDefaultMascotEquipped}
                       onClick={() => handleEquip(item)}
-                      className={`w-full py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      className={`w-full py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
                         item.equipped
-                          ? 'bg-[#839174] hover:bg-[#6E7C60] text-white'
-                          : 'border border-[#839174] text-[#49573C] dark:text-[#C5D4B5] hover:bg-[#839174]/12'
-                      }`}
+                          ? 'bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f]'
+                          : 'border border-[#2e4a72] text-[#0a192f] dark:text-[#e6f1ff] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] cursor-pointer'
+                      } ${isDefaultMascotEquipped ? 'cursor-default' : 'cursor-pointer'}`}
                     >
                       <Check className="w-4 h-4" />
-                      <span>{item.equipped ? 'Terpasang (Klik Lepas)' : 'Pasang di Frogy'}</span>
+                      <span>
+                        {item.equipped
+                          ? item.category === 'Mascot'
+                            ? item.slug === 'frogy'
+                              ? 'Maskot Bawaan Aktif'
+                              : 'Aktif (Klik Kembali ke Frogy)'
+                            : 'Terpasang (Klik Lepas)'
+                          : item.category === 'Mascot'
+                            ? 'Pakai Maskot Ini'
+                            : 'Pasang di Maskot'}
+                      </span>
                     </button>
                   ) : (
                     <button
@@ -251,7 +274,7 @@ export function ShopPage() {
                       className={`w-full py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
                         canAfford
                           ? 'bg-[#FF4081] hover:bg-[#E73370] text-white cursor-pointer'
-                          : 'bg-[#EFECE5] dark:bg-[#312C27] text-[#8C857B] cursor-not-allowed'
+                          : 'bg-[#e6f1ff] dark:bg-[#0a192f] text-[#4a6285] dark:text-[#8892b0] border border-[#c5d6ec] dark:border-[#233554] cursor-not-allowed'
                       }`}
                     >
                       <ShoppingBag className="w-4 h-4" />

@@ -114,6 +114,7 @@ export function initDatabase() {
       equipped_hat TEXT,
       equipped_glasses TEXT,
       equipped_background TEXT,
+      equipped_mascot TEXT,
       created_at TEXT NOT NULL
     );
 
@@ -190,6 +191,12 @@ export function initDatabase() {
 
   try {
     db.exec(`ALTER TABLE file_workspaces ADD COLUMN material_edit_json TEXT NOT NULL DEFAULT '{}'`);
+  } catch {
+    // Column already exists
+  }
+
+  try {
+    db.exec(`ALTER TABLE users ADD COLUMN equipped_mascot TEXT`);
   } catch {
     // Column already exists
   }
@@ -657,7 +664,7 @@ export function getUserProfile(userId: string) {
   const row = db
     .prepare(
       `SELECT id, name, email, xp, coins, streak_count, last_active_date,
-              equipped_item, equipped_hat, equipped_glasses, equipped_background
+              equipped_item, equipped_hat, equipped_glasses, equipped_background, equipped_mascot
        FROM users WHERE id = ?`
     )
     .get(userId) as
@@ -673,6 +680,7 @@ export function getUserProfile(userId: string) {
         equipped_hat: string | null;
         equipped_glasses: string | null;
         equipped_background: string | null;
+        equipped_mascot: string | null;
       }
     | undefined;
 
@@ -691,6 +699,7 @@ export function getUserProfile(userId: string) {
     equippedHat: row.equipped_hat,
     equippedGlasses: row.equipped_glasses,
     equippedBackground: row.equipped_background,
+    equippedMascot: row.equipped_mascot ?? 'frogy',
     ...lvl,
   };
 }

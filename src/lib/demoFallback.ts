@@ -36,6 +36,7 @@ export function getStaticPreviewData(): {
     equippedHat: 'pita-pink',
     equippedGlasses: 'kacamata-bulat',
     equippedBackground: 'bg-teratai',
+    equippedMascot: 'frogy',
     level: 2,
     xpInCurrentLevel: 230,
     xpForNextLevel: 250,
@@ -238,6 +239,7 @@ export function getStaticPreviewData(): {
       equippedHat: 'topi-wisuda',
       equippedGlasses: 'kacamata-pixel',
       equippedBackground: 'bg-perpustakaan',
+      equippedMascot: 'fukurou',
       isCurrentUser: false,
     },
     {
@@ -251,6 +253,7 @@ export function getStaticPreviewData(): {
       equippedHat: user.equippedHat,
       equippedGlasses: user.equippedGlasses,
       equippedBackground: user.equippedBackground,
+      equippedMascot: user.equippedMascot,
       isCurrentUser: true,
     },
     {
@@ -264,6 +267,7 @@ export function getStaticPreviewData(): {
       equippedHat: 'mahkota-pink',
       equippedGlasses: 'kacamata-bintang',
       equippedBackground: 'bg-sakura',
+      equippedMascot: 'neko',
       isCurrentUser: false,
     },
   ];
