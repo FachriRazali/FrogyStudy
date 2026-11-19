@@ -36,6 +36,7 @@ import {
 } from '../lib/arenaData';
 import { FrogyMascot } from '../components/FrogyMascot';
 import { ArenaBossVisual } from '../components/ArenaBossVisual';
+import { extractStudyFileContext } from '../lib/studyTextExtractor';
 
 type ArenaTab = 'flashcards' | 'quiz' | 'boss';
 type QuizFormat = 'mcq' | 'true_false' | 'mixed';
@@ -72,7 +73,7 @@ function getHpStateLabel(hp: number, maxHp: number): { label: string; barColor: 
 }
 
 export function ArenaPage() {
-  const { user, files, awardArenaReward, showToast } = useApp();
+  const { user, firebaseUser, files, awardArenaReward, showToast } = useApp();
 
   // Primary Arena State
   const [activeTab, setActiveTab] = useState<ArenaTab>('flashcards');
@@ -84,6 +85,8 @@ export function ArenaPage() {
   const [selectedFileId, setSelectedFileId] = useState<string>('');
   const [customTopic, setCustomTopic] = useState<string>('');
   const [generating, setGenerating] = useState(false);
+  const [generatingStage, setGeneratingStage] = useState<string>('Menyusun Soal...');
+  const [extractedPreviewLabel, setExtractedPreviewLabel] = useState<string>('');
   const [aiError, setAiError] = useState<string | null>(null);
 
   // Active Decks
@@ -209,6 +212,38 @@ export function ArenaPage() {
     setQuizRewardClaimed(false);
   }, []);
 
+  // Pre-inspect selected Study Drive file so user sees how much real content is ready
+  useEffect(() => {
+    if (sourceMode !== 'file' || !selectedFileId) {
+      setExtractedPreviewLabel('');
+      return;
+    }
+    const chosenFile = files.find((f) => f.id === selectedFileId);
+    if (!chosenFile) {
+      setExtractedPreviewLabel('');
+      return;
+    }
+    let cancelled = false;
+    setExtractedPreviewLabel('Memindai isi file...');
+    extractStudyFileContext(chosenFile, firebaseUser?.uid)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.detailLabel) {
+          setExtractedPreviewLabel(res.detailLabel);
+        } else if (chosenFile.notes?.trim()) {
+          setExtractedPreviewLabel('Catatan pribadi tersedia');
+        } else {
+          setExtractedPreviewLabel('Buka file sekali di Study Drive agar teks dapat dibaca AI');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setExtractedPreviewLabel('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceMode, selectedFileId, files, firebaseUser?.uid]);
+
   // AI Deck Generation Handler
   const handleGenerateWithAi = async () => {
     setAiError(null);
@@ -218,7 +253,7 @@ export function ArenaPage() {
         ? customTopic.trim()
         : sourceMode === 'starter'
           ? starterPack.title
-          : chosenFile?.title || '';
+          : '';
 
     if (sourceMode === 'file' && !chosenFile) {
       setAiError('Pilih materi dari Study Drive terlebih dahulu.');
@@ -231,6 +266,26 @@ export function ArenaPage() {
 
     setGenerating(true);
     try {
+      let materialExcerpt = '';
+      let materialImage: { base64: string; mimeType: string } | null = null;
+      const notesExcerpt = chosenFile?.notes || '';
+
+      if (sourceMode === 'file' && chosenFile) {
+        setGeneratingStage('Membaca isi file...');
+        const extracted = await extractStudyFileContext(chosenFile, firebaseUser?.uid);
+        materialExcerpt = extracted.text;
+        materialImage = extracted.materialImage;
+        if (extracted.detailLabel) {
+          setExtractedPreviewLabel(extracted.detailLabel);
+        }
+        if (!materialExcerpt && !materialImage && notesExcerpt.trim().length < 25) {
+          throw new Error(
+            `Isi dokumen "${chosenFile.title}" belum dapat dibaca di perangkat ini. Buka file tersebut sebentar di Study Drive atau ketik topiknya di tab Topik Bebas.`
+          );
+        }
+      }
+
+      setGeneratingStage('Menyusun Soal AI...');
       const targetMode = activeTab === 'flashcards' ? 'flashcards' : activeTab === 'boss' ? 'boss' : 'quiz';
       const data = await apiRequest<{
         deckTitle: string;
@@ -243,12 +298,13 @@ export function ArenaPage() {
           quizFormat,
           topic: topicText,
           fileTitle: chosenFile?.title,
-          materialExcerpt: chosenFile?.contentText,
-          notesExcerpt: chosenFile?.notes,
+          materialExcerpt,
+          notesExcerpt,
+          materialImage,
         }),
       });
 
-      setDeckTitle(data.deckTitle || topicText);
+      setDeckTitle(data.deckTitle || chosenFile?.title || topicText);
 
       if (targetMode === 'flashcards' && data.flashcards && data.flashcards.length > 0) {
         setFlashcards(data.flashcards);
@@ -702,7 +758,7 @@ export function ArenaPage() {
                 {generating ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Menyusun Soal...</span>
+                    <span>{generatingStage}</span>
                   </>
                 ) : (
                   <>
@@ -731,6 +787,11 @@ export function ArenaPage() {
             <span className="inline-flex items-center gap-1.5 font-medium">
               <BookOpen className="w-3.5 h-3.5 text-[#FF4081]" />
               Dek aktif: <strong className="text-[#0a192f] dark:text-[#e6f1ff]">{deckTitle}</strong>
+              {sourceMode === 'file' && extractedPreviewLabel && (
+                <span className="ml-1 text-[#0f766e] dark:text-[#64ffda]">
+                  · {extractedPreviewLabel}
+                </span>
+              )}
             </span>
             <span className="font-mono">
               {activeTab === 'flashcards'

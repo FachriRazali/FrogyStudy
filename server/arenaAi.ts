@@ -10,6 +10,10 @@ export interface ArenaGenerateInput {
   fileTitle?: string;
   materialExcerpt?: string;
   notesExcerpt?: string;
+  materialImage?: {
+    base64: string;
+    mimeType: string;
+  } | null;
 }
 
 export interface GeneratedFlashcard {
@@ -104,20 +108,42 @@ function extractGeminiError(err: any): {
   return { statusCode, message: rawMsg, isTransientCapacity: false };
 }
 
-function buildSourceContext(input: ArenaGenerateInput): string {
+function cleanPlaceholderExcerpt(raw?: string): string {
+  const text = (raw || '').trim();
+  if (!text) return '';
+  if (/siap dibuka langsung di Workspace Belajar\.?$/i.test(text) && text.length < 240) {
+    return '';
+  }
+  return text;
+}
+
+function buildSourceContext(input: ArenaGenerateInput): {
+  sourceText: string;
+  hasRealMaterialOrTopic: boolean;
+} {
   const topic = (input.topic || '').trim().slice(0, 300);
   const fileTitle = (input.fileTitle || '').trim().slice(0, 160);
-  const materialExcerpt = (input.materialExcerpt || '').trim().slice(0, 14000);
-  const notesExcerpt = (input.notesExcerpt || '').trim().slice(0, 3000);
+  const materialExcerpt = cleanPlaceholderExcerpt(input.materialExcerpt).slice(0, 15000);
+  const notesExcerpt = (input.notesExcerpt || '').trim().slice(0, 3500);
+  const hasImage = Boolean(input.materialImage?.base64 && input.materialImage?.mimeType);
 
-  return [
+  const hasFileContent =
+    materialExcerpt.length >= 25 || notesExcerpt.length >= 25 || hasImage;
+  const hasRealMaterialOrTopic = Boolean(topic) || hasFileContent;
+
+  const sourceText = [
     topic ? `Topik utama: ${topic}` : '',
-    fileTitle ? `Judul file materi: ${fileTitle}` : '',
-    materialExcerpt ? `Isi Materi:\n"""\n${materialExcerpt}\n"""` : '',
+    fileTitle ? `Judul dokumen: ${fileTitle}` : '',
+    materialExcerpt ? `Isi Dokumen Materi (WAJIB jadi acuan utama soal):\n"""\n${materialExcerpt}\n"""` : '',
     notesExcerpt ? `Catatan Pelajar:\n"""\n${notesExcerpt}\n"""` : '',
+    !materialExcerpt && hasImage
+      ? '(Materi dilampirkan sebagai gambar/halaman dokumen — baca isi konsep, teks, dan diagram pada gambar tersebut.)'
+      : '',
   ]
     .filter(Boolean)
     .join('\n\n');
+
+  return { sourceText, hasRealMaterialOrTopic };
 }
 
 export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
@@ -125,11 +151,13 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
   flashcards?: GeneratedFlashcard[];
   questions?: GeneratedQuizQuestion[];
 }> {
-  const sourceContext = buildSourceContext(input);
-  if (!sourceContext.trim()) {
-    const err = new Error('Pilih materi atau masukkan topik belajar terlebih dahulu.') as Error & {
-      statusCode?: number;
-    };
+  const { sourceText, hasRealMaterialOrTopic } = buildSourceContext(input);
+  if (!hasRealMaterialOrTopic) {
+    const err = new Error(
+      input.fileTitle
+        ? `Isi teks dari "${input.fileTitle}" tidak ditemukan (mungkin file belum dimuat di perangkat ini atau berupa PDF gambar kosong). Buka file tersebut sekali di Study Drive atau tulis topik secara manual.`
+        : 'Pilih materi atau masukkan topik belajar terlebih dahulu.'
+    ) as Error & { statusCode?: number };
     err.statusCode = 400;
     throw err;
   }
@@ -138,20 +166,36 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
 
   const systemInstruction = [
     'Kamu adalah asisten akademik cerdas di FrogyStudy.',
-    'Buat materi latihan belajar berkualitas tinggi dalam Bahasa Indonesia yang jelas, akurat, bebas typo, dan menguji pemahaman konsep (bukan sekadar hafalan kata).',
-    'Jika materi berisi kutipan teknis/rumus/istilah bahasa Inggris, pertahankan istilah teknis resminya dengan penjelasan Bahasa Indonesia.',
-    'Kembalikan HANYA JSON sesuai skema yang diminta.',
+    'Buat materi latihan active recall berkualitas tinggi dalam Bahasa Indonesia yang jelas, akurat, dan benar-benar menguji isi konsep/materi yang diberikan.',
+    'ATURAN KETAT:',
+    '1. Fokus 100% pada konsep ilmu, teori, rumus, definisi, langkah, kasus, atau fakta akademik di dalam Isi Dokumen Materi / Catatan Pelajar / Gambar.',
+    '2. DILARANG KERAS membuat pertanyaan tentang ukuran file (KB/MB), format file (PDF/DOCX/PPTX), jumlah halaman, atau kalimat meta aplikasi seperti "Workspace Belajar".',
+    '3. Pertahankan istilah teknis resmi jika relevan dengan penjelasan Bahasa Indonesia.',
+    '4. Kembalikan HANYA JSON sesuai skema yang diminta.',
   ].join('\n');
+
+  const wrapContents = (promptText: string) =>
+    input.materialImage?.base64 && input.materialImage?.mimeType
+      ? [
+          {
+            inlineData: {
+              mimeType: input.materialImage.mimeType,
+              data: input.materialImage.base64,
+            },
+          },
+          { text: promptText },
+        ]
+      : promptText;
 
   if (input.mode === 'flashcards') {
     const prompt = [
-      'Berdasarkan konteks materi berikut, buat TEPAT 6 flashcard (kartu hafalan interaktif).',
+      'Berdasarkan isi materi berikut, buat TEPAT 6 flashcard (kartu hafalan interaktif) tentang konsep-konsep penting di dalam materi.',
       'Setiap kartu memiliki:',
       '- front: pertanyaan singkat, konsep kunci, atau istilah yang memicu active recall (maks 140 karakter).',
-      '- back: jawaban padat, jelas, dan mudah dipahami (maks 280 karakter).',
+      '- back: jawaban padat, jelas, dan mudah dipahami sesuai isi materi (maks 280 karakter).',
       '- hint: petunjuk ringan 1 kalimat tanpa membocorkan seluruh jawaban (maks 110 karakter).',
       '',
-      sourceContext,
+      sourceText,
     ].join('\n');
 
     const schema = {
@@ -177,7 +221,7 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
     const callFlashcardModel = async (model: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite') => {
       const response = await ai.models.generateContent({
         model,
-        contents: prompt,
+        contents: wrapContents(prompt),
         config: {
           systemInstruction,
           responseMimeType: 'application/json',
@@ -232,12 +276,13 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
         : `Buat TEPAT 5 soal campuran: 3 soal bertipe "mcq" (4 opsi jawaban, correctIndex 0..3) dan 2 soal bertipe "true_false" (opsi ["Benar", "Salah"], correctIndex 0 atau 1).`;
 
   const prompt = [
-    `Berdasarkan konteks materi berikut, buat TEPAT ${targetCount} soal interaktif${isBoss ? ' untuk Boss Battle MCQ (urutkan tingkat kesulitan bervariasi: easy, medium, hard)' : ''}.`,
+    `Berdasarkan isi materi berikut, buat TEPAT ${targetCount} soal interaktif${isBoss ? ' untuk Boss Battle MCQ (urutkan tingkat kesulitan bervariasi: easy, medium, hard)' : ''}.`,
     formatInstruction,
+    'Semua soal harus menguji pemahaman isi dokumen/materi di bawah (bukan metadata/ukuran file).',
     'Setiap soal WAJIB memiliki explanation (penjelasan ringkas 1-2 kalimat mengapa jawaban benar itu tepat).',
     'Jangan menulis huruf A/B/C/D di awal teks opsi.',
     '',
-    sourceContext,
+    sourceText,
   ].join('\n');
 
   const schema = {
@@ -269,7 +314,7 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
   const callQuestionModel = async (model: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite') => {
     const response = await ai.models.generateContent({
       model,
-      contents: prompt,
+      contents: wrapContents(prompt),
       config: {
         systemInstruction,
         responseMimeType: 'application/json',
@@ -299,7 +344,7 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
           ? 'true_false'
           : quizFormat === 'mcq' || isBoss
             ? 'mcq'
-            : raw.type === 'true_false' || (raw.options?.length === 2)
+            : raw.type === 'true_false' || raw.options?.length === 2
               ? 'true_false'
               : 'mcq';
 

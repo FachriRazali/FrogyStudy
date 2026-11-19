@@ -1241,14 +1241,16 @@ async function startServer() {
   // --- STUDY ARENA (FLASHCARDS, 5-Q QUIZ, BOSS BATTLE RPG) ---
   app.post('/api/arena/generate', attachUser, async (req: AuthedRequest, res) => {
     try {
-      const { mode, quizFormat, topic, fileTitle, materialExcerpt, notesExcerpt } = req.body as {
-        mode?: ArenaGenerateMode;
-        quizFormat?: ArenaQuizFormat;
-        topic?: string;
-        fileTitle?: string;
-        materialExcerpt?: string;
-        notesExcerpt?: string;
-      };
+      const { mode, quizFormat, topic, fileTitle, materialExcerpt, notesExcerpt, materialImage } =
+        req.body as {
+          mode?: ArenaGenerateMode;
+          quizFormat?: ArenaQuizFormat;
+          topic?: string;
+          fileTitle?: string;
+          materialExcerpt?: string;
+          notesExcerpt?: string;
+          materialImage?: { base64: string; mimeType: string } | null;
+        };
 
       const safeMode: ArenaGenerateMode =
         mode === 'flashcards' || mode === 'boss' ? mode : 'quiz';
@@ -1260,6 +1262,7 @@ async function startServer() {
         fileTitle,
         materialExcerpt,
         notesExcerpt,
+        materialImage,
       });
 
       res.json(result);

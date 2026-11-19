@@ -42,6 +42,7 @@ import {
   saveFileBlobToFirestore,
   saveFileBlobToIdb,
 } from '../lib/fileBlobStore';
+import { extractTextFromBuffer } from '../lib/studyTextExtractor';
 import { getStaticPreviewData } from '../lib/demoFallback';
 import { SHOP_CATALOG } from '../lib/shopCatalog';
 import {
@@ -569,7 +570,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (['md', 'txt', 'csv', 'json'].includes(ext)) {
           contentText = new TextDecoder('utf-8').decode(fileBuffer).slice(0, 48000);
         } else {
-          contentText = `# ${finalTitle}\n\nBerkas **${inferredType}** (${Math.max(1, Math.round(file.size / 1024))} KB) siap dibuka langsung di Workspace Belajar.`;
+          try {
+            const extracted = await extractTextFromBuffer(fileBuffer, inferredType);
+            contentText = extracted.text.slice(0, 48000);
+          } catch {
+            contentText = '';
+          }
         }
         return {
           fileUrl: '#firestore-study-item',
@@ -597,6 +603,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               method: 'POST',
               body: fd,
             });
+            if (!binRes.contentText?.trim()) {
+              const extracted = await extractTextFromBuffer(fileBuffer, inferredType);
+              binRes.contentText = extracted.text.slice(0, 48000);
+            }
           } catch {
             binRes = await buildClientFallbackMeta();
           }

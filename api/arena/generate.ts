@@ -98,6 +98,15 @@ function extractGeminiError(err: any): {
   return { statusCode, message: rawMsg, isTransientCapacity: false };
 }
 
+function cleanPlaceholderExcerpt(raw?: string): string {
+  const text = (raw || '').trim();
+  if (!text) return '';
+  if (/siap dibuka langsung di Workspace Belajar\.?$/i.test(text) && text.length < 240) {
+    return '';
+  }
+  return text;
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method === 'OPTIONS') {
     sendJson(res, 200, { ok: true });
@@ -124,22 +133,44 @@ export default async function handler(req: any, res: any) {
       body.quizFormat === 'mcq' || body.quizFormat === 'true_false' ? body.quizFormat : 'mixed';
     const topic = String(body.topic || '').trim().slice(0, 300);
     const fileTitle = String(body.fileTitle || '').trim().slice(0, 160);
-    const materialExcerpt = String(body.materialExcerpt || '').trim().slice(0, 14000);
-    const notesExcerpt = String(body.notesExcerpt || '').trim().slice(0, 3000);
+    const materialExcerpt = cleanPlaceholderExcerpt(String(body.materialExcerpt || '')).slice(0, 15000);
+    const notesExcerpt = String(body.notesExcerpt || '').trim().slice(0, 3500);
+    const materialImage =
+      body.materialImage?.base64 && body.materialImage?.mimeType
+        ? {
+            base64: String(body.materialImage.base64),
+            mimeType: String(body.materialImage.mimeType),
+          }
+        : null;
+
+    const hasRealContent =
+      Boolean(topic) ||
+      materialExcerpt.length >= 25 ||
+      notesExcerpt.length >= 25 ||
+      Boolean(materialImage);
+
+    if (!hasRealContent) {
+      sendJson(res, 400, {
+        error: fileTitle
+          ? `Isi teks dari "${fileTitle}" tidak ditemukan (mungkin file belum dimuat di perangkat ini atau berupa PDF scan kosong). Buka file tersebut sekali di Study Drive atau tulis topik secara manual.`
+          : 'Pilih materi atau masukkan topik belajar terlebih dahulu.',
+      });
+      return;
+    }
 
     const sourceContext = [
       topic ? `Topik utama: ${topic}` : '',
-      fileTitle ? `Judul file materi: ${fileTitle}` : '',
-      materialExcerpt ? `Isi Materi:\n"""\n${materialExcerpt}\n"""` : '',
+      fileTitle ? `Judul dokumen: ${fileTitle}` : '',
+      materialExcerpt
+        ? `Isi Dokumen Materi (WAJIB jadi acuan utama soal):\n"""\n${materialExcerpt}\n"""`
+        : '',
       notesExcerpt ? `Catatan Pelajar:\n"""\n${notesExcerpt}\n"""` : '',
+      !materialExcerpt && materialImage
+        ? '(Materi dilampirkan sebagai gambar/halaman dokumen — baca teks, rumus, dan diagram di gambar tersebut.)'
+        : '',
     ]
       .filter(Boolean)
       .join('\n\n');
-
-    if (!sourceContext.trim()) {
-      sendJson(res, 400, { error: 'Pilih materi atau masukkan topik belajar terlebih dahulu.' });
-      return;
-    }
 
     const ai = new GoogleGenAI({
       apiKey,
@@ -148,9 +179,20 @@ export default async function handler(req: any, res: any) {
 
     const systemInstruction = [
       'Kamu adalah asisten akademik cerdas di FrogyStudy.',
-      'Buat materi latihan belajar berkualitas tinggi dalam Bahasa Indonesia yang jelas, akurat, bebas typo, dan menguji pemahaman konsep.',
-      'Kembalikan HANYA JSON sesuai skema yang diminta.',
+      'Buat materi latihan active recall berkualitas tinggi dalam Bahasa Indonesia yang jelas, akurat, dan menguji pemahaman isi konsep dari materi.',
+      'ATURAN KETAT:',
+      '1. Fokus 100% pada isi akademik (konsep, teori, rumus, definisi, proses, studi kasus) di dalam materi.',
+      '2. DILARANG KERAS membuat pertanyaan tentang ukuran file (KB/MB), jenis file, jumlah halaman, atau teks meta aplikasi.',
+      '3. Kembalikan HANYA JSON sesuai skema yang diminta.',
     ].join('\n');
+
+    const wrapContents = (promptText: string) =>
+      materialImage
+        ? [
+            { inlineData: { mimeType: materialImage.mimeType, data: materialImage.base64 } },
+            { text: promptText },
+          ]
+        : promptText;
 
     if (mode === 'flashcards') {
       const schema = {
@@ -173,12 +215,12 @@ export default async function handler(req: any, res: any) {
         required: ['deckTitle', 'flashcards'],
       };
 
-      const prompt = `Berdasarkan konteks berikut, buat TEPAT 6 flashcard (front, back, hint) dalam Bahasa Indonesia:\n\n${sourceContext}`;
+      const prompt = `Berdasarkan isi materi berikut, buat TEPAT 6 flashcard (front, back, hint) dalam Bahasa Indonesia tentang konsep inti materi:\n\n${sourceContext}`;
 
       const run = async (model: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite') => {
         const response = await ai.models.generateContent({
           model,
-          contents: prompt,
+          contents: wrapContents(prompt),
           config: { systemInstruction, responseMimeType: 'application/json', responseSchema: schema },
         });
         const parsed = JSON.parse(response.text?.trim() || '{}');
@@ -243,12 +285,12 @@ export default async function handler(req: any, res: any) {
       required: ['deckTitle', 'questions'],
     };
 
-    const prompt = `Berdasarkan konteks berikut, buat TEPAT ${targetCount} soal interaktif.\n${formatRule}\nSetiap soal wajib punya explanation ringkas.\n\n${sourceContext}`;
+    const prompt = `Berdasarkan isi materi berikut, buat TEPAT ${targetCount} soal interaktif yang menguji konsep isi materi (bukan ukuran/format file).\n${formatRule}\nSetiap soal wajib punya explanation ringkas.\n\n${sourceContext}`;
 
     const runQ = async (model: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite') => {
       const response = await ai.models.generateContent({
         model,
-        contents: prompt,
+        contents: wrapContents(prompt),
         config: { systemInstruction, responseMimeType: 'application/json', responseSchema: schema },
       });
       const parsed = JSON.parse(response.text?.trim() || '{}');
