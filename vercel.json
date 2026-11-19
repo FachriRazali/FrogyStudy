@@ -2,6 +2,10 @@
   "installCommand": "npm install --legacy-peer-deps",
   "rewrites": [
     {
+      "source": "/api/lms/:slug*",
+      "destination": "/api/lms/handler"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

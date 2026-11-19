@@ -91,10 +91,41 @@ interface SyncedAnnouncement {
 
 interface LmsState {
   connected: boolean;
+  stateless?: boolean;
+  sessionToken?: string;
   connection: LmsConnection | null;
   courses: SyncedCourse[];
   assignments: SyncedAssignment[];
   announcements: SyncedAnnouncement[];
+}
+
+const STATELESS_STORAGE_PREFIX = 'frogystudy_lms_stateless_v1_';
+
+function readStatelessLmsState(uid: string): LmsState | null {
+  try {
+    const raw = localStorage.getItem(`${STATELESS_STORAGE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LmsState;
+    if (parsed && parsed.connected && parsed.connection && parsed.sessionToken) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStatelessLmsState(uid: string, nextState: LmsState | null) {
+  try {
+    const key = `${STATELESS_STORAGE_PREFIX}${uid}`;
+    if (!nextState || !nextState.connected || !nextState.sessionToken) {
+      localStorage.removeItem(key);
+      return;
+    }
+    localStorage.setItem(key, JSON.stringify(nextState));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 interface ModuleFile {
@@ -220,6 +251,7 @@ function formatBytes(bytes: number): string {
 export function LmsIntegrationPage() {
   const { user, firebaseUser, showToast } = useApp();
   const activeUid = firebaseUser?.uid || user?.id || 'user_nadia_01';
+  const statelessSessionRef = React.useRef<string | null>(null);
 
   const lmsFetch = useCallback(
     async <T,>(url: string, options: RequestInit = {}): Promise<T> => {
@@ -234,13 +266,30 @@ export function LmsIntegrationPage() {
       if (activeUid) {
         headers.set('X-Frogy-User-Id', activeUid);
       }
+      if (statelessSessionRef.current && !headers.has('X-Lms-Session')) {
+        headers.set('X-Lms-Session', statelessSessionRef.current);
+      }
 
       const res = await fetch(url, { ...options, headers });
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        throw new Error('Server LMS belum merespons JSON yang valid.');
+      const rawText = await res.text();
+      let data: any = null;
+      if (rawText.trim()) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
       }
-      const data = await res.json();
+
+      if (!data || typeof data !== 'object') {
+        const contentType = res.headers.get('content-type') || 'unknown';
+        throw new Error(
+          res.status >= 500
+            ? `Server LMS sedang mengalami gangguan (${res.status}). Coba beberapa saat lagi.`
+            : `Server LMS belum merespons JSON yang valid (HTTP ${res.status}, ${contentType.split(';')[0]}).`
+        );
+      }
+
       if (!res.ok) {
         const err = new Error(data?.error || `Permintaan LMS gagal (${res.status})`) as Error & {
           expired?: boolean;
@@ -290,20 +339,50 @@ export function LmsIntegrationPage() {
   const [loadingCourseId, setLoadingCourseId] = useState<string | null>(null);
   const [courseLoadError, setCourseLoadError] = useState<Record<string, string>>({});
 
+  const applySyncedState = useCallback(
+    (nextState: LmsState) => {
+      if (nextState.stateless && nextState.sessionToken) {
+        statelessSessionRef.current = nextState.sessionToken;
+        writeStatelessLmsState(activeUid, nextState);
+      } else if (!nextState.stateless && nextState.connected) {
+        statelessSessionRef.current = null;
+      }
+      setState(nextState);
+      if (nextState.connected && nextState.courses.length > 0) {
+        setExpandedCourseId((prev) => prev || nextState.courses[0].id);
+      }
+    },
+    [activeUid]
+  );
+
   const loadStatus = useCallback(async () => {
     setLoadingInitial(true);
     try {
       const data = await lmsFetch<LmsState>('/api/lms/status');
-      setState(data);
-      if (data.connected && data.courses.length > 0) {
-        setExpandedCourseId((prev) => prev || data.courses[0].id);
+      if (!data.connected && data.stateless) {
+        const saved = readStatelessLmsState(activeUid);
+        if (saved) {
+          statelessSessionRef.current = saved.sessionToken || null;
+          setState(saved);
+          if (saved.courses.length > 0) {
+            setExpandedCourseId((prev) => prev || saved.courses[0].id);
+          }
+          return;
+        }
       }
+      applySyncedState(data);
     } catch (err: any) {
-      showToast('Gagal memuat status LMS', err?.message || 'Coba muat ulang halaman.', 'error');
+      const saved = readStatelessLmsState(activeUid);
+      if (saved) {
+        statelessSessionRef.current = saved.sessionToken || null;
+        setState(saved);
+      } else {
+        showToast('Gagal memuat status LMS', err?.message || 'Coba muat ulang halaman.', 'error');
+      }
     } finally {
       setLoadingInitial(false);
     }
-  }, [lmsFetch, showToast]);
+  }, [activeUid, applySyncedState, lmsFetch, showToast]);
 
   useEffect(() => {
     loadStatus();
@@ -370,7 +449,7 @@ export function LmsIntegrationPage() {
         }),
       });
       setPasswordInput('');
-      setState(nextState);
+      applySyncedState(nextState);
       setReconnectingMode(false);
       setDiscovery(null);
       showToast(
@@ -400,7 +479,7 @@ export function LmsIntegrationPage() {
         }),
       });
       setSsoTokenInput('');
-      setState(nextState);
+      applySyncedState(nextState);
       setReconnectingMode(false);
       setDiscovery(null);
       showToast(
@@ -418,8 +497,23 @@ export function LmsIntegrationPage() {
   const handleSyncNow = async () => {
     setSyncing(true);
     try {
-      const nextState = await lmsFetch<LmsState>('/api/lms/sync', { method: 'POST' });
-      setState(nextState);
+      const activeSession = state?.sessionToken || statelessSessionRef.current;
+      const syncBody = activeSession
+        ? JSON.stringify({
+            sessionToken: activeSession,
+            completedAssignIds: (state?.assignments || [])
+              .filter((a) => a.isCompleted)
+              .map((a) => a.moodleAssignId),
+            hiddenCourseIds: (state?.courses || [])
+              .filter((c) => c.isHidden)
+              .map((c) => c.moodleCourseId),
+          })
+        : undefined;
+      const nextState = await lmsFetch<LmsState>('/api/lms/sync', {
+        method: 'POST',
+        ...(syncBody ? { body: syncBody } : {}),
+      });
+      applySyncedState(nextState);
       showToast(
         'Sinkronisasi Selesai',
         `${nextState.courses.length} mata kuliah · ${nextState.assignments.length} tugas · ${nextState.announcements.length} pengumuman`,
@@ -428,6 +522,13 @@ export function LmsIntegrationPage() {
     } catch (err: any) {
       if (err?.expired && err?.state) {
         setState(err.state);
+      } else if (err?.expired && state?.stateless && state.connection) {
+        const expiredState: LmsState = {
+          ...state,
+          connection: { ...state.connection, status: 'expired' },
+        };
+        setState(expiredState);
+        writeStatelessLmsState(activeUid, expiredState);
       }
       showToast('Sinkronisasi Gagal', err?.message || 'Silakan coba lagi.', 'error');
     } finally {
@@ -439,6 +540,8 @@ export function LmsIntegrationPage() {
     setDisconnecting(true);
     try {
       await lmsFetch('/api/lms/disconnect', { method: 'POST' });
+      statelessSessionRef.current = null;
+      writeStatelessLmsState(activeUid, null);
       setState({
         connected: false,
         connection: null,
@@ -460,16 +563,19 @@ export function LmsIntegrationPage() {
 
   const handleToggleAssignment = async (assignment: SyncedAssignment) => {
     const nextCompleted = !assignment.isCompleted;
-    setState((prev) =>
-      prev
-        ? {
-            ...prev,
-            assignments: prev.assignments.map((a) =>
-              a.id === assignment.id ? { ...a, isCompleted: nextCompleted } : a
-            ),
-          }
-        : prev
-    );
+    setState((prev) => {
+      if (!prev) return prev;
+      const next: LmsState = {
+        ...prev,
+        assignments: prev.assignments.map((a) =>
+          a.id === assignment.id ? { ...a, isCompleted: nextCompleted } : a
+        ),
+      };
+      if (next.stateless && next.sessionToken) {
+        writeStatelessLmsState(activeUid, next);
+      }
+      return next;
+    });
     try {
       await lmsFetch(`/api/lms/assignments/${assignment.id}`, {
         method: 'PATCH',
@@ -477,16 +583,19 @@ export function LmsIntegrationPage() {
       });
     } catch (err: any) {
       // Revert optimistic toggle
-      setState((prev) =>
-        prev
-          ? {
-              ...prev,
-              assignments: prev.assignments.map((a) =>
-                a.id === assignment.id ? { ...a, isCompleted: !nextCompleted } : a
-              ),
-            }
-          : prev
-      );
+      setState((prev) => {
+        if (!prev) return prev;
+        const reverted: LmsState = {
+          ...prev,
+          assignments: prev.assignments.map((a) =>
+            a.id === assignment.id ? { ...a, isCompleted: !nextCompleted } : a
+          ),
+        };
+        if (reverted.stateless && reverted.sessionToken) {
+          writeStatelessLmsState(activeUid, reverted);
+        }
+        return reverted;
+      });
       showToast('Gagal menyimpan status tugas', err?.message, 'error');
     }
   };
@@ -575,6 +684,10 @@ export function LmsIntegrationPage() {
       url: fileurl,
       uid: activeUid,
     });
+    const activeSession = state?.sessionToken || statelessSessionRef.current;
+    if (activeSession) {
+      params.set('session', activeSession);
+    }
     if (download) params.set('download', '1');
     return `/api/lms/file?${params.toString()}`;
   };

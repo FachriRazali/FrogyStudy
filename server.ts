@@ -1611,6 +1611,24 @@ async function startServer() {
     res.json(result);
   });
 
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+
+  app.use('/api', (err: any, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('[FrogyStudy API Error]', err);
+    if (res.headersSent) return;
+    const status =
+      typeof err?.statusCode === 'number'
+        ? err.statusCode
+        : typeof err?.status === 'number'
+          ? err.status
+          : 500;
+    res.status(status).json({
+      error: err?.message || 'Terjadi kesalahan pada server API.',
+    });
+  });
+
   // --- FRONTEND SERVING (Vite dev middleware or built dist) ---
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
