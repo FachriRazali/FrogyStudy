@@ -28,13 +28,55 @@ import { LofiPlayerDock } from './LofiPlayerDock';
 import { FrogyLogo } from './FrogyLogo';
 
 const NAV_ITEMS = [
-  { to: '/dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard, color: 'text-[#0f766e] dark:text-[#64ffda]' },
-  { to: '/lobby', label: 'Focus Town', shortLabel: 'Town', icon: Compass, color: 'text-[#FF4081] dark:text-[#FF8AB3]' },
-  { to: '/drive', label: 'Study Drive', shortLabel: 'Drive', icon: FolderOpen, color: 'text-[#0284c7] dark:text-[#38bdf8]' },
-  { to: '/arena', label: 'Arena Quiz', shortLabel: 'Arena', icon: Swords, color: 'text-[#FF4081] dark:text-[#64ffda]' },
-  { to: '/shop', label: 'Frogy Shop', shortLabel: 'Shop', icon: ShoppingBag, color: 'text-[#7C5CBF] dark:text-[#c4b5fd]' },
-  { to: '/leaderboard', label: 'Leaderboard', shortLabel: 'Ranking', icon: Trophy, color: 'text-[#d97706] dark:text-[#fbbf24]' },
-  { to: '/integrations/lms', label: 'LMS Kampus', shortLabel: 'LMS', icon: GraduationCap, color: 'text-[#0284c7] dark:text-[#64ffda]' },
+  {
+    to: '/dashboard',
+    label: 'Dashboard',
+    navLabel: 'Dashboard',
+    icon: LayoutDashboard,
+    color: 'text-[#0f766e] dark:text-[#64ffda]',
+  },
+  {
+    to: '/lobby',
+    label: 'Focus Town',
+    navLabel: 'Focus Town',
+    icon: Compass,
+    color: 'text-[#FF4081] dark:text-[#FF8AB3]',
+  },
+  {
+    to: '/drive',
+    label: 'Study Drive',
+    navLabel: 'Drive',
+    icon: FolderOpen,
+    color: 'text-[#0284c7] dark:text-[#38bdf8]',
+  },
+  {
+    to: '/arena',
+    label: 'Arena Quiz & Boss',
+    navLabel: 'Arena',
+    icon: Swords,
+    color: 'text-[#FF4081] dark:text-[#64ffda]',
+  },
+  {
+    to: '/shop',
+    label: 'Frogy Shop',
+    navLabel: 'Shop',
+    icon: ShoppingBag,
+    color: 'text-[#7C5CBF] dark:text-[#c4b5fd]',
+  },
+  {
+    to: '/leaderboard',
+    label: 'Leaderboard',
+    navLabel: 'Ranking',
+    icon: Trophy,
+    color: 'text-[#d97706] dark:text-[#fbbf24]',
+  },
+  {
+    to: '/integrations/lms',
+    label: 'LMS Kampus',
+    navLabel: 'LMS',
+    icon: GraduationCap,
+    color: 'text-[#0284c7] dark:text-[#64ffda]',
+  },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -59,15 +101,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col pond-canvas-bg text-[#0a192f] dark:text-[#e6f1ff] overflow-x-hidden">
-      {/* Clean 3-Zone Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-[#c5d6ec] dark:border-[#233554] bg-[#e6f1ff]/96 dark:bg-[#172a45]/96 backdrop-blur-md">
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-5 lg:px-6 h-15 sm:h-16 flex items-center justify-between gap-3">
-          {/* Zone 1: Menu Trigger (<lg) + Brand Wordmark */}
+      {/* Balanced 3-Zone Top Navbar */}
+      <header className="sticky top-0 z-30 border-b border-[#c5d6ec] dark:border-[#233554] bg-[#e6f1ff]/95 dark:bg-[#172a45]/95 backdrop-blur-md">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-5 lg:px-6 h-16 flex items-center justify-between gap-4">
+          {/* Zone 1: Mobile Drawer Trigger + Brand */}
           <div className="flex items-center gap-2.5 shrink-0 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden min-w-[40px] min-h-[40px] flex items-center justify-center -ml-1 rounded-xl text-[#172a45] dark:text-[#a8b2d1] hover:bg-[#d7e5f8] dark:hover:bg-[#233554] cursor-pointer shrink-0"
+              className="lg:hidden w-10 h-10 flex items-center justify-center -ml-1 rounded-xl text-[#172a45] dark:text-[#a8b2d1] hover:bg-[#d7e5f8] dark:hover:bg-[#233554] cursor-pointer shrink-0"
               aria-label="Buka menu navigasi"
             >
               <Menu className="w-5 h-5" />
@@ -84,56 +126,72 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </NavLink>
           </div>
 
-          {/* Zone 2: Clean Single-Row Navigation (lg+) */}
+          {/* Zone 2: Unified Single-Row Navigation Rail (lg+) */}
           <nav
-            className="hidden lg:flex items-center justify-center gap-1 xl:gap-1.5 min-w-0"
+            className="hidden lg:flex items-center p-1 rounded-2xl bg-[#d8e6f8]/70 dark:bg-[#0a192f]/65 border border-[#c5d6ec]/80 dark:border-[#233554] min-w-0"
             aria-label="Navigasi Utama"
           >
-            {NAV_ITEMS.map(({ to, label, shortLabel, icon: Icon, color }) => (
+            {NAV_ITEMS.map(({ to, label, navLabel, icon: Icon, color }) => (
               <NavLink
                 key={to}
                 to={to}
+                title={label}
                 className={({ isActive }) =>
-                  `relative inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-xl text-[13px] xl:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  `h-9 inline-flex items-center gap-1.5 px-2.5 xl:px-3.5 rounded-xl text-[13px] font-medium transition-all whitespace-nowrap shrink-0 ${
                     isActive
-                      ? 'text-[#0a192f] dark:text-[#e6f1ff] font-semibold bg-white/85 dark:bg-[#0a192f]/80'
-                      : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff] hover:bg-white/55 dark:hover:bg-[#1d3456]/70'
+                      ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] font-semibold shadow-xs'
+                      : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff] hover:bg-white/45 dark:hover:bg-[#172a45]/50'
                   }`
                 }
               >
                 {({ isActive }) => (
                   <>
-                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? color : 'opacity-75'}`} />
-                    <span className="xl:hidden">{shortLabel}</span>
-                    <span className="hidden xl:inline">{label}</span>
-                    {isActive && (
-                      <span className="absolute bottom-0.5 left-3 right-3 h-0.5 rounded-full bg-[#FF4081] dark:bg-[#64ffda]" />
-                    )}
+                    <Icon
+                      className={`hidden xl:inline w-3.5 h-3.5 shrink-0 ${
+                        isActive ? color : 'opacity-70'
+                      }`}
+                    />
+                    <span>{navLabel}</span>
                   </>
                 )}
               </NavLink>
             ))}
           </nav>
 
-          {/* Zone 3: Balanced Utility Actions (Missions, Account, Theme, Upload) */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Zone 3: Uniform Height Utility Controls + Single Primary CTA */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setMissionDrawerOpen(true)}
-              className="hidden sm:inline-flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[#D81B60] dark:text-[#FF8AB3] bg-[#FF4081]/12 dark:bg-[#FF4081]/18 hover:bg-[#FF4081]/22 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white/85 dark:bg-[#0a192f]/85 hover:border-[#FF4081] text-xs font-semibold text-[#172a45] dark:text-[#e6f1ff] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               aria-label="Buka Daftar Misi"
+              title="Misi Harian"
             >
-              <Target className="w-3.5 h-3.5 shrink-0" />
+              <Target className="w-3.5 h-3.5 text-[#FF4081] shrink-0" />
               <span className="hidden md:inline">Misi</span>
-              <span className="font-mono tabular-nums">
+              <span className="font-mono tabular-nums text-[#D81B60] dark:text-[#FF8AB3]">
                 {completedMissions}/{totalMissions}
               </span>
             </button>
 
             <button
               type="button"
+              onClick={toggleTheme}
+              className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white/85 dark:bg-[#0a192f]/85 text-[#172a45] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors cursor-pointer shrink-0"
+              aria-label="Ganti mode terang atau gelap"
+              title={theme === 'light' ? 'Aktifkan Deep Navy Slate' : 'Aktifkan Soft White Terang'}
+            >
+              {theme === 'light' ? (
+                <Moon className="w-4 h-4" />
+              ) : (
+                <Sun className="w-4 h-4 text-[#fbbf24]" />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] hover:border-[#64ffda] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white/85 dark:bg-[#0a192f]/85 hover:border-[#64ffda] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               title={isFirebaseMode ? 'Terhubung ke Cloud Firestore' : 'Masuk dengan Google (Firebase)'}
             >
               <Cloud
@@ -141,25 +199,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   isFirebaseMode ? 'text-[#0f766e] dark:text-[#64ffda]' : 'text-[#FF4081]'
                 }`}
               />
-              <span className="text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] max-w-[84px] truncate">
+              <span className="text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] max-w-[80px] truncate">
                 {isFirebaseMode && user ? user.name.split(' ')[0] : 'Masuk'}
               </span>
             </button>
 
             <button
               type="button"
-              onClick={toggleTheme}
-              className="hidden sm:inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-[#172a45] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors cursor-pointer shrink-0"
-              aria-label="Ganti mode terang atau gelap"
-              title={theme === 'light' ? 'Aktifkan Deep Navy Slate' : 'Aktifkan Soft White Terang'}
-            >
-              {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-[#fbbf24]" />}
-            </button>
-
-            <button
-              type="button"
               onClick={() => setUploadModalOpen(true)}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 xl:px-4 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Unggah file materi"
             >
               <Upload className="w-4 h-4 shrink-0" />
@@ -197,7 +245,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#324a6d] dark:text-[#a8b2d1] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f]"
+                  className="w-9 h-9 flex items-center justify-center rounded-lg text-[#324a6d] dark:text-[#a8b2d1] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f]"
                   aria-label="Tutup menu"
                 >
                   <X className="w-5 h-5" />
