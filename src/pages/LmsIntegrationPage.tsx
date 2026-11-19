@@ -468,6 +468,16 @@ export function LmsIntegrationPage() {
     e.preventDefault();
     if (!discovery) return;
     setWizardError(null);
+
+    const trimmedToken = ssoTokenInput.trim();
+    const collapsedToken = trimmedToken.replace(/\s+/g, '');
+    if (/^(https?:\/\/|moodlemobile:\/\/)?(ws)?token=\/?$/i.test(collapsedToken)) {
+      setWizardError(
+        'Kamu baru menempelkan awalan "https://token=" tanpa kode token di belakangnya. Salin seluruh URL lengkap dari address bar (misal: https://token=nmrinzq4...) atau tempel token 32 karakter dari Security Keys.'
+      );
+      return;
+    }
+
     setConnecting(true);
     try {
       const nextState = await lmsFetch<LmsState>('/api/lms/connect/token', {
@@ -475,7 +485,7 @@ export function LmsIntegrationPage() {
         body: JSON.stringify({
           baseUrl: discovery.baseUrl,
           universityName: universityNameInput.trim() || discovery.sitename,
-          token: ssoTokenInput.trim(),
+          token: trimmedToken,
         }),
       });
       setSsoTokenInput('');
@@ -1059,6 +1069,21 @@ export function LmsIntegrationPage() {
                             {showSsoToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                           </button>
                         </div>
+                        {ssoTokenInput.trim() && (
+                          <p className="mt-1.5 text-[11px] text-[#4a6285] dark:text-[#8892b0]">
+                            {/^(https?:\/\/|moodlemobile:\/\/)?(ws)?token=\/?$/i.test(
+                              ssoTokenInput.replace(/\s+/g, '')
+                            )
+                              ? '⚠ Baru terdeteksi awalan "https://token=" saja — pastikan kode token setelah "=" ikut tertempel.'
+                              : /token=|^[A-Za-z0-9+/=_-]{48,}$/i.test(
+                                    ssoTokenInput.replace(/\s+/g, '')
+                                  )
+                                ? '✓ Format URL / payload token SSO Moodle terdeteksi — siap diverifikasi.'
+                                : /^[a-f0-9]{32}$/i.test(ssoTokenInput.replace(/\s+/g, ''))
+                                  ? '✓ Format Security Key 32 karakter terdeteksi — siap diverifikasi.'
+                                  : 'Pastikan token merupakan 32 karakter Moodle mobile web service atau URL https://token=...'}
+                          </p>
+                        )}
                       </div>
 
                       <button

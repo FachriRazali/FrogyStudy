@@ -489,28 +489,36 @@ async function callMoodleRest<T>(
 }
 
 function recoverHexTokenCandidatesFromLowerBase64(b64Lower: string): string[] {
-  const clean = b64Lower.replace(/=+$/, '');
-  if (!clean || clean.length > 220) return [];
-  const padLen = b64Lower.length - clean.length;
+  const normalized = b64Lower.replace(/-/g, '+').replace(/_/g, '/');
+  const clean = normalized.replace(/=+$/, '');
+  if (!clean || clean.length < 40 || clean.length > 320) return [];
+  const explicitPad = normalized.length - clean.length;
+  const padLen = explicitPad > 0 ? explicitPad : (4 - (clean.length % 4)) % 4;
   const isHexOrColon = (b: number) =>
     (b >= 0x30 && b <= 0x39) || (b >= 0x61 && b <= 0x66) || b === 0x3a;
 
+  const prefixCharsLimit = Math.min(clean.length, 96);
   const groupOptions: string[][] = [];
-  for (let i = 0; i < clean.length; i += 4) {
+  for (let i = 0; i < prefixCharsLimit; i += 4) {
     const chunk = clean.slice(i, i + 4);
     const isLast = i + 4 >= clean.length;
     const charOpts = chunk
       .split('')
       .map((ch) => (/[a-z]/.test(ch) ? [ch.toUpperCase(), ch.toLowerCase()] : [ch]));
 
-    const validInChunk = new Set<string>();
+    const validInChunk: string[] = [];
+    const seen = new Set<string>();
     const walk = (idx: number, acc: string) => {
       if (idx === charOpts.length) {
         const padded = acc + (isLast ? '='.repeat(padLen) : '');
         try {
           const buf = Buffer.from(padded, 'base64');
           if (buf.length > 0 && Array.from(buf).every(isHexOrColon)) {
-            validInChunk.add(buf.toString('utf8'));
+            const str = buf.toString('utf8');
+            if (!seen.has(str)) {
+              seen.add(str);
+              validInChunk.push(str);
+            }
           }
         } catch {
           // ignore
@@ -522,8 +530,11 @@ function recoverHexTokenCandidatesFromLowerBase64(b64Lower: string): string[] {
       }
     };
     walk(0, '');
-    if (validInChunk.size === 0) return [];
-    groupOptions.push(Array.from(validInChunk));
+    if (validInChunk.length === 0) {
+      if (groupOptions.length >= 22) break;
+      return [];
+    }
+    groupOptions.push(validInChunk);
   }
 
   let combinations: string[] = [''];
@@ -532,9 +543,9 @@ function recoverHexTokenCandidatesFromLowerBase64(b64Lower: string): string[] {
     for (const prefix of combinations) {
       for (const part of opts) {
         next.push(prefix + part);
-        if (next.length >= 16) break;
+        if (next.length >= 24) break;
       }
-      if (next.length >= 16) break;
+      if (next.length >= 24) break;
     }
     combinations = next;
     if (combinations.length === 0) return [];
@@ -544,7 +555,7 @@ function recoverHexTokenCandidatesFromLowerBase64(b64Lower: string): string[] {
   for (const full of combinations) {
     if (!full.includes(':::')) continue;
     const parts = full.split(':::');
-    const tokenPart = parts[1]?.trim() || '';
+    const tokenPart = (parts[1] || '').trim().replace(/:+$/, '');
     if (/^[0-9a-f]{16,64}$/.test(tokenPart)) {
       tokens.add(tokenPart);
     }
@@ -556,8 +567,15 @@ function extractMoodleTokenCandidates(rawInput: string): string[] {
   const cleaned = rawInput.trim().replace(/^["'`]+|["'`]+$/g, '').trim();
   if (!cleaned) return [];
 
-  const tokenParamMatch = /(?:^|[?&#/])token=([^&#/\s]+)/i.exec(cleaned);
-  const candidate = tokenParamMatch ? decodeURIComponent(tokenParamMatch[1]) : cleaned;
+  const collapsed = cleaned.replace(/\s+/g, '');
+  const tokenParamMatch = /(?:^|[?&#/])(?:ws)?token=([^&#/]+)/i.exec(collapsed);
+  let candidate = tokenParamMatch ? tokenParamMatch[1] : collapsed;
+  try {
+    candidate = decodeURIComponent(candidate);
+  } catch {
+    // ignore malformed encoding
+  }
+  candidate = candidate.replace(/^\/+|\/+$/g, '');
 
   if (/^[A-Za-z0-9+/=_-]{24,}$/.test(candidate) && !/^[a-f0-9]{32}$/i.test(candidate)) {
     try {
@@ -578,7 +596,7 @@ function extractMoodleTokenCandidates(rawInput: string): string[] {
     }
   }
 
-  return [cleaned.replace(/\s+/g, '')];
+  return [candidate];
 }
 
 async function exchangeQrLoginForToken(
