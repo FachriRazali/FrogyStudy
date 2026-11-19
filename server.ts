@@ -17,12 +17,28 @@ import {
   getTodayDateStr,
   calculateLevel,
 } from './server/db';
+import { Readable } from 'stream';
 import {
   FrogyChatTurn,
   FrogyContextPayload,
   generateFrogyTip,
   runFrogyChat,
 } from './server/frogyAi';
+import {
+  discoverMoodleSite,
+  fetchStandardMoodleToken,
+  MoodleApiError,
+  MoodleTokenExpiredError,
+} from './lib/moodle';
+import {
+  disconnectLmsForUser,
+  getLmsCourseContentsForUser,
+  getLmsStateForUser,
+  resolveAuthorizedLmsFileUrl,
+  saveAndSyncLmsConnection,
+  syncLmsForUser,
+  toggleLmsAssignmentCompletion,
+} from './lib/lms-sync';
 
 initDatabase();
 
@@ -56,6 +72,32 @@ function attachUser(req: AuthedRequest, _res: Response, next: NextFunction) {
     } catch {
       // Fallback to default seeded student if token expired/invalid
     }
+  }
+  req.userId = DEFAULT_USER_ID;
+  next();
+}
+
+function attachLmsUser(req: AuthedRequest, _res: Response, next: NextFunction) {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7);
+    try {
+      const decoded = jwt.verify(token, JWT_SECRET) as { userId: string };
+      if (decoded?.userId) {
+        req.userId = decoded.userId;
+        return next();
+      }
+    } catch {
+      // Ignore invalid JWT
+    }
+  }
+  const headerUid = req.headers['x-frogy-user-id'];
+  const queryUid = typeof req.query.uid === 'string' ? req.query.uid : undefined;
+  const candidate =
+    typeof headerUid === 'string' ? headerUid.trim() : queryUid?.trim() || '';
+  if (candidate && /^[a-zA-Z0-9_-]{4,128}$/.test(candidate)) {
+    req.userId = candidate;
+    return next();
   }
   req.userId = DEFAULT_USER_ID;
   next();
@@ -1275,6 +1317,213 @@ async function startServer() {
     localTownPresence.set(targetId, updated);
     broadcastUpdate('lobby_presence');
     res.json({ entry: updated });
+  });
+
+  // --- UNIVERSAL MOODLE LMS INTEGRATION ---
+  app.post('/api/lms/discover', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const { baseUrl } = req.body as { baseUrl?: string };
+      if (!baseUrl?.trim()) {
+        return res.status(400).json({ error: 'URL LMS kampus wajib diisi.' });
+      }
+      const discovery = await discoverMoodleSite(baseUrl);
+      res.json(discovery);
+    } catch (err: any) {
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({
+        error: err?.message || 'Gagal mendeteksi situs Moodle kampus.',
+      });
+    }
+  });
+
+  app.post('/api/lms/connect/standard', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const { baseUrl, universityName, username, password } = req.body as {
+        baseUrl?: string;
+        universityName?: string;
+        username?: string;
+        password?: string;
+      };
+
+      if (!baseUrl?.trim() || !username?.trim() || !password) {
+        return res.status(400).json({
+          error: 'URL kampus, username/NIM, dan kata sandi wajib diisi.',
+        });
+      }
+
+      // Exchange credentials for token and immediately drop password from scope
+      const token = await fetchStandardMoodleToken(baseUrl, username, password);
+      const state = await saveAndSyncLmsConnection({
+        userId: req.userId!,
+        baseUrl,
+        universityName,
+        authType: 'standard',
+        token,
+      });
+
+      res.json(state);
+    } catch (err: any) {
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({
+        error: err?.message || 'Gagal menghubungkan akun LMS kampus.',
+      });
+    }
+  });
+
+  app.post('/api/lms/connect/token', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const { baseUrl, universityName, token } = req.body as {
+        baseUrl?: string;
+        universityName?: string;
+        token?: string;
+      };
+
+      if (!baseUrl?.trim() || !token?.trim()) {
+        return res.status(400).json({
+          error: 'URL LMS kampus dan Web Service Token wajib diisi.',
+        });
+      }
+
+      const state = await saveAndSyncLmsConnection({
+        userId: req.userId!,
+        baseUrl,
+        universityName,
+        authType: 'sso',
+        token,
+      });
+
+      res.json(state);
+    } catch (err: any) {
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({
+        error: err?.message || 'Token LMS tidak valid atau gagal dihubungkan.',
+      });
+    }
+  });
+
+  app.get('/api/lms/status', attachLmsUser, (req: AuthedRequest, res) => {
+    try {
+      const state = getLmsStateForUser(req.userId!);
+      res.json(state);
+    } catch (err: any) {
+      res.status(500).json({
+        error: err?.message || 'Gagal memuat status integrasi LMS.',
+      });
+    }
+  });
+
+  app.post('/api/lms/sync', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const state = await syncLmsForUser(req.userId!);
+      res.json(state);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        const state = getLmsStateForUser(req.userId!);
+        return res.status(401).json({
+          error: err.message,
+          expired: true,
+          state,
+        });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({
+        error: err?.message || 'Gagal melakukan sinkronisasi dengan LMS kampus.',
+      });
+    }
+  });
+
+  app.patch('/api/lms/assignments/:id', attachLmsUser, (req: AuthedRequest, res) => {
+    try {
+      const { isCompleted } = req.body as { isCompleted?: boolean };
+      const updated = toggleLmsAssignmentCompletion(
+        req.userId!,
+        req.params.id,
+        Boolean(isCompleted)
+      );
+      res.json(updated);
+    } catch (err: any) {
+      res.status(404).json({
+        error: err?.message || 'Gagal memperbarui status tugas.',
+      });
+    }
+  });
+
+  app.get('/api/lms/courses/:courseId/contents', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const sections = await getLmsCourseContentsForUser(req.userId!, req.params.courseId);
+      res.json({ sections });
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({
+          error: err.message,
+          expired: true,
+        });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({
+        error: err?.message || 'Gagal memuat materi mata kuliah dari LMS.',
+      });
+    }
+  });
+
+  app.get('/api/lms/file', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+      if (!rawUrl) {
+        return res.status(400).json({ error: 'Parameter url berkas wajib diisi.' });
+      }
+
+      const { authenticatedUrl, filenameHint } = resolveAuthorizedLmsFileUrl(
+        req.userId!,
+        rawUrl
+      );
+
+      const upstream = await fetch(authenticatedUrl, {
+        headers: { 'User-Agent': 'FrogyStudy-LMS/1.0' },
+      });
+
+      if (!upstream.ok) {
+        return res.status(upstream.status).json({
+          error: `Gagal mengunduh file dari LMS (${upstream.status}).`,
+        });
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      const contentLength = upstream.headers.get('content-length');
+      const isDownload = req.query.download === '1';
+
+      res.setHeader('Content-Type', contentType);
+      if (contentLength) {
+        res.setHeader('Content-Length', contentLength);
+      }
+      res.setHeader(
+        'Content-Disposition',
+        `${isDownload ? 'attachment' : 'inline'}; filename="${filenameHint.replace(/"/g, '')}"`
+      );
+      res.setHeader('Cache-Control', 'private, max-age=300');
+
+      if (upstream.body) {
+        const nodeStream = Readable.fromWeb(upstream.body as any);
+        nodeStream.pipe(res);
+      } else {
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        res.send(buf);
+      }
+    } catch (err: any) {
+      res.status(400).json({
+        error: err?.message || 'Gagal mengakses berkas LMS secara aman.',
+      });
+    }
+  });
+
+  app.post('/api/lms/disconnect', attachLmsUser, (req: AuthedRequest, res) => {
+    const result = disconnectLmsForUser(req.userId!);
+    res.json(result);
+  });
+
+  app.delete('/api/lms/disconnect', attachLmsUser, (req: AuthedRequest, res) => {
+    const result = disconnectLmsForUser(req.userId!);
+    res.json(result);
   });
 
   // --- FRONTEND SERVING (Vite dev middleware or built dist) ---

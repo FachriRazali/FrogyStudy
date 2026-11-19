@@ -187,6 +187,57 @@ export function initDatabase() {
       FOREIGN KEY (file_id) REFERENCES file_items(id) ON DELETE CASCADE,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS lms_connections (
+      id TEXT PRIMARY KEY,
+      user_id TEXT UNIQUE NOT NULL,
+      university_name TEXT NOT NULL,
+      base_url TEXT NOT NULL,
+      auth_type TEXT NOT NULL,
+      encrypted_token TEXT NOT NULL,
+      moodle_user_id INTEGER NOT NULL,
+      moodle_full_name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'active',
+      last_synced_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS lms_courses (
+      id TEXT PRIMARY KEY,
+      connection_id TEXT NOT NULL,
+      moodle_course_id INTEGER NOT NULL,
+      shortname TEXT NOT NULL,
+      fullname TEXT NOT NULL,
+      is_hidden INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(connection_id, moodle_course_id),
+      FOREIGN KEY (connection_id) REFERENCES lms_connections(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS lms_assignments (
+      id TEXT PRIMARY KEY,
+      course_id TEXT NOT NULL,
+      moodle_assign_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      due_date TEXT,
+      course_url TEXT NOT NULL,
+      is_completed INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(course_id, moodle_assign_id),
+      FOREIGN KEY (course_id) REFERENCES lms_courses(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS lms_announcements (
+      id TEXT PRIMARY KEY,
+      course_id TEXT NOT NULL,
+      moodle_discussion_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL DEFAULT '',
+      author TEXT NOT NULL DEFAULT 'Dosen',
+      posted_at TEXT NOT NULL,
+      UNIQUE(course_id, moodle_discussion_id),
+      FOREIGN KEY (course_id) REFERENCES lms_courses(id) ON DELETE CASCADE
+    );
   `);
 
   try {

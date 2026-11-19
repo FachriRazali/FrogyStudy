@@ -42,6 +42,7 @@ model User {
   files              FileItem[]
   dailyQuests        DailyQuest[]
   inventory          UserInventory[]
+  lmsConnection      LmsConnection?
 }
 
 model Folder {
@@ -118,3 +119,71 @@ model UserInventory {
   @@unique([userId, shopItemId])
   @@index([userId])
 }
+
+model LmsConnection {
+  id             String         @id @default(cuid())
+  userId         String         @unique
+  universityName String
+  baseUrl        String
+  authType       String         // "standard" | "sso"
+  encryptedToken String
+  moodleUserId   Int
+  moodleFullName String?
+  status         String         @default("active") // "active" | "expired"
+  lastSyncedAt   DateTime       @default(now())
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courses        SyncedCourse[]
+}
+
+model SyncedCourse {
+  id             String               @id @default(cuid())
+  connectionId   String
+  moodleCourseId Int
+  shortname      String
+  fullname       String
+  isHidden       Boolean              @default(false)
+
+  connection     LmsConnection        @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  assignments    SyncedAssignment[]
+  announcements  SyncedAnnouncement[]
+
+  @@unique([connectionId, moodleCourseId])
+  @@index([connectionId])
+}
+
+model SyncedAssignment {
+  id             String       @id @default(cuid())
+  courseId       String
+  moodleAssignId Int
+  title          String
+  description    String       @default("")
+  dueDate        DateTime?
+  courseUrl      String
+  isCompleted    Boolean      @default(false)
+
+  course         SyncedCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, moodleAssignId])
+  @@index([courseId])
+  @@index([dueDate])
+}
+
+model SyncedAnnouncement {
+  id                 String       @id @default(cuid())
+  courseId           String
+  moodleDiscussionId Int
+  title              String
+  message            String       @default("")
+  author             String       @default("Dosen")
+  postedAt           DateTime
+
+  course             SyncedCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, moodleDiscussionId])
+  @@index([courseId])
+  @@index([postedAt])
+}
+

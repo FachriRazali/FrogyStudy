@@ -10,6 +10,7 @@ import { DrivePage } from './pages/DrivePage';
 import { ViewerPage } from './pages/ViewerPage';
 import { ShopPage } from './pages/ShopPage';
 import { LeaderboardPage } from './pages/LeaderboardPage';
+import { LmsIntegrationPage } from './pages/LmsIntegrationPage';
 
 export default function App() {
   return (
@@ -26,6 +27,8 @@ export default function App() {
                 <Route path="/viewer/:fileId" element={<ViewerPage />} />
                 <Route path="/shop" element={<ShopPage />} />
                 <Route path="/leaderboard" element={<LeaderboardPage />} />
+                <Route path="/integrations/lms" element={<LmsIntegrationPage />} />
+                <Route path="/spectrum" element={<LmsIntegrationPage />} />
                 <Route path="*" element={<Navigate to="/dashboard" replace />} />
               </Routes>
             </Layout>

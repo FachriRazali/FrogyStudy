@@ -18,6 +18,7 @@ import {
   User,
   Cloud,
   Compass,
+  GraduationCap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
@@ -31,8 +32,9 @@ const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, color: 'text-[#0f766e] dark:text-[#64ffda]' },
   { to: '/lobby', label: 'Focus Town', icon: Compass, color: 'text-[#FF4081] dark:text-[#FF8AB3]' },
   { to: '/drive', label: 'Study Drive', icon: FolderOpen, color: 'text-[#0284c7] dark:text-[#38bdf8]' },
-  { to: '/shop', label: 'Frogy Shop', icon: ShoppingBag, color: 'text-[#7C5CBF] dark:text-[#c4b5fd]' },
-  { to: '/leaderboard', label: 'Leaderboard', icon: Trophy, color: 'text-[#d97706] dark:text-[#fbbf24]' },
+  { to: '/shop', label: 'Frogy Shop', shortLabel: 'Shop', icon: ShoppingBag, color: 'text-[#7C5CBF] dark:text-[#c4b5fd]' },
+  { to: '/leaderboard', label: 'Leaderboard', shortLabel: 'Ranking', icon: Trophy, color: 'text-[#d97706] dark:text-[#fbbf24]' },
+  { to: '/integrations/lms', label: 'LMS Kampus', shortLabel: 'LMS', icon: GraduationCap, color: 'text-[#0284c7] dark:text-[#64ffda]' },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -84,7 +86,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
           {/* Zone 2: Tablet (md+) & Desktop Navigation */}
           <nav className="hidden md:flex items-center gap-0.5 lg:gap-1 min-w-0" aria-label="Navigasi Utama">
-            {NAV_ITEMS.map(({ to, label, icon: Icon, color }) => (
+            {NAV_ITEMS.map(({ to, label, shortLabel, icon: Icon, color }) => (
               <NavLink
                 key={to}
                 to={to}
@@ -99,7 +101,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 {({ isActive }) => (
                   <>
                     <Icon className={`hidden xl:inline w-4 h-4 shrink-0 ${isActive ? color : ''}`} />
-                    <span>{label}</span>
+                    <span className="xl:hidden">{shortLabel || label}</span>
+                    <span className="hidden xl:inline">{label}</span>
                   </>
                 )}
               </NavLink>
