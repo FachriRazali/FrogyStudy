@@ -114,7 +114,7 @@ export const SHOP_CATALOG: ShopCatalogItem[] = [
     id: 'shop_mascot_frogy',
     slug: 'frogy',
     name: 'Frogy Si Katak',
-    description: 'Maskot katak ikonik FrogyStudy yang ceria menemani belajarmu setiap hari.',
+    description: 'Maskot katak ikonik Animal Study yang ceria menemani belajarmu setiap hari.',
     category: 'Mascot',
     price: 0,
     imageUrl: 'svg:mascot-frogy',

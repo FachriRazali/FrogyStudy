@@ -141,7 +141,7 @@ export async function checkAndNotifyUpcomingDeadlines(
         const hrs = Math.max(1, Math.round(diffHours));
         const ok = await showPwaNotification(
           lang === 'en' ? `Due in ${hrs}h: ${item.title}` : `Tenggat ${hrs} jam lagi: ${item.title}`,
-          `${item.courseShortname} · FrogyStudy Deadline Reminder`,
+          `${item.courseShortname} · Animal Study Reminder`,
           tag
         );
         if (ok) {
@@ -155,7 +155,7 @@ export async function checkAndNotifyUpcomingDeadlines(
         const hrs = Math.round(diffHours);
         const ok = await showPwaNotification(
           lang === 'en' ? `Due tomorrow (${hrs}h): ${item.title}` : `Besok tenggat (${hrs} jam): ${item.title}`,
-          `${item.courseShortname} · FrogyStudy Deadline Reminder`,
+          `${item.courseShortname} · Animal Study Reminder`,
           tag
         );
         if (ok) {

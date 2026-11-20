@@ -22,6 +22,7 @@ import {
   Zap,
   Heart,
 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { useLofiAudio } from '../context/AudioContext';
@@ -85,17 +86,19 @@ function getHpStateLabel(
 export function ArenaPage() {
   const { user, firebaseUser, files, language, awardArenaReward, showToast, triggerCelebration } =
     useApp();
+  const [searchParams] = useSearchParams();
+  const initialUrlTopic = searchParams.get('topic')?.trim() || '';
   const { sfxMuted: muted, toggleSfxMuted } = useLofiAudio();
   const copy = APP_COPY[language].arena;
 
   // Primary Arena State
-  const [activeTab, setActiveTab] = useState<ArenaTab>('flashcards');
+  const [activeTab, setActiveTab] = useState<ArenaTab>(initialUrlTopic ? 'quiz' : 'flashcards');
 
   // Source / Generator Controls
-  const [sourceMode, setSourceMode] = useState<SourceMode>('starter');
+  const [sourceMode, setSourceMode] = useState<SourceMode>(initialUrlTopic ? 'topic' : 'starter');
   const [starterPackId, setStarterPackId] = useState<string>(ARENA_STARTER_PACKS[0].id);
   const [selectedFileId, setSelectedFileId] = useState<string>('');
-  const [customTopic, setCustomTopic] = useState<string>('');
+  const [customTopic, setCustomTopic] = useState<string>(initialUrlTopic);
   const [generating, setGenerating] = useState(false);
   const [generatingStage, setGeneratingStage] = useState<string>(copy.generatingStage);
   const [extractedPreviewLabel, setExtractedPreviewLabel] = useState<string>('');

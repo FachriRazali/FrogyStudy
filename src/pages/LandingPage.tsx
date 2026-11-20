@@ -42,7 +42,7 @@ export function LandingPage() {
           >
             <FrogyLogo size="md" />
             <span className="font-display text-lg font-bold tracking-tight text-[#0a192f] dark:text-[#e6f1ff]">
-              Frogy<span className="text-[#FF4081] dark:text-[#64ffda]">Study</span>
+              Animal<span className="text-[#FF4081] dark:text-[#64ffda]">Study</span>
             </span>
           </Link>
 
@@ -149,7 +149,7 @@ export function LandingPage() {
                 <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl bg-[#edf4fc] dark:bg-[#0a192f]">
                   <img
                     src={heroStudyImg}
-                    alt="Frogy studying happily at a lilypad desk with notebook and matcha"
+                    alt="Animal Study mascot studying happily at a desk with notebook and matcha"
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -163,8 +163,8 @@ export function LandingPage() {
                     />
                     <span className="font-semibold text-[#0a192f] dark:text-[#e6f1ff] truncate">
                       {language === 'id'
-                        ? 'Split-Screen + Focus Town + Boss RPG'
-                        : 'Split-Screen + Focus Town + Boss RPG'}
+                        ? 'Baca & Catat · Ruang Fokus · Latihan Kuis'
+                        : 'Read & Notes · Focus Room · Quiz Practice'}
                     </span>
                   </div>
                   <span className="font-mono font-bold text-[#0f766e] dark:text-[#64ffda] shrink-0">
@@ -299,7 +299,7 @@ export function LandingPage() {
                     <div className="aspect-video w-full overflow-hidden">
                       <img
                         src={bossPreviewImg}
-                        alt="Frogy fighting the procrastination boss using MCQ study cards"
+                        alt="Animal Study mascot practicing randomized quiz cards"
                         className="w-full h-full object-cover"
                       />
                     </div>
@@ -308,7 +308,7 @@ export function LandingPage() {
                   <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-gradient-to-br from-[#e0f2fe] via-[#f0fdf4] to-[#fff1f2] dark:from-[#0a192f] dark:via-[#112240] dark:to-[#1d2e4d] p-5 sm:p-6 space-y-4">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-[#0f766e] dark:text-[#64ffda]">
-                        Focus Town · Taman Sakura
+                        {language === 'id' ? 'Ruang Fokus · Taman Sakura' : 'Focus Room · Sakura Park'}
                       </span>
                       <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-[#ea580c] dark:text-[#fb923c]">
                         <Flame className="w-3.5 h-3.5" />
@@ -366,7 +366,7 @@ export function LandingPage() {
                       </div>
                       <div className="rounded-xl border border-[#64ffda]/50 bg-white dark:bg-[#172a45] p-4 space-y-2">
                         <p className="text-[11px] font-bold text-[#FF4081]">
-                          Frogy Study Buddy · Right Panel
+                          {language === 'id' ? 'Asisten Belajar · Panel Kanan' : 'Study Buddy · Right Panel'}
                         </p>
                         <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] leading-relaxed">
                           {language === 'id'
@@ -533,7 +533,7 @@ export function LandingPage() {
           <div className="flex items-center gap-2.5">
             <FrogyLogo size="sm" />
             <span className="font-display font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              FrogyStudy
+              Animal Study
             </span>
             <span>·</span>
             <span>{t.footerTagline}</span>

@@ -25,6 +25,7 @@ import {
   Users,
   BarChart3,
   CalendarClock,
+  GraduationCap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
@@ -49,6 +50,13 @@ function getPrimaryNavItems(lang: 'id' | 'en') {
       color: 'text-[#0f766e] dark:text-[#64ffda]',
     },
     {
+      to: '/drive',
+      label: n.driveFull,
+      navLabel: n.drive,
+      icon: FolderOpen,
+      color: 'text-[#0284c7] dark:text-[#38bdf8]',
+    },
+    {
       to: '/lobby',
       label: n.lobby,
       navLabel: n.lobby,
@@ -56,11 +64,11 @@ function getPrimaryNavItems(lang: 'id' | 'en') {
       color: 'text-[#FF4081] dark:text-[#FF8AB3]',
     },
     {
-      to: '/drive',
-      label: n.driveFull,
-      navLabel: n.drive,
-      icon: FolderOpen,
-      color: 'text-[#0284c7] dark:text-[#38bdf8]',
+      to: '/integrations/lms',
+      label: n.lmsFull,
+      navLabel: n.lms,
+      icon: GraduationCap,
+      color: 'text-[#0284c7] dark:text-[#64ffda]',
     },
   ];
 }
@@ -146,10 +154,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     location.pathname.startsWith('/calendar') ||
     location.pathname.startsWith('/leaderboard');
 
-  const isSettingsActive =
-    location.pathname.startsWith('/settings') ||
-    location.pathname.startsWith('/integrations/lms') ||
-    location.pathname.startsWith('/spectrum');
+  const isSettingsActive = location.pathname.startsWith('/settings');
 
   useEffect(() => {
     setPlayDropdownOpen(false);
@@ -260,7 +265,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             >
               <FrogyLogo size="md" />
               <span className="font-display text-base sm:text-lg font-bold tracking-tight text-[#0a192f] dark:text-[#e6f1ff]">
-                Frogy<span className="text-[#FF4081] dark:text-[#64ffda]">Study</span>
+                Animal<span className="text-[#FF4081] dark:text-[#64ffda]">Study</span>
               </span>
             </NavLink>
           </div>
@@ -275,24 +280,32 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 key={to}
                 to={to}
                 title={label}
-                className={({ isActive }) =>
-                  `h-9 inline-flex items-center gap-1.5 px-3 xl:px-3.5 rounded-xl text-[13px] font-medium transition-all whitespace-nowrap shrink-0 ${
-                    isActive
+                className={({ isActive }) => {
+                  const active =
+                    isActive ||
+                    (to === '/integrations/lms' && location.pathname.startsWith('/spectrum'));
+                  return `h-9 inline-flex items-center gap-1.5 px-2.5 xl:px-3.5 rounded-xl text-[13px] font-medium transition-all whitespace-nowrap shrink-0 ${
+                    active
                       ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] font-semibold shadow-xs'
                       : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff] hover:bg-white/45 dark:hover:bg-[#172a45]/50'
-                  }`
-                }
+                  }`;
+                }}
               >
-                {({ isActive }) => (
-                  <>
-                    <Icon
-                      className={`hidden xl:inline w-3.5 h-3.5 shrink-0 ${
-                        isActive ? color : 'opacity-75'
-                      }`}
-                    />
-                    <span>{navLabel}</span>
-                  </>
-                )}
+                {({ isActive }) => {
+                  const active =
+                    isActive ||
+                    (to === '/integrations/lms' && location.pathname.startsWith('/spectrum'));
+                  return (
+                    <>
+                      <Icon
+                        className={`hidden xl:inline w-3.5 h-3.5 shrink-0 ${
+                          active ? color : 'opacity-75'
+                        }`}
+                      />
+                      <span>{navLabel}</span>
+                    </>
+                  );
+                }}
               </NavLink>
             ))}
 
@@ -353,12 +366,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
               </AnimatePresence>
             </div>
 
-            {/* Settings (includes LMS Integration) */}
+            {/* Settings */}
             <NavLink
               to="/settings"
               title={copy.settingsFull}
               className={() =>
-                `h-9 inline-flex items-center gap-1.5 px-3 xl:px-3.5 rounded-xl text-[13px] font-medium transition-all whitespace-nowrap shrink-0 ${
+                `h-9 inline-flex items-center gap-1.5 px-2.5 xl:px-3.5 rounded-xl text-[13px] font-medium transition-all whitespace-nowrap shrink-0 ${
                   isSettingsActive
                     ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] font-semibold shadow-xs'
                     : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff] hover:bg-white/45 dark:hover:bg-[#172a45]/50'
@@ -376,10 +389,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
           {/* Zone 3: Uniform Height Utility Controls + Single Primary CTA */}
           <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden md:inline-flex">
-              <PWAInstallButton variant="compact" />
-            </div>
-
             <button
               type="button"
               onClick={() => setMissionDrawerOpen(true)}
@@ -476,7 +485,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <div className="flex items-center gap-2.5">
                   <FrogyLogo size="sm" />
                   <span className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                    Frogy<span className="text-[#FF4081] dark:text-[#64ffda]">Study</span>
+                    Animal<span className="text-[#FF4081] dark:text-[#64ffda]">Study</span>
                   </span>
                 </div>
                 <button

@@ -30,17 +30,13 @@
   }
 }
 
-/* Crisp Deep Navy Slate study canvas (plus clean Soft White light mode option) */
+/* Calm, high-legibility study canvas (Soft Neutral light mode / Deep Navy dark mode) */
 .pond-canvas-bg {
-  background-color: #e6f1ff;
-  background-image: radial-gradient(rgba(23, 42, 69, 0.14) 1px, transparent 1px);
-  background-size: 22px 22px;
+  background-color: #f3f7fd;
 }
 
 .dark .pond-canvas-bg {
   background-color: #0a192f;
-  background-image: radial-gradient(rgba(230, 241, 255, 0.08) 1px, transparent 1px);
-  background-size: 22px 22px;
 }
 
 /* Custom subtle scrollbars */

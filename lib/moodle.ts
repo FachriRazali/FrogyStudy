@@ -52,6 +52,9 @@ export interface NormalizedAssignment {
   description: string;
   dueDate: string | null;
   courseUrl: string;
+  submissionStatus?: string;
+  gradingStatus?: string;
+  isSubmitted?: boolean;
 }
 
 export interface NormalizedAnnouncement {
@@ -73,6 +76,7 @@ export interface NormalizedModuleFile {
 
 export interface NormalizedCourseModule {
   id: number;
+  instance?: number;
   name: string;
   modname: string;
   modplural?: string;
@@ -86,6 +90,90 @@ export interface NormalizedCourseSection {
   name: string;
   summary: string;
   modules: NormalizedCourseModule[];
+}
+
+export interface NormalizedAssignmentSubmission {
+  assignId: number;
+  status: string;
+  gradingStatus: string;
+  canSubmit: boolean;
+  canEdit: boolean;
+  grade: string | null;
+  feedbackHtml: string;
+  onlineText: string;
+  submittedFiles: NormalizedModuleFile[];
+  timemodified: string | null;
+}
+
+export interface NormalizedAttendanceStatusOption {
+  id: number;
+  acronym: string;
+  description: string;
+}
+
+export interface NormalizedAttendanceSession {
+  sessionId: number;
+  attendanceId: number;
+  courseId: number;
+  courseShortname: string;
+  courseFullname: string;
+  sessionDate: string;
+  durationMinutes: number;
+  description: string;
+  statusLabel: string | null;
+  statusAcronym: string | null;
+  canTakeAttendance: boolean;
+  hasPassword: boolean;
+  statuses: NormalizedAttendanceStatusOption[];
+  url: string;
+}
+
+export interface NormalizedAttendanceActivity {
+  cmid: number;
+  instanceId: number;
+  name: string;
+  courseId: number;
+  courseShortname: string;
+  courseFullname: string;
+  url: string;
+}
+
+export interface NormalizedGradeItem {
+  id: number;
+  courseId: number;
+  courseShortname: string;
+  courseFullname: string;
+  itemName: string;
+  itemModule: string;
+  gradeFormatted: string;
+  percentageFormatted: string;
+  gradeMax: number | null;
+  feedback: string;
+}
+
+export interface NormalizedQuiz {
+  id: number;
+  cmid: number;
+  courseId: number;
+  courseShortname: string;
+  courseFullname: string;
+  name: string;
+  intro: string;
+  timeOpen: string | null;
+  timeClose: string | null;
+  timeLimitMinutes: number;
+  attemptsAllowed: number;
+  url: string;
+}
+
+export interface NormalizedForumPost {
+  id: number;
+  parentId: number;
+  subject: string;
+  message: string;
+  author: string;
+  createdAt: string;
+  canReply: boolean;
 }
 
 const REQUEST_TIMEOUT_MS = 15000;
@@ -685,7 +773,8 @@ export async function getMoodleUserCourses(
 export async function getMoodleAssignments(
   baseUrl: string,
   token: string,
-  courseIds: number[]
+  courseIds: number[],
+  moodleUserId?: number
 ): Promise<NormalizedAssignment[]> {
   const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
   const results: NormalizedAssignment[] = [];
@@ -766,6 +855,42 @@ export async function getMoodleAssignments(
       }
     } catch (err) {
       if (err instanceof MoodleTokenExpiredError) throw err;
+    }
+  }
+
+  // Enrich with real Moodle submission status so already-submitted tasks are never marked Overdue
+  if (moodleUserId && results.length > 0) {
+    const toCheck = results.slice(0, 30);
+    const chunkSize = 6;
+    for (let i = 0; i < toCheck.length; i += chunkSize) {
+      const batch = toCheck.slice(i, i + chunkSize);
+      await Promise.all(
+        batch.map(async (item) => {
+          try {
+            const subData = await callMoodleRest<any>(
+              normalizedBase,
+              token,
+              'mod_assign_get_submission_status',
+              { assignid: item.moodleAssignId, userid: moodleUserId }
+            );
+            const attempt = subData?.lastattempt;
+            const submission = attempt?.submission;
+            const rawStatus = String(submission?.status || 'new').toLowerCase();
+            const rawGrading = String(attempt?.gradingstatus || 'notgraded').toLowerCase();
+            const hasGrade = Boolean(subData?.feedback?.gradefordisplay);
+            const isSubmitted =
+              rawStatus === 'submitted' || rawGrading === 'graded' || hasGrade;
+
+            item.submissionStatus =
+              rawGrading === 'graded' || hasGrade ? 'graded' : rawStatus;
+            item.gradingStatus = rawGrading;
+            item.isSubmitted = isSubmitted;
+          } catch (err) {
+            if (err instanceof MoodleTokenExpiredError) throw err;
+            // Ignore single-assignment permission/non-assign ID errors gracefully
+          }
+        })
+      );
     }
   }
 
@@ -865,6 +990,7 @@ export async function getMoodleCourseContents(
         .filter((m: any) => m.visible !== 0)
         .map((m: any) => ({
           id: Number(m.id),
+          instance: m.instance ? Number(m.instance) : undefined,
           name: String(m.name || 'Materi'),
           modname: String(m.modname || 'resource'),
           modplural: m.modplural ? String(m.modplural) : undefined,
@@ -882,4 +1008,748 @@ export async function getMoodleCourseContents(
         })),
     }))
     .filter((s) => s.modules.length > 0 || s.summary.trim().length > 0);
+}
+
+export async function getMoodleAssignmentSubmission(
+  baseUrl: string,
+  token: string,
+  assignId: number,
+  moodleUserId: number
+): Promise<NormalizedAssignmentSubmission> {
+  const data = await callMoodleRest<any>(
+    baseUrl,
+    token,
+    'mod_assign_get_submission_status',
+    { assignid: assignId, userid: moodleUserId }
+  );
+
+  const attempt = data?.lastattempt;
+  const submission = attempt?.submission;
+  const plugins: any[] = Array.isArray(submission?.plugins) ? submission.plugins : [];
+
+  let onlineText = '';
+  const submittedFiles: NormalizedModuleFile[] = [];
+
+  for (const p of plugins) {
+    if (p.type === 'onlinetext') {
+      const editorField = (p.editorfields || []).find((f: any) => f.name === 'onlinetext');
+      if (editorField?.text) {
+        onlineText = stripHtmlToPlainText(String(editorField.text), 4000);
+      }
+    }
+    if (p.type === 'file') {
+      for (const area of p.fileareas || []) {
+        for (const f of area.files || []) {
+          if (!f.fileurl) continue;
+          submittedFiles.push({
+            filename: String(f.filename || 'file'),
+            fileurl: String(f.fileurl),
+            filesize: Number(f.filesize || 0),
+            mimetype: String(f.mimetype || 'application/octet-stream'),
+            timemodified: Number(f.timemodified || 0),
+          });
+        }
+      }
+    }
+  }
+
+  let feedbackHtml = '';
+  const feedbackPlugins: any[] = Array.isArray(data?.feedback?.plugins) ? data.feedback.plugins : [];
+  for (const fp of feedbackPlugins) {
+    if (fp.type === 'comments') {
+      const editor = (fp.editorfields || [])[0];
+      if (editor?.text) {
+        feedbackHtml = String(editor.text);
+      }
+    }
+  }
+
+  return {
+    assignId,
+    status: String(submission?.status || 'new'),
+    gradingStatus: String(attempt?.gradingstatus || 'notgraded'),
+    canSubmit: Boolean(attempt?.cansubmit ?? true),
+    canEdit: Boolean(attempt?.canedit ?? true),
+    grade: data?.feedback?.gradefordisplay
+      ? stripHtmlToPlainText(String(data.feedback.gradefordisplay), 120)
+      : null,
+    feedbackHtml,
+    onlineText,
+    submittedFiles,
+    timemodified:
+      submission?.timemodified && Number(submission.timemodified) > 0
+        ? new Date(Number(submission.timemodified) * 1000).toISOString()
+        : null,
+  };
+}
+
+export async function uploadMoodleDraftFile(
+  baseUrl: string,
+  token: string,
+  fileName: string,
+  fileBuffer: Buffer,
+  mimeType: string
+): Promise<number> {
+  const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
+  const uploadUrl = new URL(`${normalizedBase}/webservice/upload.php`);
+  uploadUrl.searchParams.set('token', token.trim());
+  uploadUrl.searchParams.set('itemid', '0');
+
+  const formData = new FormData();
+  const blob = new Blob([new Uint8Array(fileBuffer)], {
+    type: mimeType || 'application/octet-stream',
+  });
+  formData.append('file_1', blob, fileName);
+
+  const res = await fetchWithTimeout(uploadUrl.toString(), {
+    method: 'POST',
+    body: formData,
+  });
+
+  let data: any = null;
+  try {
+    data = await res.json();
+  } catch {
+    throw new MoodleApiError('Gagal mengunggah berkas ke server Moodle.', { statusCode: 502 });
+  }
+
+  if (data?.error || data?.exception) {
+    throw new MoodleApiError(
+      data?.error || data?.message || 'Moodle menolak berkas yang diunggah.',
+      { statusCode: 400 }
+    );
+  }
+
+  const first = Array.isArray(data) ? data[0] : data;
+  const itemId = Number(first?.itemid || 0);
+  if (!itemId) {
+    throw new MoodleApiError('Moodle tidak mengembalikan ID draft berkas.', { statusCode: 502 });
+  }
+  return itemId;
+}
+
+export async function submitMoodleAssignment(input: {
+  baseUrl: string;
+  token: string;
+  assignId: number;
+  moodleUserId: number;
+  onlineText?: string;
+  fileName?: string;
+  fileBuffer?: Buffer;
+  fileMime?: string;
+  finalize?: boolean;
+}): Promise<{
+  submitted: boolean;
+  finalized: boolean;
+  submission: NormalizedAssignmentSubmission;
+}> {
+  const plugindata: Record<string, unknown> = {};
+
+  if (typeof input.onlineText === 'string' && input.onlineText.trim().length > 0) {
+    const htmlBody = input.onlineText
+      .trim()
+      .split(/\n{2,}/)
+      .map((p) => `<p>${p.replace(/\n/g, '<br />')}</p>`)
+      .join('');
+    plugindata.onlinetext_editor = {
+      text: htmlBody,
+      format: 1,
+      itemid: 0,
+    };
+  }
+
+  if (input.fileBuffer && input.fileName) {
+    const draftItemId = await uploadMoodleDraftFile(
+      input.baseUrl,
+      input.token,
+      input.fileName,
+      input.fileBuffer,
+      input.fileMime || 'application/octet-stream'
+    );
+    plugindata.files_filemanager = draftItemId;
+  }
+
+  if (Object.keys(plugindata).length === 0) {
+    throw new MoodleApiError('Isi teks jawaban atau lampirkan file sebelum mengirim tugas.', {
+      statusCode: 400,
+    });
+  }
+
+  await callMoodleRest<any>(input.baseUrl, input.token, 'mod_assign_save_submission', {
+    assignmentid: input.assignId,
+    plugindata,
+  });
+
+  if (input.finalize) {
+    try {
+      await callMoodleRest<any>(input.baseUrl, input.token, 'mod_assign_submit_for_grading', {
+        assignmentid: input.assignId,
+        acceptsubmissionstatement: 1,
+      });
+    } catch {
+      // Some courses disable submit statement or auto-submit on save; save already succeeded
+    }
+  }
+
+  const submission = await getMoodleAssignmentSubmission(
+    input.baseUrl,
+    input.token,
+    input.assignId,
+    input.moodleUserId
+  );
+
+  return {
+    submitted: true,
+    finalized: Boolean(input.finalize),
+    submission,
+  };
+}
+
+export async function getMoodleAttendanceOverview(
+  baseUrl: string,
+  token: string,
+  moodleUserId: number,
+  courses: NormalizedCourse[]
+): Promise<{
+  wsSupported: boolean;
+  sessions: NormalizedAttendanceSession[];
+  activities: NormalizedAttendanceActivity[];
+}> {
+  const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
+  const courseMap = new Map(courses.map((c) => [c.moodleCourseId, c]));
+  const sessions: NormalizedAttendanceSession[] = [];
+  const activities: NormalizedAttendanceActivity[] = [];
+  const seenSessionIds = new Set<number>();
+  const seenActivityIds = new Set<number>();
+  let wsSupported = false;
+
+  // 1. Try mod_attendance_get_courses_with_today_sessions
+  try {
+    const todayCourses = await callMoodleRest<any[]>(
+      normalizedBase,
+      token,
+      'mod_attendance_get_courses_with_today_sessions',
+      { userid: moodleUserId }
+    );
+    if (Array.isArray(todayCourses)) {
+      wsSupported = true;
+      for (const courseEntry of todayCourses) {
+        const cid = Number(courseEntry.id || courseEntry.courseid || 0);
+        const courseMeta = courseMap.get(cid);
+        const attInstances = Array.isArray(courseEntry.attendance_instances)
+          ? courseEntry.attendance_instances
+          : [];
+        for (const att of attInstances) {
+          const attId = Number(att.id || 0);
+          const cmid = Number(att.cmid || 0);
+          if (attId && !seenActivityIds.has(attId)) {
+            seenActivityIds.add(attId);
+            activities.push({
+              cmid,
+              instanceId: attId,
+              name: String(att.name || 'Presensi'),
+              courseId: cid,
+              courseShortname: courseMeta?.shortname || String(courseEntry.shortname || `COURSE-${cid}`),
+              courseFullname: courseMeta?.fullname || String(courseEntry.fullname || ''),
+              url: cmid
+                ? `${normalizedBase}/mod/attendance/view.php?id=${cmid}`
+                : `${normalizedBase}/course/view.php?id=${cid}`,
+            });
+          }
+
+          const rawSessions = Array.isArray(att.today_sessions) ? att.today_sessions : [];
+          for (const s of rawSessions) {
+            const sid = Number(s.id || 0);
+            if (!sid || seenSessionIds.has(sid)) continue;
+            seenSessionIds.add(sid);
+            const statuses: NormalizedAttendanceStatusOption[] = Array.isArray(s.statuses)
+              ? s.statuses.map((st: any) => ({
+                  id: Number(st.id),
+                  acronym: String(st.acronym || 'H'),
+                  description: String(st.description || 'Hadir'),
+                }))
+              : [];
+            sessions.push({
+              sessionId: sid,
+              attendanceId: attId,
+              courseId: cid,
+              courseShortname: courseMeta?.shortname || `COURSE-${cid}`,
+              courseFullname: courseMeta?.fullname || '',
+              sessionDate: s.sessdate ? new Date(Number(s.sessdate) * 1000).toISOString() : new Date().toISOString(),
+              durationMinutes: Math.round(Number(s.duration || 3600) / 60),
+              description: stripHtmlToPlainText(String(s.description || ''), 300),
+              statusLabel: s.statusid
+                ? statuses.find((x) => x.id === Number(s.statusid))?.description || 'Tercatat'
+                : null,
+              statusAcronym: s.statusid
+                ? statuses.find((x) => x.id === Number(s.statusid))?.acronym || null
+                : null,
+              canTakeAttendance: !s.statusid,
+              hasPassword: Boolean(s.studentpassword || s.studentscanmark),
+              statuses,
+              url: cmid
+                ? `${normalizedBase}/mod/attendance/view.php?id=${cmid}`
+                : `${normalizedBase}/course/view.php?id=${cid}`,
+            });
+          }
+        }
+      }
+    }
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+  }
+
+  // 2. Scan course contents across up to 16 courses to find any mod_attendance modules
+  await Promise.all(
+    courses.slice(0, 16).map(async (course) => {
+      try {
+        const sections = await getMoodleCourseContents(normalizedBase, token, course.moodleCourseId);
+        for (const sec of sections) {
+          for (const mod of sec.modules) {
+            if (mod.modname !== 'attendance') continue;
+            const instanceId = Number(mod.instance || mod.id);
+            if (!seenActivityIds.has(instanceId)) {
+              seenActivityIds.add(instanceId);
+              activities.push({
+                cmid: mod.id,
+                instanceId,
+                name: mod.name,
+                courseId: course.moodleCourseId,
+                courseShortname: course.shortname,
+                courseFullname: course.fullname,
+                url: mod.url || `${normalizedBase}/mod/attendance/view.php?id=${mod.id}`,
+              });
+            }
+            if (mod.instance) {
+              try {
+                const rawSessions = await callMoodleRest<any[]>(
+                  normalizedBase,
+                  token,
+                  'mod_attendance_get_sessions',
+                  { attendanceid: mod.instance }
+                );
+                if (Array.isArray(rawSessions)) {
+                  wsSupported = true;
+                  for (const s of rawSessions.slice(0, 15)) {
+                    const sid = Number(s.id || 0);
+                    if (!sid || seenSessionIds.has(sid)) continue;
+                    seenSessionIds.add(sid);
+                    const statuses: NormalizedAttendanceStatusOption[] = Array.isArray(s.statuses)
+                      ? s.statuses.map((st: any) => ({
+                          id: Number(st.id),
+                          acronym: String(st.acronym || 'H'),
+                          description: String(st.description || 'Hadir'),
+                        }))
+                      : [];
+                    const logMatch = Array.isArray(s.attendance_log)
+                      ? s.attendance_log.find((l: any) => Number(l.studentid) === moodleUserId)
+                      : null;
+                    const matchedStatus = logMatch
+                      ? statuses.find((x) => x.id === Number(logMatch.statusid))
+                      : undefined;
+                    sessions.push({
+                      sessionId: sid,
+                      attendanceId: Number(mod.instance),
+                      courseId: course.moodleCourseId,
+                      courseShortname: course.shortname,
+                      courseFullname: course.fullname,
+                      sessionDate: s.sessdate
+                        ? new Date(Number(s.sessdate) * 1000).toISOString()
+                        : new Date().toISOString(),
+                      durationMinutes: Math.round(Number(s.duration || 3600) / 60),
+                      description: stripHtmlToPlainText(String(s.description || mod.name), 300),
+                      statusLabel: matchedStatus?.description || null,
+                      statusAcronym: matchedStatus?.acronym || null,
+                      canTakeAttendance:
+                        (Boolean(s.studentscanmark) || Boolean(s.autoassignstatus)) && !matchedStatus,
+                      hasPassword: Boolean(s.studentpassword),
+                      statuses,
+                      url: mod.url || `${normalizedBase}/mod/attendance/view.php?id=${mod.id}`,
+                    });
+                  }
+                }
+              } catch (innerErr) {
+                if (innerErr instanceof MoodleTokenExpiredError) throw innerErr;
+              }
+            }
+          }
+        }
+      } catch (err) {
+        if (err instanceof MoodleTokenExpiredError) throw err;
+      }
+    })
+  );
+
+  // Put open self-check-in sessions first, then newest date
+  sessions.sort((a, b) => {
+    if (a.canTakeAttendance !== b.canTakeAttendance) {
+      return a.canTakeAttendance ? -1 : 1;
+    }
+    return b.sessionDate.localeCompare(a.sessionDate);
+  });
+  return { wsSupported, sessions, activities };
+}
+
+export async function submitMoodleAttendance(input: {
+  baseUrl: string;
+  token: string;
+  moodleUserId: number;
+  sessionId: number;
+  statusId: number;
+  password?: string;
+}) {
+  const params: Record<string, unknown> = {
+    sessionid: input.sessionId,
+    studentid: input.moodleUserId,
+    statusid: input.statusId,
+    takenbyid: input.moodleUserId,
+  };
+  if (input.password?.trim()) {
+    params.password = input.password.trim();
+  }
+  await callMoodleRest<any>(input.baseUrl, input.token, 'mod_attendance_update_user_status', params);
+  return { ok: true, sessionId: input.sessionId, statusId: input.statusId };
+}
+
+export function parseAttendanceCodeInput(rawInput?: string): {
+  sessid?: number;
+  qrpass?: string;
+  rawPassword?: string;
+} {
+  const trimmed = (rawInput || '').trim();
+  if (!trimmed) return {};
+  try {
+    if (/^https?:\/\//i.test(trimmed) || trimmed.includes('qrpass=') || trimmed.includes('sessid=')) {
+      const urlObj = /^https?:\/\//i.test(trimmed)
+        ? new URL(trimmed)
+        : new URL(`https://dummy.local/att?${trimmed.replace(/^\?/, '')}`);
+      const sessStr = urlObj.searchParams.get('sessid');
+      const qrStr = urlObj.searchParams.get('qrpass') || urlObj.searchParams.get('password');
+      return {
+        sessid: sessStr ? Number(sessStr) : undefined,
+        qrpass: qrStr ? qrStr.trim() : undefined,
+        rawPassword: qrStr ? qrStr.trim() : undefined,
+      };
+    }
+  } catch {
+    // Fallback to raw string password
+  }
+  return { rawPassword: trimmed };
+}
+
+export interface AutoCheckInSessionResult {
+  sessionId: number;
+  courseId: number;
+  courseShortname: string;
+  courseFullname: string;
+  statusLabel: string | null;
+  statusAcronym: string | null;
+  outcome: 'submitted' | 'needs_password' | 'blocked_by_campus' | 'failed';
+  message?: string;
+  url: string;
+}
+
+export async function autoCheckInMoodleAttendance(input: {
+  baseUrl: string;
+  token: string;
+  moodleUserId: number;
+  courses: NormalizedCourse[];
+  preferredAcronyms?: string[];
+  qrOrPassword?: string;
+  passwordMap?: Record<number, string>;
+  coursePasswordMap?: Record<number, string>;
+  courseIds?: number[];
+}): Promise<{
+  wsSupported: boolean;
+  totalOpen: number;
+  submittedCount: number;
+  results: AutoCheckInSessionResult[];
+}> {
+  const overview = await getMoodleAttendanceOverview(
+    input.baseUrl,
+    input.token,
+    input.moodleUserId,
+    input.courses
+  );
+  const parsedCode = parseAttendanceCodeInput(input.qrOrPassword);
+  const preferred = (
+    input.preferredAcronyms?.length
+      ? input.preferredAcronyms
+      : ['H', 'P', 'HADIR', 'PRESENT']
+  ).map((a) => a.toUpperCase());
+
+  const openSessions = overview.sessions.filter((s) => {
+    if (!s.canTakeAttendance) return false;
+    if (Array.isArray(input.courseIds) && input.courseIds.length > 0 && !input.courseIds.includes(s.courseId)) {
+      return false;
+    }
+    if (parsedCode.sessid && s.sessionId !== parsedCode.sessid) {
+      return false;
+    }
+    return true;
+  });
+
+  const results: AutoCheckInSessionResult[] = [];
+  let submittedCount = 0;
+
+  for (const session of openSessions) {
+    if (!session.statuses || session.statuses.length === 0) continue;
+
+    const chosenStatus =
+      session.statuses.find(
+        (st) =>
+          preferred.includes(st.acronym.toUpperCase()) ||
+          preferred.some((p) => st.description.toUpperCase().includes(p))
+      ) || session.statuses[0];
+
+    const sessionPass =
+      input.passwordMap?.[session.sessionId] ||
+      input.coursePasswordMap?.[session.courseId] ||
+      input.passwordMap?.[session.courseId] ||
+      (parsedCode.sessid === session.sessionId ? parsedCode.qrpass : undefined) ||
+      parsedCode.rawPassword;
+
+    if (session.hasPassword && !sessionPass) {
+      results.push({
+        sessionId: session.sessionId,
+        courseId: session.courseId,
+        courseShortname: session.courseShortname,
+        courseFullname: session.courseFullname,
+        statusLabel: chosenStatus.description,
+        statusAcronym: chosenStatus.acronym,
+        outcome: 'needs_password',
+        url: session.url,
+      });
+      continue;
+    }
+
+    try {
+      await submitMoodleAttendance({
+        baseUrl: input.baseUrl,
+        token: input.token,
+        moodleUserId: input.moodleUserId,
+        sessionId: session.sessionId,
+        statusId: chosenStatus.id,
+        password: sessionPass,
+      });
+      submittedCount += 1;
+      results.push({
+        sessionId: session.sessionId,
+        courseId: session.courseId,
+        courseShortname: session.courseShortname,
+        courseFullname: session.courseFullname,
+        statusLabel: chosenStatus.description,
+        statusAcronym: chosenStatus.acronym,
+        outcome: 'submitted',
+        url: session.url,
+      });
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) throw err;
+      const errCode = String(err?.errorcode || '').toLowerCase();
+      const msg = String(err?.message || '');
+      const isAccessDenied =
+        errCode === 'accessexception' ||
+        /access|permission|capability|not allowed/i.test(msg);
+      const isPasswordErr = /password|qr|code|salah|incorrect/i.test(msg);
+
+      results.push({
+        sessionId: session.sessionId,
+        courseId: session.courseId,
+        courseShortname: session.courseShortname,
+        courseFullname: session.courseFullname,
+        statusLabel: chosenStatus.description,
+        statusAcronym: chosenStatus.acronym,
+        outcome: isPasswordErr
+          ? 'needs_password'
+          : isAccessDenied
+            ? 'blocked_by_campus'
+            : 'failed',
+        message: msg,
+        url: session.url,
+      });
+    }
+  }
+
+  return {
+    wsSupported: overview.wsSupported,
+    totalOpen: openSessions.length,
+    submittedCount,
+    results,
+  };
+}
+
+export async function getMoodleGradesOverview(
+  baseUrl: string,
+  token: string,
+  moodleUserId: number,
+  courses: NormalizedCourse[]
+): Promise<NormalizedGradeItem[]> {
+  const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
+  const results: NormalizedGradeItem[] = [];
+
+  await Promise.all(
+    courses.slice(0, 8).map(async (course) => {
+      try {
+        const res = await callMoodleRest<{ usergrades?: Array<{ gradeitems?: any[] }> }>(
+          normalizedBase,
+          token,
+          'gradereport_user_get_grade_items',
+          { courseid: course.moodleCourseId, userid: moodleUserId }
+        );
+        const items = res?.usergrades?.[0]?.gradeitems || [];
+        for (const item of items) {
+          const itemName = String(item.itemname || (item.itemtype === 'course' ? 'Total Mata Kuliah' : '')).trim();
+          if (!itemName) continue;
+          const gradeFormatted = stripHtmlToPlainText(String(item.gradeformatted || '-'), 40) || '-';
+          const percentageFormatted =
+            stripHtmlToPlainText(String(item.percentageformatted || '-'), 24) || '-';
+          results.push({
+            id: Number(item.id || results.length + 1),
+            courseId: course.moodleCourseId,
+            courseShortname: course.shortname,
+            courseFullname: course.fullname,
+            itemName,
+            itemModule: String(item.itemmodule || item.itemtype || 'grade'),
+            gradeFormatted,
+            percentageFormatted,
+            gradeMax: typeof item.grademax === 'number' ? item.grademax : null,
+            feedback: stripHtmlToPlainText(String(item.feedback || ''), 400),
+          });
+        }
+      } catch (err) {
+        if (err instanceof MoodleTokenExpiredError) throw err;
+      }
+    })
+  );
+
+  return results;
+}
+
+export async function getMoodleQuizzesOverview(
+  baseUrl: string,
+  token: string,
+  courses: NormalizedCourse[]
+): Promise<NormalizedQuiz[]> {
+  const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
+  const courseIds = courses.map((c) => c.moodleCourseId);
+  if (courseIds.length === 0) return [];
+  const courseMap = new Map(courses.map((c) => [c.moodleCourseId, c]));
+
+  try {
+    const res = await callMoodleRest<{ quizzes?: any[] }>(
+      normalizedBase,
+      token,
+      'mod_quiz_get_quizzes_by_courses',
+      { courseids: courseIds }
+    );
+    return (res?.quizzes || []).map((q: any) => {
+      const cid = Number(q.course);
+      const c = courseMap.get(cid);
+      const cmid = Number(q.coursemodule || q.id);
+      return {
+        id: Number(q.id),
+        cmid,
+        courseId: cid,
+        courseShortname: c?.shortname || `COURSE-${cid}`,
+        courseFullname: c?.fullname || '',
+        name: String(q.name || 'Kuis LMS'),
+        intro: stripHtmlToPlainText(String(q.intro || ''), 500),
+        timeOpen: q.timeopen && Number(q.timeopen) > 0 ? new Date(Number(q.timeopen) * 1000).toISOString() : null,
+        timeClose: q.timeclose && Number(q.timeclose) > 0 ? new Date(Number(q.timeclose) * 1000).toISOString() : null,
+        timeLimitMinutes: Math.round(Number(q.timelimit || 0) / 60),
+        attemptsAllowed: Number(q.attempts || 0),
+        url: `${normalizedBase}/mod/quiz/view.php?id=${cmid}`,
+      };
+    });
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+    return [];
+  }
+}
+
+export async function getMoodleForumPosts(
+  baseUrl: string,
+  token: string,
+  discussionId: number
+): Promise<NormalizedForumPost[]> {
+  const res = await callMoodleRest<{ posts?: any[] }>(
+    baseUrl,
+    token,
+    'mod_forum_get_discussion_posts',
+    { discussionid: discussionId }
+  );
+  return (res?.posts || []).map((p: any) => ({
+    id: Number(p.id),
+    parentId: Number(p.parentid || 0),
+    subject: String(p.subject || ''),
+    message: String(p.message || ''),
+    author: String(p.author?.fullname || p.userfullname || 'Pengguna LMS'),
+    createdAt: p.timecreated
+      ? new Date(Number(p.timecreated) * 1000).toISOString()
+      : new Date().toISOString(),
+    canReply: Boolean(p.capabilities?.reply ?? true),
+  }));
+}
+
+export async function replyMoodleForumPost(
+  baseUrl: string,
+  token: string,
+  postId: number,
+  subject: string,
+  message: string
+): Promise<{ postId: number }> {
+  const res = await callMoodleRest<{ postid?: number }>(
+    baseUrl,
+    token,
+    'mod_forum_add_discussion_post',
+    {
+      postid: postId,
+      subject: subject.trim() || 'Re: Diskusi',
+      message: `<p>${message.trim().replace(/\n/g, '<br />')}</p>`,
+    }
+  );
+  return { postId: Number(res?.postid || postId) };
+}
+
+export async function getMoodleCourseForums(
+  baseUrl: string,
+  token: string,
+  courseIds: number[]
+): Promise<Array<{ id: number; courseId: number; name: string; type: string }>> {
+  if (courseIds.length === 0) return [];
+  try {
+    const forums = await callMoodleRest<any[]>(baseUrl, token, 'mod_forum_get_forums_by_courses', {
+      courseids: courseIds,
+    });
+    if (!Array.isArray(forums)) return [];
+    return forums.map((f) => ({
+      id: Number(f.id),
+      courseId: Number(f.course),
+      name: String(f.name || 'Forum'),
+      type: String(f.type || 'general'),
+    }));
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+    return [];
+  }
+}
+
+export async function createMoodleForumDiscussion(
+  baseUrl: string,
+  token: string,
+  forumId: number,
+  subject: string,
+  message: string
+): Promise<{ discussionId: number }> {
+  const res = await callMoodleRest<{ discussionid?: number }>(
+    baseUrl,
+    token,
+    'mod_forum_add_discussion',
+    {
+      forumid: forumId,
+      subject: subject.trim(),
+      message: `<p>${message.trim().replace(/\n/g, '<br />')}</p>`,
+    }
+  );
+  return { discussionId: Number(res?.discussionid || 0) };
 }

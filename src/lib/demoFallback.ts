@@ -30,7 +30,7 @@ export function getStaticPreviewData(): {
   const user: UserProfile = {
     id: 'demo_preview',
     name: 'Nadia Putri (Pratinjau)',
-    email: 'demo@frogystudy.app',
+    email: 'demo@animalstudy.app',
     xp: 480,
     coins: 240,
     streakCount: 5,
@@ -211,7 +211,7 @@ export function getStaticPreviewData(): {
     {
       id: 'q_customize_frogy',
       questKey: 'customize_frogy',
-      title: 'Beli atau pasang aksesoris di Frogy Shop',
+      title: 'Beli atau pasang aksesoris di Toko Maskot',
       targetCount: 1,
       currentCount: 0,
       xpReward: 35,
@@ -223,7 +223,7 @@ export function getStaticPreviewData(): {
     {
       id: 'q_focus_sprint',
       questKey: 'focus_sprint',
-      title: 'Tuntaskan 1 Sesi Fokus Belajar bersama Frogy',
+      title: 'Tuntaskan 1 Sesi Fokus Belajar bersama maskot',
       targetCount: 1,
       currentCount: 0,
       xpReward: 55,

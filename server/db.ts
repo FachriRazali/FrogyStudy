@@ -224,6 +224,8 @@ export function initDatabase() {
       due_date TEXT,
       course_url TEXT NOT NULL,
       is_completed INTEGER NOT NULL DEFAULT 0,
+      submission_status TEXT NOT NULL DEFAULT 'new',
+      grading_status TEXT NOT NULL DEFAULT 'notgraded',
       UNIQUE(course_id, moodle_assign_id),
       FOREIGN KEY (course_id) REFERENCES lms_courses(id) ON DELETE CASCADE
     );
@@ -255,6 +257,18 @@ export function initDatabase() {
 
   try {
     db.exec(`ALTER TABLE users ADD COLUMN streak_freezes INTEGER NOT NULL DEFAULT 0`);
+  } catch {
+    // Column already exists
+  }
+
+  try {
+    db.exec(`ALTER TABLE lms_assignments ADD COLUMN submission_status TEXT NOT NULL DEFAULT 'new'`);
+  } catch {
+    // Column already exists
+  }
+
+  try {
+    db.exec(`ALTER TABLE lms_assignments ADD COLUMN grading_status TEXT NOT NULL DEFAULT 'notgraded'`);
   } catch {
     // Column already exists
   }

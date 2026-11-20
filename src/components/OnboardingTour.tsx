@@ -163,7 +163,7 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
             <div className="text-center sm:text-left">
               <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#FF4081] mb-1">
                 <StepIcon className="w-3.5 h-3.5" />
-                <span>Frogy Guide</span>
+                <span>{language === 'id' ? 'Panduan Animal Study' : 'Animal Study Guide'}</span>
               </div>
               <p className="text-xs sm:text-sm font-medium text-[#0a192f] dark:text-[#e6f1ff] leading-relaxed">
                 “{current.frogyLine}”

@@ -236,7 +236,7 @@ export function StudyRoomPage() {
           id: `msg_${Date.now()}`,
           roomId: activeRoom.id,
           userId: user?.id || 'demo',
-          userName: user?.name || 'Frogy',
+          userName: user?.name || (language === 'id' ? 'Pelajar' : 'Scholar'),
           text: nextRunning ? `${t.startSharedBtn} (${activeRoom.focusMinutes}m)` : t.pauseSharedBtn,
           kind: 'timer',
           createdAt: new Date().toISOString(),

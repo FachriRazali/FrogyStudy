@@ -263,7 +263,7 @@ function renderWrappedPngDataUrl(opts: {
 
   ctx.fillStyle = isNavy ? '#64FFDA' : '#FF4081';
   ctx.font = '800 38px Inter, sans-serif';
-  ctx.fillText('frogystudy.app', W / 2, 1745);
+  ctx.fillText('animalstudy.app', W / 2, 1745);
 
   return canvas.toDataURL('image/png');
 }
@@ -306,7 +306,7 @@ export function WeeklyWrappedModal({
     if (!dataUrl) return;
     const a = document.createElement('a');
     a.href = dataUrl;
-    a.download = `frogystudy-weekly-wrapped-${new Date().toISOString().slice(0, 10)}.png`;
+    a.download = `animalstudy-weekly-wrapped-${new Date().toISOString().slice(0, 10)}.png`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -316,8 +316,8 @@ export function WeeklyWrappedModal({
   const handleCopyCaption = async () => {
     const caption =
       language === 'en'
-        ? `My FrogyStudy Weekly Wrapped: ${hoursLabel} focused, ${bestStreak}-day streak, Lv.${user?.level ?? 1} on ${topSubject}! #FrogyStudy #StudyWithMe`
-        : `Weekly Wrapped FrogyStudy minggu ini: ${hoursLabel} fokus, streak ${bestStreak} hari, Lv.${user?.level ?? 1} di ${topSubject}! #FrogyStudy #BelajarBareng`;
+        ? `My Animal Study Weekly Wrapped: ${hoursLabel} focused, ${bestStreak}-day streak, Lv.${user?.level ?? 1} on ${topSubject}! #AnimalStudy #StudyWithMe`
+        : `Weekly Wrapped Animal Study minggu ini: ${hoursLabel} fokus, streak ${bestStreak} hari, Lv.${user?.level ?? 1} di ${topSubject}! #AnimalStudy #BelajarBareng`;
     try {
       await navigator.clipboard.writeText(caption);
       showToast(t.captionCopiedToast, undefined, 'sage');
@@ -348,10 +348,10 @@ export function WeeklyWrappedModal({
       try {
         const res = await fetch(dataUrl);
         const blob = await res.blob();
-        const file = new File([blob], 'frogystudy-weekly-wrapped.png', { type: 'image/png' });
+        const file = new File([blob], 'animalstudy-weekly-wrapped.png', { type: 'image/png' });
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
           await navigator.share({
-            title: 'FrogyStudy Weekly Wrapped',
+            title: 'Animal Study Weekly Wrapped',
             text: `${hoursLabel} · Streak ${bestStreak}d`,
             files: [file],
           });
@@ -522,7 +522,7 @@ export function WeeklyWrappedModal({
                         cardTheme === 'navy' ? 'text-[#64ffda]' : 'text-[#FF4081]'
                       }`}
                     >
-                      frogystudy.app
+                      animalstudy.app
                     </p>
                   </div>
                 </div>

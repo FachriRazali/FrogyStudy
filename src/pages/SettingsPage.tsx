@@ -153,7 +153,7 @@ export function SettingsPage() {
               />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
-                  {user?.name || 'Frogy Scholar'}
+                  {user?.name || (language === 'id' ? 'Pelajar Animal Study' : 'Animal Study Scholar')}
                 </p>
                 <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5 leading-relaxed">
                   {isFirebaseMode && user

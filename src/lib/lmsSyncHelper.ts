@@ -16,6 +16,8 @@ export interface LmsCachedDeadline {
   dueDate: string | null;
   courseUrl?: string;
   isCompleted: boolean;
+  submissionStatus?: string;
+  gradingStatus?: string;
   source: 'lms' | 'custom';
 }
 

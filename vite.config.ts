@@ -15,10 +15,10 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: '/',
-          name: 'FrogyStudy — Gamified Study Workspace',
-          short_name: 'FrogyStudy',
+          name: 'Animal Study — Ruang Belajar Simpel',
+          short_name: 'Animal Study',
           description:
-            'Platform manajemen materi belajar, Focus Town, kuis Active Recall, dan kalender tenggat LMS kampus bersama maskot Frogy.',
+            'Aplikasi belajar simpel untuk membaca materi, mencatat, timer fokus, kuis, dan kalender tugas bersama maskot hewan lucu.',
           theme_color: '#0a192f',
           background_color: '#0a192f',
           display: 'standalone',

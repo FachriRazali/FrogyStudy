@@ -36,13 +36,24 @@ import {
   MoodleTokenExpiredError,
 } from './lib/moodle';
 import {
+  autoCheckInLmsAttendanceForUser,
+  createLmsForumDiscussionForUser,
   disconnectLmsForUser,
+  getLmsAcademicOverviewForUser,
+  getLmsAssignmentSubmissionForUser,
+  getLmsAttendanceForUser,
   getLmsCourseContentsForUser,
+  getLmsForumPostsForUser,
   getLmsStateForUser,
+  replyLmsForumPostForUser,
   resolveAuthorizedLmsFileUrl,
+  restoreLmsConnectionFromToken,
   saveAndSyncLmsConnection,
+  submitLmsAssignmentForUser,
+  submitLmsAttendanceForUser,
   syncLmsForUser,
   toggleLmsAssignmentCompletion,
+  toggleLmsCourseVisibility,
 } from './lib/lms-sync';
 
 initDatabase();
@@ -172,7 +183,7 @@ function computeFrogyStatus(
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   // Serve uploaded files directly from /public/uploads
   app.use('/uploads', express.static(UPLOADS_DIR));
@@ -1464,11 +1475,12 @@ async function startServer() {
 
   app.post('/api/lms/connect/standard', attachLmsUser, async (req: AuthedRequest, res) => {
     try {
-      const { baseUrl, universityName, username, password } = req.body as {
+      const { baseUrl, universityName, username, password, rememberCredentials } = req.body as {
         baseUrl?: string;
         universityName?: string;
         username?: string;
         password?: string;
+        rememberCredentials?: boolean;
       };
 
       if (!baseUrl?.trim() || !username?.trim() || !password) {
@@ -1477,7 +1489,6 @@ async function startServer() {
         });
       }
 
-      // Exchange credentials for token and immediately drop password from scope
       const token = await fetchStandardMoodleToken(baseUrl, username, password);
       const state = await saveAndSyncLmsConnection({
         userId: req.userId!,
@@ -1485,6 +1496,10 @@ async function startServer() {
         universityName,
         authType: 'standard',
         token,
+        autoCreds:
+          rememberCredentials !== false
+            ? { username: username.trim(), password }
+            : undefined,
       });
 
       res.json(state);
@@ -1527,9 +1542,37 @@ async function startServer() {
     }
   });
 
-  app.get('/api/lms/status', attachLmsUser, (req: AuthedRequest, res) => {
+  app.post('/api/lms/restore', attachLmsUser, async (req: AuthedRequest, res) => {
     try {
-      const state = getLmsStateForUser(req.userId!);
+      const headerSess = typeof req.headers['x-lms-session'] === 'string' ? req.headers['x-lms-session'] : '';
+      const bodySess = typeof req.body?.sessionToken === 'string' ? req.body.sessionToken : '';
+      const sessionToken = bodySess.trim() || headerSess.trim();
+      if (!sessionToken) {
+        return res.status(401).json({ error: 'Token sesi LMS tidak ditemukan.', expired: true });
+      }
+      const state = await restoreLmsConnectionFromToken(req.userId!, sessionToken);
+      res.json(state);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({ error: err?.message || 'Gagal memulihkan sesi LMS.' });
+    }
+  });
+
+  app.get('/api/lms/status', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      let state = getLmsStateForUser(req.userId!);
+      const headerSess =
+        typeof req.headers['x-lms-session'] === 'string' ? req.headers['x-lms-session'].trim() : '';
+      if (!state.connected && headerSess) {
+        try {
+          state = await restoreLmsConnectionFromToken(req.userId!, headerSess);
+        } catch {
+          // Return unconnected state if restore token is unusable
+        }
+      }
       res.json(state);
     } catch (err: any) {
       res.status(500).json({
@@ -1570,6 +1613,18 @@ async function startServer() {
     } catch (err: any) {
       res.status(404).json({
         error: err?.message || 'Gagal memperbarui status tugas.',
+      });
+    }
+  });
+
+  app.patch('/api/lms/courses/:id/visibility', attachLmsUser, (req: AuthedRequest, res) => {
+    try {
+      const { isHidden } = req.body as { isHidden?: boolean };
+      const updated = toggleLmsCourseVisibility(req.userId!, req.params.id, Boolean(isHidden));
+      res.json(updated);
+    } catch (err: any) {
+      res.status(404).json({
+        error: err?.message || 'Gagal memperbarui visibilitas mata kuliah.',
       });
     }
   });
@@ -1639,6 +1694,204 @@ async function startServer() {
       res.status(400).json({
         error: err?.message || 'Gagal mengakses berkas LMS secara aman.',
       });
+    }
+  });
+
+  app.get('/api/lms/assignments/:assignId/submission', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const assignId = Number(String(req.params.assignId).replace(/^sassign_/, '').trim());
+      if (!Number.isFinite(assignId) || assignId <= 0) {
+        return res.status(400).json({ error: 'ID tugas LMS tidak valid.' });
+      }
+      const submission = await getLmsAssignmentSubmissionForUser(req.userId!, assignId);
+      res.json({ submission });
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({ error: err?.message || 'Gagal memuat status pengumpulan tugas.' });
+    }
+  });
+
+  app.post('/api/lms/assignments/:assignId/submit', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const assignId = Number(String(req.params.assignId).replace(/^sassign_/, '').trim());
+      if (!Number.isFinite(assignId) || assignId <= 0) {
+        return res.status(400).json({ error: 'ID tugas LMS tidak valid.' });
+      }
+      const { onlineText, fileBase64, fileName, fileMime, finalize } = req.body as {
+        onlineText?: string;
+        fileBase64?: string;
+        fileName?: string;
+        fileMime?: string;
+        finalize?: boolean;
+      };
+      let fileBuffer: Buffer | undefined;
+      if (typeof fileBase64 === 'string' && fileBase64.trim() && fileName?.trim()) {
+        const cleanB64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
+        fileBuffer = Buffer.from(cleanB64, 'base64');
+      }
+      const result = await submitLmsAssignmentForUser(req.userId!, {
+        moodleAssignId: assignId,
+        onlineText,
+        fileName: fileName?.trim(),
+        fileBuffer,
+        fileMime,
+        finalize: Boolean(finalize),
+      });
+      res.json(result);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({
+        error: err?.message || 'Gagal mengirim tugas ke LMS.',
+        wsSupported: err?.errorcode !== 'accessexception',
+      });
+    }
+  });
+
+  app.get('/api/lms/attendance', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const data = await getLmsAttendanceForUser(req.userId!);
+      res.json(data);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({ error: err?.message || 'Gagal memuat jadwal presensi LMS.' });
+    }
+  });
+
+  app.post('/api/lms/attendance/submit', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const { sessionId, statusId, password } = req.body as {
+        sessionId?: number;
+        statusId?: number;
+        password?: string;
+      };
+      if (!sessionId || !statusId) {
+        return res.status(400).json({ error: 'Session ID dan status presensi wajib dipilih.' });
+      }
+      const result = await submitLmsAttendanceForUser(req.userId!, {
+        sessionId: Number(sessionId),
+        statusId: Number(statusId),
+        password,
+      });
+      res.json(result);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({
+        error: err?.message || 'Gagal mencatat presensi ke Moodle.',
+        wsSupported: false,
+      });
+    }
+  });
+
+  app.post('/api/lms/attendance/auto-checkin', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const { preferredAcronyms, qrOrPassword, passwordMap, coursePasswordMap, courseIds } =
+        req.body as {
+          preferredAcronyms?: string[];
+          qrOrPassword?: string;
+          passwordMap?: Record<number, string>;
+          coursePasswordMap?: Record<number, string>;
+          courseIds?: number[];
+        };
+      const result = await autoCheckInLmsAttendanceForUser(req.userId!, {
+        preferredAcronyms,
+        qrOrPassword,
+        passwordMap,
+        coursePasswordMap,
+        courseIds,
+      });
+      res.json(result);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({
+        error: err?.message || 'Gagal menjalankan auto-input presensi.',
+      });
+    }
+  });
+
+  app.get('/api/lms/academic-overview', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const overview = await getLmsAcademicOverviewForUser(req.userId!);
+      res.json(overview);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({ error: err?.message || 'Gagal memuat nilai dan kuis LMS.' });
+    }
+  });
+
+  app.get('/api/lms/forums/:discussionId/posts', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const discussionId = Number(req.params.discussionId);
+      if (!Number.isFinite(discussionId) || discussionId <= 0) {
+        return res.status(400).json({ error: 'ID diskusi forum tidak valid.' });
+      }
+      const posts = await getLmsForumPostsForUser(req.userId!, discussionId);
+      res.json({ posts });
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({ error: err?.message || 'Gagal memuat balasan diskusi.' });
+    }
+  });
+
+  app.post('/api/lms/forums/reply', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const { postId, subject, message } = req.body as {
+        postId?: number;
+        subject?: string;
+        message?: string;
+      };
+      if (!postId || !message?.trim()) {
+        return res.status(400).json({ error: 'Isi pesan balasan wajib diisi.' });
+      }
+      const result = await replyLmsForumPostForUser(req.userId!, Number(postId), subject || '', message);
+      res.json(result);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({ error: err?.message || 'Gagal mengirim balasan forum.' });
+    }
+  });
+
+  app.post('/api/lms/forums/create', attachLmsUser, async (req: AuthedRequest, res) => {
+    try {
+      const { forumId, subject, message } = req.body as {
+        forumId?: number;
+        subject?: string;
+        message?: string;
+      };
+      if (!forumId || !subject?.trim() || !message?.trim()) {
+        return res.status(400).json({ error: 'Forum, judul, dan isi diskusi wajib diisi.' });
+      }
+      const result = await createLmsForumDiscussionForUser(req.userId!, Number(forumId), subject, message);
+      res.json(result);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({ error: err?.message || 'Gagal membuat topik forum baru.' });
     }
   });
 

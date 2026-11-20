@@ -100,14 +100,14 @@ const QUEST_TEMPLATES = [
   },
   {
     questKey: 'customize_frogy',
-    title: 'Beli atau pasang aksesoris di Frogy Shop',
+    title: 'Beli atau pasang aksesoris di Toko Maskot',
     targetCount: 1,
     xpReward: 35,
     coinReward: 20,
   },
   {
     questKey: 'focus_sprint',
-    title: 'Tuntaskan 1 Sesi Fokus Belajar bersama Frogy',
+    title: 'Tuntaskan 1 Sesi Fokus Belajar bersama maskot',
     targetCount: 1,
     xpReward: 55,
     coinReward: 25,
