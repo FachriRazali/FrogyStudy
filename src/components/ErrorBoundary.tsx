@@ -21,16 +21,16 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     if (this.state.hasError) {
       const t = APP_COPY[getSavedLanguage()].errorBoundary;
       return (
-        <div className="min-h-screen flex items-center justify-center p-6 bg-[#e6f1ff] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff]">
-          <div className="max-w-md w-full rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6 space-y-3">
-            <h2 className="font-display text-lg font-bold">{t.title}</h2>
-            <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] break-words font-mono">
+        <div className="min-h-screen flex items-center justify-center p-6 bg-[var(--bg)] text-[var(--ink)]">
+          <div className="max-w-md w-full rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-6 space-y-4 shadow-[0_2px_10px_rgba(31,42,36,0.04)]">
+            <h2 className="font-display text-[18px] font-semibold text-[var(--ink)]">{t.title}</h2>
+            <p className="text-[13px] text-[var(--muted)] break-words leading-relaxed">
               {this.state.message}
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 rounded-xl bg-[#FF4081] text-white text-xs font-semibold cursor-pointer"
+              className="min-h-[44px] px-5 py-2.5 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[14px] font-semibold transition-colors cursor-pointer"
             >
               {t.reloadBtn}
             </button>

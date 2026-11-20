@@ -23,6 +23,7 @@ import {
   saveNotificationPrefs,
   showPwaNotification,
 } from '../lib/notifications';
+import { Badge, Button, Card, PageHeader } from '../components/ui';
 
 function toLocalDateStr(d: Date): string {
   const y = d.getFullYear();
@@ -74,7 +75,7 @@ export function CalendarPage() {
     }));
     const fromCustom: LmsCachedDeadline[] = reminders.map((r) => ({
       id: r.id,
-      courseShortname: r.courseShortname || 'Study',
+      courseShortname: r.courseShortname || 'Belajar',
       title: r.title,
       dueDate: r.dueDate,
       isCompleted: r.isCompleted,
@@ -87,7 +88,6 @@ export function CalendarPage() {
     });
   }, [lmsSnapshot, reminders]);
 
-  // Trigger upcoming deadline browser/PWA notifications when enabled
   useEffect(() => {
     if (allDeadlines.length > 0) {
       void checkAndNotifyUpcomingDeadlines(allDeadlines, language);
@@ -108,12 +108,11 @@ export function CalendarPage() {
     return map;
   }, [allDeadlines]);
 
-  // Month grid cells (Monday-first 6 rows x 7 cols = 42 cells)
   const calendarCells = useMemo(() => {
     const year = currentMonth.getFullYear();
     const month = currentMonth.getMonth();
     const firstDayOfMonth = new Date(year, month, 1);
-    const jsDay = firstDayOfMonth.getDay(); // 0 Sun..6 Sat
+    const jsDay = firstDayOfMonth.getDay();
     const mondayOffset = jsDay === 0 ? 6 : jsDay - 1;
     const gridStart = new Date(year, month, 1 - mondayOffset);
 
@@ -144,7 +143,7 @@ export function CalendarPage() {
     try {
       await addReminder({
         title: titleInput.trim(),
-        courseShortname: courseInput.trim() || 'Study',
+        courseShortname: courseInput.trim() || 'Belajar',
         dueDate: new Date(dueDateInput).toISOString(),
       });
       setSelectedDate(dueDateInput.slice(0, 10));
@@ -163,99 +162,95 @@ export function CalendarPage() {
       const next = { ...notifPrefs, enabled: true };
       setNotifPrefs(next);
       saveNotificationPrefs(next);
-      await showPwaNotification(pwaT.notifTestSentTitle, pwaT.notifTestSentBody, 'frogystudy-cal-init');
+      await showPwaNotification(
+        pwaT.notifTestSentTitle,
+        pwaT.notifTestSentBody,
+        'animalstudy-cal-init'
+      );
       await checkAndNotifyUpcomingDeadlines(allDeadlines, language);
     }
   };
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#0f766e] dark:text-[#64ffda]">
-              {t.eyebrow}
-            </p>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-0.5">
-              {t.title}
-            </h1>
-            <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1 max-w-2xl">
-              {t.subtitle}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-center">
+      <PageHeader
+        title={t.title}
+        subtitle={t.subtitle}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
             {notifPerm === 'granted' ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+              <Badge variant="green">
                 <BellRing className="w-3.5 h-3.5" />
                 <span>{pwaT.notifEnabledBadge}</span>
-              </span>
+              </Badge>
             ) : notifPerm !== 'unsupported' ? (
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={handleEnablePush}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs font-bold cursor-pointer"
+                leftIcon={<BellRing className="w-4 h-4 text-[var(--green)]" />}
               >
-                <BellRing className="w-4 h-4" />
-                <span>{pwaT.notifEnableBtn}</span>
-              </button>
+                {pwaT.notifEnableBtn}
+              </Button>
             ) : null}
 
-            <Link
-              to="/settings"
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] text-xs font-bold text-[#0a192f] dark:text-[#64ffda] hover:border-[#64ffda]"
-            >
-              <GraduationCap className="w-4 h-4" />
-              <span>{t.connectLmsBtn}</span>
+            <Link to="/integrations/lms">
+              <Button variant="secondary" size="sm" leftIcon={<GraduationCap className="w-4 h-4" />}>
+                {t.connectLmsBtn}
+              </Button>
             </Link>
           </div>
-        </div>
-      </section>
+        }
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Month Grid Calendar (7 cols) */}
-        <section className="lg:col-span-7 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-6 space-y-4">
+        <Card padding="lg" className="lg:col-span-7 space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff] capitalize">
+            <h2 className="font-display text-[19px] font-semibold text-[var(--ink)] capitalize">
               {monthLabel}
             </h2>
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={() => {
                   const now = new Date();
                   setCurrentMonth(new Date(now.getFullYear(), now.getMonth(), 1));
                   setSelectedDate(toLocalDateStr(now));
                 }}
-                className="px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer"
+                className="!min-h-[36px] !px-3"
               >
                 {t.todayBtn}
-              </button>
+              </Button>
               <button
                 type="button"
                 onClick={() =>
-                  setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1, 1))
+                  setCurrentMonth(
+                    new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1, 1)
+                  )
                 }
                 aria-label={t.monthPrev}
-                className="p-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer"
+                className="w-9 h-9 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--soft)] flex items-center justify-center cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() =>
-                  setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1))
+                  setCurrentMonth(
+                    new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1)
+                  )
                 }
                 aria-label={t.monthNext}
-                className="p-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer"
+                className="w-9 h-9 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--soft)] flex items-center justify-center cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-[#4a6285] dark:text-[#a8b2d1]">
+          <div className="grid grid-cols-7 gap-1.5 text-center text-[12px] font-semibold text-[var(--muted)]">
             {t.weekdays.map((wd) => (
               <div key={wd} className="py-1">
                 {wd}
@@ -275,20 +270,20 @@ export function CalendarPage() {
                   key={cell.dateStr}
                   type="button"
                   onClick={() => setSelectedDate(cell.dateStr)}
-                  className={`min-h-[52px] sm:min-h-[60px] p-1.5 rounded-xl border flex flex-col items-center justify-between transition-colors cursor-pointer ${
+                  className={`min-h-[52px] sm:min-h-[60px] p-1.5 rounded-[12px] border flex flex-col items-center justify-between transition-colors cursor-pointer ${
                     isSelected
-                      ? 'border-[#FF4081] bg-[#FF4081]/12 dark:bg-[#FF4081]/20'
+                      ? 'border-[var(--green)] bg-[var(--green-light)]'
                       : isToday
-                        ? 'border-[#0f766e] dark:border-[#64ffda] bg-[#edf4fc] dark:bg-[#0a192f]'
-                        : 'border-[#dbe7f7] dark:border-[#233554] bg-[#f8fbff] dark:bg-[#0a192f]/60 hover:border-[#64ffda]/50'
+                        ? 'border-[var(--blue)] bg-[var(--blue-light)]/60'
+                        : 'border-[var(--line)] bg-[var(--soft)]/40 hover:border-[var(--green)]/60'
                   } ${!cell.inMonth ? 'opacity-45' : ''}`}
                 >
-                  <span className="font-mono text-xs font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff]">
+                  <span className="text-[13px] font-semibold tabular-nums text-[var(--ink)]">
                     {cell.dayNum}
                   </span>
                   <div className="flex items-center gap-1">
-                    {hasLms && <span className="w-2 h-2 rounded-full bg-[#0284c7] dark:bg-[#64ffda]" />}
-                    {hasCustom && <span className="w-2 h-2 rounded-full bg-[#FF4081]" />}
+                    {hasLms && <span className="w-2 h-2 rounded-full bg-[var(--blue)]" />}
+                    {hasCustom && <span className="w-2 h-2 rounded-full bg-[var(--green)]" />}
                   </div>
                 </button>
               );
@@ -296,39 +291,34 @@ export function CalendarPage() {
           </div>
 
           {/* Selected Date Agenda */}
-          <div className="pt-4 border-t border-[#dbe7f7] dark:border-[#233554] space-y-2.5">
-            <h3 className="font-display text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+          <div className="pt-4 border-t border-[var(--line)] space-y-2.5">
+            <h3 className="font-display text-[15px] font-semibold text-[var(--ink)]">
               {t.selectedDateHeading(selectedDate)}
             </h3>
             {selectedDayItems.length === 0 ? (
-              <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">{t.noDeadlinesDay}</p>
+              <p className="text-[13px] text-[var(--muted)]">{t.noDeadlinesDay}</p>
             ) : (
-              <div className="space-y-2">
+              <div className="divide-y divide-[var(--line)]">
                 {selectedDayItems.map((item) => (
                   <div
                     key={`${item.source}_${item.id}`}
-                    className="p-3 rounded-2xl border border-[#dbe7f7] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] flex items-center justify-between gap-3"
+                    className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 text-[12px]">
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                            item.source === 'lms'
-                              ? 'bg-[#0284c7]/15 text-[#0284c7] dark:text-[#38bdf8]'
-                              : 'bg-[#FF4081]/15 text-[#D81B60] dark:text-[#FF8AB3]'
+                          className={`font-semibold ${
+                            item.source === 'lms' ? 'text-[var(--blue)]' : 'text-[var(--green-dark)]'
                           }`}
                         >
                           {item.source === 'lms' ? t.lmsBadge : t.customBadge}
                         </span>
-                        <span className="font-mono text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1]">
-                          {item.courseShortname}
-                        </span>
+                        <span className="text-[var(--line)]">·</span>
+                        <span className="text-[var(--muted)]">{item.courseShortname}</span>
                       </div>
                       <p
-                        className={`text-xs font-bold mt-1 ${
-                          item.isCompleted
-                            ? 'line-through text-[#4a6285] dark:text-[#a8b2d1]'
-                            : 'text-[#0a192f] dark:text-[#e6f1ff]'
+                        className={`text-[14px] font-semibold mt-0.5 ${
+                          item.isCompleted ? 'line-through text-[var(--muted)]' : 'text-[var(--ink)]'
                         }`}
                       >
                         {item.title}
@@ -340,7 +330,7 @@ export function CalendarPage() {
                         <button
                           type="button"
                           onClick={() => toggleReminder(item.id, !item.isCompleted)}
-                          className="p-1.5 rounded-lg text-[#0f766e] dark:text-[#64ffda] cursor-pointer"
+                          className="p-1.5 rounded-[10px] text-[var(--green)] hover:bg-[var(--green-light)] cursor-pointer"
                           aria-label={t.doneLabel}
                         >
                           {item.isCompleted ? (
@@ -352,7 +342,7 @@ export function CalendarPage() {
                         <button
                           type="button"
                           onClick={() => deleteReminder(item.id)}
-                          className="p-1.5 rounded-lg text-rose-500 cursor-pointer"
+                          className="p-1.5 rounded-[10px] text-[#DC2626] hover:bg-[#FEE2E2] cursor-pointer"
                           aria-label={t.deleteBtn}
                         >
                           <Trash2 className="w-4 h-4" />
@@ -364,19 +354,19 @@ export function CalendarPage() {
               </div>
             )}
           </div>
-        </section>
+        </Card>
 
-        {/* Right 5 Cols: Add Custom Reminder + All Upcoming Deadlines */}
+        {/* Right 5 Cols: Add Reminder + Upcoming Deadlines */}
         <div className="lg:col-span-5 space-y-5">
-          <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 space-y-3.5">
-            <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff] flex items-center gap-2">
-              <Plus className="w-4 h-4 text-[#FF4081]" />
+          <Card padding="md" className="space-y-3.5">
+            <h2 className="font-display text-[17px] font-semibold text-[var(--ink)] flex items-center gap-2">
+              <Plus className="w-4 h-4 text-[var(--green)]" />
               <span>{t.addReminderTitle}</span>
             </h2>
 
             <form onSubmit={handleAddReminder} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1">
+                <label className="block text-[13px] font-semibold text-[var(--muted)] mb-1">
                   {t.taskTitleLabel}
                 </label>
                 <input
@@ -385,13 +375,13 @@ export function CalendarPage() {
                   value={titleInput}
                   onChange={(e) => setTitleInput(e.target.value)}
                   placeholder={t.taskTitlePlaceholder}
-                  className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1">
+                  <label className="block text-[13px] font-semibold text-[var(--muted)] mb-1">
                     {t.courseLabel}
                   </label>
                   <input
@@ -399,11 +389,11 @@ export function CalendarPage() {
                     value={courseInput}
                     onChange={(e) => setCourseInput(e.target.value)}
                     placeholder={t.coursePlaceholder}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1">
+                  <label className="block text-[13px] font-semibold text-[var(--muted)] mb-1">
                     {t.dueDateLabel}
                   </label>
                   <input
@@ -411,84 +401,85 @@ export function CalendarPage() {
                     required
                     value={dueDateInput}
                     onChange={(e) => setDueDateInput(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] text-xs font-mono text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] tabular-nums text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                   />
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={saving}
-                className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs font-bold cursor-pointer disabled:opacity-60"
-              >
+              <Button type="submit" variant="primary" size="md" fullWidth disabled={saving}>
                 {t.addBtn}
-              </button>
+              </Button>
             </form>
-          </section>
+          </Card>
 
-          <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 space-y-3">
+          <Card padding="md" className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff] flex items-center gap-2">
-                <CalendarClock className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
+              <h2 className="font-display text-[17px] font-semibold text-[var(--ink)] flex items-center gap-2">
+                <CalendarClock className="w-4 h-4 text-[var(--blue)]" />
                 <span>{t.upcomingTitle}</span>
               </h2>
-              <span className="font-mono text-xs tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
-                {allDeadlines.length}
-              </span>
+              <Badge variant="neutral">
+                <span className="tabular-nums">{allDeadlines.length}</span>
+              </Badge>
             </div>
 
             {allDeadlines.length === 0 ? (
-              <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] py-4 leading-relaxed">
+              <p className="text-[13px] text-[var(--muted)] py-4 leading-relaxed">
                 {t.noDeadlinesAll}
               </p>
             ) : (
-              <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+              <div className="divide-y divide-[var(--line)] max-h-[380px] overflow-y-auto pr-1">
                 {allDeadlines.map((item) => {
                   const dueMs = item.dueDate ? new Date(item.dueDate).getTime() : null;
                   const isSoon =
-                    !item.isCompleted && dueMs !== null && dueMs > Date.now() && dueMs - Date.now() <= 24 * 3600 * 1000;
+                    !item.isCompleted &&
+                    dueMs !== null &&
+                    dueMs > Date.now() &&
+                    dueMs - Date.now() <= 24 * 3600 * 1000;
                   return (
                     <div
                       key={`${item.source}_list_${item.id}`}
-                      className="p-3 rounded-2xl border border-[#dbe7f7] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] flex items-start justify-between gap-2.5"
+                      className="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-2.5"
                     >
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                           <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                            className={`font-semibold ${
                               item.source === 'lms'
-                                ? 'bg-[#0284c7]/15 text-[#0284c7] dark:text-[#38bdf8]'
-                                : 'bg-[#FF4081]/15 text-[#D81B60] dark:text-[#FF8AB3]'
+                                ? 'text-[var(--blue)]'
+                                : 'text-[var(--green-dark)]'
                             }`}
                           >
                             {item.source === 'lms' ? t.lmsBadge : t.customBadge}
                           </span>
-                          <span className="font-mono text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1]">
-                            {item.courseShortname}
-                          </span>
+                          <span className="text-[var(--line)]">·</span>
+                          <span className="text-[var(--muted)]">{item.courseShortname}</span>
                           {isSoon && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                              {t.dueSoonLabel}
+                            <span className="font-semibold text-[var(--yellow)]">
+                              · {t.dueSoonLabel}
                             </span>
                           )}
                         </div>
                         <p
-                          className={`text-xs font-bold mt-1 ${
+                          className={`text-[14px] font-semibold mt-0.5 ${
                             item.isCompleted
-                              ? 'line-through text-[#4a6285] dark:text-[#a8b2d1]'
-                              : 'text-[#0a192f] dark:text-[#e6f1ff]'
+                              ? 'line-through text-[var(--muted)]'
+                              : 'text-[var(--ink)]'
                           }`}
                         >
                           {item.title}
                         </p>
                         {item.dueDate && (
-                          <p className="text-[11px] font-mono text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
-                            {new Date(item.dueDate).toLocaleString(language === 'en' ? 'en-US' : 'id-ID', {
-                              day: 'numeric',
-                              month: 'short',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
+                          <p className="text-[12px] tabular-nums text-[var(--muted)] mt-0.5">
+                            {new Date(item.dueDate).toLocaleString(
+                              language === 'en' ? 'en-US' : 'id-ID',
+                              {
+                                day: 'numeric',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              }
+                            )}
                           </p>
                         )}
                       </div>
@@ -498,7 +489,8 @@ export function CalendarPage() {
                           href={item.courseUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="p-1.5 rounded-lg text-[#0284c7] dark:text-[#38bdf8] shrink-0"
+                          className="p-1.5 rounded-[10px] text-[var(--blue)] hover:bg-[var(--blue-light)] shrink-0"
+                          aria-label="Buka di LMS"
                         >
                           <ExternalLink className="w-4 h-4" />
                         </a>
@@ -506,7 +498,8 @@ export function CalendarPage() {
                         <button
                           type="button"
                           onClick={() => toggleReminder(item.id, !item.isCompleted)}
-                          className="p-1.5 rounded-lg text-[#0f766e] dark:text-[#64ffda] shrink-0 cursor-pointer"
+                          className="p-1.5 rounded-[10px] text-[var(--green)] hover:bg-[var(--green-light)] shrink-0 cursor-pointer"
+                          aria-label={t.doneLabel}
                         >
                           {item.isCompleted ? (
                             <CheckCircle2 className="w-4 h-4" />
@@ -520,7 +513,7 @@ export function CalendarPage() {
                 })}
               </div>
             )}
-          </section>
+          </Card>
         </div>
       </div>
     </div>

@@ -23,6 +23,7 @@ import { mapStudyRoomMessageDoc, mapStudyRoomParticipantDoc } from '../lib/fires
 import { APP_COPY } from '../lib/i18n';
 import { FrogyMascot } from '../components/FrogyMascot';
 import { StudyRoom, StudyRoomMessage, StudyRoomParticipant } from '../types';
+import { Badge, Button, Card, PageHeader } from '../components/ui';
 
 export function StudyRoomPage() {
   const {
@@ -47,7 +48,6 @@ export function StudyRoomPage() {
   const t = APP_COPY[language].rooms;
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // Create & Join forms
   const [roomName, setRoomName] = useState('');
   const [subject, setSubject] = useState('');
   const [durationMins, setDurationMins] = useState(25);
@@ -56,7 +56,6 @@ export function StudyRoomPage() {
   const [joinCode, setJoinCode] = useState('');
   const [joining, setJoining] = useState(false);
 
-  // Active room state
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [participants, setParticipants] = useState<StudyRoomParticipant[]>([]);
   const [messages, setMessages] = useState<StudyRoomMessage[]>([]);
@@ -69,7 +68,6 @@ export function StudyRoomPage() {
     [studyRooms, activeRoomId]
   );
 
-  // Auto-join from ?room=INVITECODE query param
   useEffect(() => {
     const codeParam = searchParams.get('room');
     if (!codeParam || !user || activeRoomId) return;
@@ -82,7 +80,6 @@ export function StudyRoomPage() {
     })();
   }, [searchParams, user, activeRoomId, joinStudyRoomByCode]);
 
-  // Listen to active room participants & messages (Firestore when signed in, local state in preview)
   useEffect(() => {
     if (!activeRoom) {
       setParticipants([]);
@@ -115,17 +112,24 @@ export function StudyRoomPage() {
 
     const uid = firebaseUser.uid;
     const unsubParticipants = onSnapshot(
-      query(collection(db, `studyRooms/${activeRoom.id}/participants`), where('roomId', '==', activeRoom.id)),
+      query(
+        collection(db, `studyRooms/${activeRoom.id}/participants`),
+        where('roomId', '==', activeRoom.id)
+      ),
       (snap) => {
         const list = snap.docs.map((d) => mapStudyRoomParticipantDoc(d.data(), uid));
         list.sort((a, b) => new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime());
         setParticipants(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, `studyRooms/${activeRoom.id}/participants`)
+      (err) =>
+        handleFirestoreError(err, OperationType.LIST, `studyRooms/${activeRoom.id}/participants`)
     );
 
     const unsubMessages = onSnapshot(
-      query(collection(db, `studyRooms/${activeRoom.id}/messages`), where('roomId', '==', activeRoom.id)),
+      query(
+        collection(db, `studyRooms/${activeRoom.id}/messages`),
+        where('roomId', '==', activeRoom.id)
+      ),
       (snap) => {
         const list = snap.docs.map((d) => mapStudyRoomMessageDoc(d.data()));
         list.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
@@ -140,12 +144,14 @@ export function StudyRoomPage() {
     };
   }, [activeRoom?.id, firebaseUser, user, statusInput, activeRoom?.isRunning, activeRoom?.subject]);
 
-  // Synchronized Room Countdown calculation
   useEffect(() => {
     if (!activeRoom) return;
     const updateTick = () => {
       if (activeRoom.isRunning && activeRoom.timerEndsAt) {
-        const diff = Math.max(0, Math.round((new Date(activeRoom.timerEndsAt).getTime() - Date.now()) / 1000));
+        const diff = Math.max(
+          0,
+          Math.round((new Date(activeRoom.timerEndsAt).getTime() - Date.now()) / 1000)
+        );
         setSecondsLeft(diff);
       } else {
         setSecondsLeft(activeRoom.focusMinutes * 60);
@@ -164,7 +170,7 @@ export function StudyRoomPage() {
     try {
       const created = await createStudyRoom({
         name: roomName.trim(),
-        subject: subject.trim() || 'General Study',
+        subject: subject.trim() || 'Belajar Umum',
         focusMinutes: durationMins,
       });
       setActiveRoomId(created.id);
@@ -228,7 +234,11 @@ export function StudyRoomPage() {
       isRunning: nextRunning,
       timerEndsAt,
     });
-    await updateRoomParticipantStatus(activeRoom.id, statusInput || activeRoom.subject, nextRunning);
+    await updateRoomParticipantStatus(
+      activeRoom.id,
+      statusInput || activeRoom.subject,
+      nextRunning
+    );
     if (!firebaseUser) {
       setMessages((prev) => [
         ...prev,
@@ -237,7 +247,9 @@ export function StudyRoomPage() {
           roomId: activeRoom.id,
           userId: user?.id || 'demo',
           userName: user?.name || (language === 'id' ? 'Pelajar' : 'Scholar'),
-          text: nextRunning ? `${t.startSharedBtn} (${activeRoom.focusMinutes}m)` : t.pauseSharedBtn,
+          text: nextRunning
+            ? `${t.startSharedBtn} (${activeRoom.focusMinutes}m)`
+            : t.pauseSharedBtn,
           kind: 'timer',
           createdAt: new Date().toISOString(),
         },
@@ -258,7 +270,11 @@ export function StudyRoomPage() {
   const handleLogFocus = async () => {
     if (!activeRoom) return;
     await logFocusMinutes(activeRoom.focusMinutes, activeRoom.subject || activeRoom.name);
-    showToast(t.loggedFocusToast(activeRoom.focusMinutes), activeRoom.subject || activeRoom.name, 'sage');
+    showToast(
+      t.loggedFocusToast(activeRoom.focusMinutes),
+      activeRoom.subject || activeRoom.name,
+      'sage'
+    );
   };
 
   const handleCopyInvite = async () => {
@@ -320,46 +336,35 @@ export function StudyRoomPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#FF4081] dark:text-[#64ffda]">
-              {t.eyebrow}
-            </p>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-0.5">
-              {t.title}
-            </h1>
-            <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1 max-w-2xl">
-              {t.subtitle}
-            </p>
-          </div>
-
-          {!isFirebaseMode && (
-            <button
-              type="button"
+      <PageHeader
+        title={t.title}
+        subtitle={t.subtitle}
+        action={
+          !isFirebaseMode ? (
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={() => setAuthModalOpen(true)}
-              className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs font-bold cursor-pointer self-start lg:self-center"
+              leftIcon={<Cloud className="w-4 h-4 text-[var(--green)]" />}
             >
-              <Cloud className="w-4 h-4" />
-              <span>{t.signInHint}</span>
-            </button>
-          )}
-        </div>
-      </section>
+              {t.signInHint}
+            </Button>
+          ) : undefined
+        }
+      />
 
       {!activeRoom ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Create Room */}
-          <section className="lg:col-span-6 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-6 space-y-4">
-            <div className="flex items-center gap-2 text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              <PlusCircle className="w-5 h-5 text-[#FF4081]" />
+          <Card padding="lg" className="lg:col-span-6 space-y-4">
+            <div className="flex items-center gap-2 text-[16px] font-display font-semibold text-[var(--ink)]">
+              <PlusCircle className="w-5 h-5 text-[var(--green)]" />
               <h2>{t.createTitle}</h2>
             </div>
 
             <form onSubmit={handleCreateRoom} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1">
+                <label className="block text-[13px] font-semibold text-[var(--muted)] mb-1">
                   {t.roomNameLabel}
                 </label>
                 <input
@@ -368,13 +373,13 @@ export function StudyRoomPage() {
                   value={roomName}
                   onChange={(e) => setRoomName(e.target.value)}
                   placeholder={t.roomNamePlaceholder}
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1">
+                  <label className="block text-[13px] font-semibold text-[var(--muted)] mb-1">
                     {t.subjectLabel}
                   </label>
                   <input
@@ -382,41 +387,37 @@ export function StudyRoomPage() {
                     value={subject}
                     onChange={(e) => setSubject(e.target.value)}
                     placeholder={t.subjectPlaceholder}
-                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1">
+                  <label className="block text-[13px] font-semibold text-[var(--muted)] mb-1">
                     {t.durationLabel}
                   </label>
                   <select
                     value={durationMins}
                     onChange={(e) => setDurationMins(Number(e.target.value))}
-                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] text-sm font-mono text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[14px] tabular-nums text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                   >
                     {[15, 25, 45, 60].map((m) => (
                       <option key={m} value={m}>
-                        {m} min
+                        {m} menit
                       </option>
                     ))}
                   </select>
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={creating}
-                className="w-full min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
-              >
+              <Button type="submit" variant="primary" size="lg" fullWidth disabled={creating}>
                 {creating ? t.creatingBtn : t.createBtn}
-              </button>
+              </Button>
             </form>
-          </section>
+          </Card>
 
           {/* Join by Code + Active Rooms */}
           <div className="lg:col-span-6 space-y-5">
-            <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-6 space-y-3">
-              <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+            <Card padding="lg" className="space-y-3">
+              <h2 className="font-display text-[17px] font-semibold text-[var(--ink)]">
                 {t.joinTitle}
               </h2>
               <form onSubmit={handleJoinByCode} className="flex flex-col sm:flex-row gap-2.5">
@@ -426,126 +427,119 @@ export function StudyRoomPage() {
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                   placeholder={t.joinPlaceholder}
-                  className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] font-mono text-sm font-bold uppercase text-[#0a192f] dark:text-[#64ffda] focus:outline-none focus:border-[#64ffda]"
+                  className="flex-1 min-h-[44px] px-3.5 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[14px] font-bold uppercase text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                 />
-                <button
-                  type="submit"
-                  disabled={joining}
-                  className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-60"
-                >
+                <Button type="submit" variant="primary" size="md" disabled={joining}>
                   {joining ? t.joiningBtn : t.joinBtn}
-                </button>
+                </Button>
               </form>
-            </section>
+            </Card>
 
-            <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-6 space-y-3">
+            <Card padding="lg" className="space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff] flex items-center gap-2">
-                  <Users className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
+                <h2 className="font-display text-[17px] font-semibold text-[var(--ink)] flex items-center gap-2">
+                  <Users className="w-4 h-4 text-[var(--blue)]" />
                   <span>{t.activeRoomsTitle}</span>
                 </h2>
-                <span className="font-mono text-xs tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
-                  {studyRooms.length}
-                </span>
+                <Badge variant="neutral">
+                  <span className="tabular-nums">{studyRooms.length}</span>
+                </Badge>
               </div>
 
               {studyRooms.length === 0 ? (
-                <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] py-4">{t.emptyRooms}</p>
+                <p className="text-[13px] text-[var(--muted)] py-4">{t.emptyRooms}</p>
               ) : (
-                <div className="space-y-2.5">
+                <div className="divide-y divide-[var(--line)]">
                   {studyRooms.map((room) => (
                     <div
                       key={room.id}
-                      className="p-3.5 rounded-2xl border border-[#dbe7f7] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-[#FF4081]/15 text-[#D81B60] dark:text-[#FF8AB3]">
+                        <div className="flex items-center gap-2 text-[12px] tabular-nums">
+                          <span className="font-bold text-[var(--green-dark)]">
                             {room.inviteCode}
                           </span>
-                          <span className="text-[11px] font-mono text-[#4a6285] dark:text-[#a8b2d1]">
-                            {room.focusMinutes}m
-                          </span>
+                          <span className="text-[var(--line)]">·</span>
+                          <span className="text-[var(--muted)]">{room.focusMinutes}m</span>
                         </div>
-                        <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate mt-1">
+                        <p className="text-[15px] font-semibold text-[var(--ink)] truncate mt-0.5">
                           {room.name}
                         </p>
-                        <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] truncate">
+                        <p className="text-[13px] text-[var(--muted)] truncate">
                           {room.subject} · {room.hostName}
                         </p>
                       </div>
 
-                      <button
-                        type="button"
+                      <Button
+                        variant="primary"
+                        size="sm"
                         onClick={() => handleEnterListedRoom(room)}
-                        className="min-h-[38px] px-4 py-2 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs font-bold shrink-0 cursor-pointer"
+                        className="shrink-0"
                       >
                         {t.joinBtn}
-                      </button>
+                      </Button>
                     </div>
                   ))}
                 </div>
               )}
-            </section>
+            </Card>
           </div>
         </div>
       ) : (
-        /* ACTIVE STUDY ROOM WORKSPACE */
         <div className="space-y-5">
           {/* Invite Banner */}
-          <section className="rounded-3xl border border-[#64ffda]/40 bg-white dark:bg-[#172a45] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <Card padding="md" className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-[#0f766e]/12 dark:bg-[#64ffda]/15 text-[#0f766e] dark:text-[#64ffda]">
+                <Badge variant="green">
                   {t.inviteCodeLabel}: {activeRoom.inviteCode}
-                </span>
-                <span className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
-                  {activeRoom.subject}
-                </span>
+                </Badge>
+                <span className="text-[13px] text-[var(--muted)]">{activeRoom.subject}</span>
               </div>
-              <h2 className="font-display text-xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+              <h2 className="font-display text-[20px] font-semibold text-[var(--ink)]">
                 {activeRoom.name}
               </h2>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={handleCopyInvite}
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] text-xs font-bold text-[#0a192f] dark:text-[#64ffda] cursor-pointer"
+                leftIcon={<Copy className="w-4 h-4" />}
               >
-                <Copy className="w-3.5 h-3.5" />
-                <span>{t.copyLinkBtn}</span>
-              </button>
+                {t.copyLinkBtn}
+              </Button>
 
               {user?.id === activeRoom.hostUid && (
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={handleCloseRoom}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl border border-rose-500/40 text-xs font-bold text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+                  leftIcon={<XCircle className="w-4 h-4 text-[#DC2626]" />}
+                  className="text-[#DC2626]"
                 >
-                  <XCircle className="w-3.5 h-3.5" />
-                  <span>{t.closeRoomBtn}</span>
-                </button>
+                  {t.closeRoomBtn}
+                </Button>
               )}
 
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={handleLeaveRoom}
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] cursor-pointer"
+                leftIcon={<LogOut className="w-4 h-4" />}
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>{t.leaveRoomBtn}</span>
-              </button>
+                {t.leaveRoomBtn}
+              </Button>
             </div>
-          </section>
+          </Card>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Shared Timer & Participants (7 cols) */}
             <div className="lg:col-span-7 space-y-5">
-              <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-6 space-y-4">
+              <Card padding="lg" className="space-y-4">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0284c7] dark:text-[#38bdf8]">
+                  <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--blue)]">
                     <Timer className="w-4 h-4" />
                     <span>{t.sharedTimerTitle}</span>
                   </span>
@@ -561,10 +555,10 @@ export function StudyRoomPage() {
                             timerEndsAt: null,
                           })
                         }
-                        className={`px-2.5 py-1 rounded-lg font-mono text-xs font-bold cursor-pointer ${
+                        className={`px-3 py-1 rounded-[10px] text-[13px] font-semibold tabular-nums cursor-pointer ${
                           activeRoom.focusMinutes === m
-                            ? 'bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f]'
-                            : 'bg-[#edf4fc] dark:bg-[#0a192f] text-[#4a6285] dark:text-[#a8b2d1]'
+                            ? 'bg-[var(--ink)] text-[var(--surface)]'
+                            : 'text-[var(--muted)] hover:bg-[var(--soft)]'
                         }`}
                       >
                         {m}m
@@ -573,110 +567,105 @@ export function StudyRoomPage() {
                   </div>
                 </div>
 
-                <div className="p-5 rounded-2xl bg-[#edf4fc] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <span className="font-mono text-4xl sm:text-5xl font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff]">
+                <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <span className="font-display text-[44px] sm:text-[52px] font-semibold tabular-nums tracking-tight text-[var(--ink)]">
                     {minsDisplay}:{secsDisplay}
                   </span>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
+                    <Button
+                      variant="primary"
+                      size="md"
                       onClick={handleToggleSharedTimer}
-                      className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs font-bold cursor-pointer"
-                    >
-                      {activeRoom.isRunning ? (
-                        <>
+                      leftIcon={
+                        activeRoom.isRunning ? (
                           <Pause className="w-4 h-4" />
-                          <span>{t.pauseSharedBtn}</span>
-                        </>
-                      ) : (
-                        <>
+                        ) : (
                           <Play className="w-4 h-4" />
-                          <span>{t.startSharedBtn}</span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleResetTimer}
-                      className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#172a45] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer"
+                        )
+                      }
                     >
-                      <RotateCcw className="w-4 h-4" />
-                      <span>{t.resetSharedBtn}</span>
-                    </button>
+                      {activeRoom.isRunning ? t.pauseSharedBtn : t.startSharedBtn}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      onClick={handleResetTimer}
+                      leftIcon={<RotateCcw className="w-4 h-4" />}
+                    >
+                      {t.resetSharedBtn}
+                    </Button>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleLogFocus}
-                  className="w-full inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-[#0f766e]/12 dark:bg-[#64ffda]/15 text-[#0f766e] dark:text-[#64ffda] text-xs font-bold hover:opacity-90 cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{t.finishLogBtn}</span>
-                </button>
-              </section>
+                <div className="pt-3 border-t border-[var(--line)]">
+                  <Button
+                    variant="soft"
+                    size="md"
+                    fullWidth
+                    onClick={handleLogFocus}
+                    leftIcon={<CheckCircle2 className="w-4 h-4 text-[var(--green)]" />}
+                  >
+                    {t.finishLogBtn}
+                  </Button>
+                </div>
+              </Card>
 
-              <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-6 space-y-4">
-                <h3 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+              <Card padding="lg" className="space-y-3">
+                <h3 className="font-display text-[17px] font-semibold text-[var(--ink)]">
                   {t.participantsTitle(participants.length)}
                 </h3>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="divide-y divide-[var(--line)]">
                   {participants.map((p) => (
                     <div
                       key={p.id}
-                      className="p-3.5 rounded-2xl border border-[#dbe7f7] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] flex items-center gap-3"
+                      className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
                     >
-                      <FrogyMascot
-                        mood={p.isFocusing ? 'studying' : 'happy'}
-                        equippedMascot={p.equippedMascot}
-                        equippedHat={p.equippedHat}
-                        equippedGlasses={p.equippedGlasses}
-                        equippedBackground={null}
-                        size="xs"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <p className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
-                            {p.name}
+                      <div className="flex items-center gap-3 min-w-0">
+                        <FrogyMascot
+                          mood={p.isFocusing ? 'studying' : 'happy'}
+                          equippedMascot={p.equippedMascot}
+                          equippedHat={p.equippedHat}
+                          equippedGlasses={p.equippedGlasses}
+                          equippedBackground={null}
+                          size="xs"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
+                              {p.name}
+                            </p>
+                            {p.userId === activeRoom.hostUid && (
+                              <span className="text-[12px] font-semibold text-[var(--pink)]">
+                                · {t.hostBadge}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[13px] text-[var(--muted)] truncate">
+                            {p.statusText || activeRoom.subject}
                           </p>
-                          {p.userId === activeRoom.hostUid && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#FF4081]/15 text-[#D81B60] dark:text-[#FF8AB3] text-[10px] font-bold">
-                              {t.hostBadge}
-                            </span>
-                          )}
                         </div>
-                        <p className="text-[11px] text-[#4a6285] dark:text-[#a8b2d1] truncate mt-0.5">
-                          {p.statusText || activeRoom.subject}
-                        </p>
-                        <p
-                          className={`text-[10px] font-semibold mt-0.5 ${
-                            p.isFocusing
-                              ? 'text-[#0f766e] dark:text-[#64ffda]'
-                              : 'text-[#4a6285] dark:text-[#a8b2d1]'
-                          }`}
-                        >
-                          {p.isFocusing ? t.focusingTag : t.restingTag}
-                        </p>
                       </div>
+                      <Badge variant={p.isFocusing ? 'green' : 'neutral'}>
+                        {p.isFocusing ? t.focusingTag : t.restingTag}
+                      </Badge>
                     </div>
                   ))}
                 </div>
-              </section>
+              </Card>
             </div>
 
-            {/* Room Chat & Cheers (5 cols) */}
-            <section className="lg:col-span-5 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 flex flex-col h-[470px]">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#dbe7f7] dark:border-[#233554]">
-                <h3 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff] flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#FF4081]" />
+            <Card padding="md" className="lg:col-span-5 flex flex-col h-[470px]">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--line)]">
+                <h3 className="font-display text-[17px] font-semibold text-[var(--ink)] flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[var(--green)]" />
                   <span>{t.chatTitle}</span>
                 </h3>
                 <button
                   type="button"
                   onClick={handleSendCheer}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FF4081]/14 text-[#D81B60] dark:text-[#FF8AB3] text-xs font-bold hover:bg-[#FF4081] hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--pink-light)] text-[var(--pink)] text-[12px] font-semibold hover:bg-[var(--pink)] hover:text-white transition-colors cursor-pointer"
                 >
                   <Heart className="w-3.5 h-3.5" />
                   <span>{t.cheerQuickBtn}</span>
@@ -687,37 +676,38 @@ export function StudyRoomPage() {
                 {messages.map((m) => (
                   <div
                     key={m.id}
-                    className={`p-2.5 rounded-2xl text-xs ${
+                    className={`p-3 rounded-[14px] text-[13px] ${
                       m.kind === 'cheer'
-                        ? 'bg-[#FF4081]/12 border border-[#FF4081]/30 text-[#0a192f] dark:text-[#ffe4f0]'
+                        ? 'bg-[var(--pink-light)] border border-[var(--pink)]/30 text-[var(--ink)]'
                         : m.kind === 'timer'
-                          ? 'bg-[#0f766e]/12 dark:bg-[#64ffda]/12 text-[#0f766e] dark:text-[#64ffda]'
-                          : 'bg-[#edf4fc] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff]'
+                          ? 'bg-[var(--green-light)] text-[var(--green-dark)]'
+                          : 'bg-[var(--soft)] text-[var(--ink)]'
                     }`}
                   >
-                    <span className="font-bold">{m.userName}: </span>
+                    <span className="font-semibold">{m.userName}: </span>
                     <span>{m.text}</span>
                   </div>
                 ))}
               </div>
 
-              <form onSubmit={handleSendChat} className="pt-3 border-t border-[#dbe7f7] dark:border-[#233554] flex gap-2">
+              <form onSubmit={handleSendChat} className="pt-3 border-t border-[var(--line)] flex gap-2">
                 <input
                   type="text"
                   value={chatText}
                   onChange={(e) => setChatText(e.target.value)}
                   placeholder={t.chatPlaceholder}
-                  className="flex-1 min-h-[40px] px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                  className="flex-1 min-h-[44px] px-3.5 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                 />
-                <button
+                <Button
                   type="submit"
-                  className="min-h-[40px] px-3.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  variant="primary"
+                  size="sm"
+                  leftIcon={<Send className="w-4 h-4" />}
                 >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>{t.sendBtn}</span>
-                </button>
+                  {t.sendBtn}
+                </Button>
               </form>
-            </section>
+            </Card>
           </div>
         </div>
       )}

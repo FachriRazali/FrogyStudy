@@ -28,6 +28,7 @@ import {
   Lock,
   Megaphone,
   MessageSquare,
+  MoreHorizontal,
   NotebookPen,
   Play,
   Plus,
@@ -481,27 +482,27 @@ function getDueBadge(
     return {
       label: t.dueBadges.graded,
       className:
-        'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+        'bg-[var(--green-light)] text-[var(--green-dark)] border-[var(--green)]/25',
     };
   }
   if (subNorm === 'submitted') {
     return {
       label: t.dueBadges.submitted,
       className:
-        'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+        'bg-[var(--green-light)] text-[var(--green-dark)] border-[var(--green)]/25',
     };
   }
   if (isCompleted) {
     return {
       label: t.dueBadges.done,
       className:
-        'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+        'bg-[var(--green-light)] text-[var(--green-dark)] border-[var(--green)]/25',
     };
   }
   if (!dueDate) {
     return {
       label: t.dueBadges.noDue,
-      className: 'bg-slate-500/12 text-[#4a6285] dark:text-[#a8b2d1] border-slate-500/25',
+      className: 'bg-[var(--soft)] text-[var(--muted)] border-[var(--line)]',
     };
   }
   const dueMs = new Date(dueDate).getTime();
@@ -512,25 +513,25 @@ function getDueBadge(
   if (diffHours < 0) {
     return {
       label: t.dueBadges.overdue,
-      className: 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/30',
+      className: 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/30',
     };
   }
   if (diffHours <= 24) {
     return {
       label: diffHours <= 6 ? t.dueBadges.soon : t.dueBadges.today,
-      className: 'bg-[#FF4081]/15 text-[#D81B60] dark:text-[#FF8AB3] border-[#FF4081]/30',
+      className: 'bg-[var(--yellow-light)] text-[var(--yellow)] border-[var(--yellow)]/30',
     };
   }
   if (diffDays <= 2) {
     return {
       label: t.dueBadges.tomorrow,
-      className: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+      className: 'bg-[var(--yellow-light)] text-[var(--yellow)] border-[var(--yellow)]/30',
     };
   }
   return {
     label: t.dueBadges.inDays(diffDays),
     className:
-      'bg-[#0f766e]/12 dark:bg-[#64ffda]/12 text-[#0f766e] dark:text-[#64ffda] border-[#0f766e]/25 dark:border-[#64ffda]/25',
+      'bg-[var(--green-light)] text-[var(--green-dark)] border-[var(--green)]/25',
   };
 }
 
@@ -662,6 +663,34 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const [showHiddenCourses, setShowHiddenCourses] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [syncingReminders, setSyncingReminders] = useState(false);
+  const [lmsHeaderMenuOpen, setLmsHeaderMenuOpen] = useState(false);
+  const [lmsToolbarMenuOpen, setLmsToolbarMenuOpen] = useState(false);
+  const [openAssignMenuId, setOpenAssignMenuId] = useState<string | null>(null);
+  const [openCourseMenuId, setOpenCourseMenuId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const closeMenus = () => {
+      setLmsHeaderMenuOpen(false);
+      setLmsToolbarMenuOpen(false);
+      setOpenAssignMenuId(null);
+      setOpenCourseMenuId(null);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-lms-menu]')) {
+        closeMenus();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeMenus();
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
 
   // Course materials states
   const [expandedCourseId, setExpandedCourseId] = useState<string | null>(null);
@@ -2141,9 +2170,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
   if (loadingInitial) {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3 text-[#4a6285] dark:text-[#a8b2d1]">
-        <Loader2 className="w-8 h-8 animate-spin text-[#FF4081] dark:text-[#64ffda]" />
-        <p className="text-sm font-medium">{t.loading}</p>
+      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3 text-[var(--muted)]">
+        <Loader2 className="w-8 h-8 animate-spin text-[var(--green)]" />
+        <p className="text-[14px] font-medium">{t.loading}</p>
       </div>
     );
   }
@@ -2154,23 +2183,23 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     <div className="space-y-5 sm:space-y-6">
       {/* Page Hero Banner */}
       {!embedded ? (
-        <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-6 shadow-xs">
+        <section className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6 shadow-[0_1px_4px_rgba(31,42,36,0.04)]">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-start gap-3.5">
-              <div className="w-12 h-12 rounded-2xl bg-[#0284c7]/12 dark:bg-[#64ffda]/15 border border-[#0284c7]/25 dark:border-[#64ffda]/30 flex items-center justify-center shrink-0">
-                <GraduationCap className="w-6 h-6 text-[#0284c7] dark:text-[#64ffda]" />
+              <div className="w-12 h-12 rounded-[14px] bg-[var(--blue-light)] flex items-center justify-center shrink-0">
+                <GraduationCap className="w-6 h-6 text-[var(--blue)]" />
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="font-display text-xl sm:text-2xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                  <h1 className="font-display text-[24px] sm:text-[28px] font-semibold text-[var(--ink)] tracking-tight">
                     {t.title}
                   </h1>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#0f766e]/12 dark:bg-[#64ffda]/14 text-[#0f766e] dark:text-[#64ffda]">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
                     <Globe className="w-3 h-3" />
                     {t.badge}
                   </span>
                 </div>
-                <p className="text-xs sm:text-sm text-[#4a6285] dark:text-[#a8b2d1] mt-1 max-w-2xl">
+                <p className="text-[14px] text-[var(--muted)] mt-1 max-w-2xl">
                   {t.subtitle}
                 </p>
               </div>
@@ -2180,7 +2209,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               <button
                 type="button"
                 onClick={() => setReconnectingMode(false)}
-                className="self-start sm:self-center min-h-[40px] px-4 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#172a45] dark:text-[#e6f1ff] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] transition-colors cursor-pointer"
+                className="self-start sm:self-center min-h-[44px] px-4 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[14px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
               >
                 {t.backToDashboard}
               </button>
@@ -2194,7 +2223,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
             <button
               type="button"
               onClick={() => setReconnectingMode(false)}
-              className="min-h-[38px] px-4 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#172a45] dark:text-[#e6f1ff] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] transition-colors cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[14px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
             >
               {t.backToDashboard}
             </button>
@@ -2206,18 +2235,18 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       {showOnboardingWizard ? (
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left Column: Step 1 & Step 2 Wizard */}
-          <div className="lg:col-span-8 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-6 space-y-6">
+          <div className="lg:col-span-8 rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6 space-y-6 shadow-[0_1px_4px_rgba(31,42,36,0.04)]">
             {/* Step 1: Select University or Custom URL */}
             <div className="space-y-4">
               <div className="flex items-center gap-2.5">
-                <span className="w-7 h-7 rounded-xl bg-[#FF4081] text-white font-mono text-xs font-bold flex items-center justify-center shrink-0">
+                <span className="w-8 h-8 rounded-[12px] bg-[var(--green)] text-white tabular-nums text-[14px] font-semibold flex items-center justify-center shrink-0">
                   1
                 </span>
                 <div>
-                  <h2 className="font-display text-base sm:text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                  <h2 className="font-display text-[17px] sm:text-[18px] font-semibold text-[var(--ink)]">
                     {t.step1Title}
                   </h2>
-                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                  <p className="text-[13px] text-[var(--muted)]">
                     {t.step1Sub}
                   </p>
                 </div>
@@ -2231,21 +2260,21 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       key={preset.id}
                       type="button"
                       onClick={() => handleSelectPreset(preset)}
-                      className={`text-left p-3.5 rounded-2xl border transition-all cursor-pointer min-h-[68px] flex items-center justify-between gap-2 ${
+                      className={`text-left p-3.5 rounded-[16px] border transition-all cursor-pointer min-h-[68px] flex items-center justify-between gap-2 ${
                         active
-                          ? 'border-[#FF4081] dark:border-[#64ffda] bg-[#FF4081]/6 dark:bg-[#64ffda]/10 shadow-xs'
-                          : 'border-[#dbe7f7] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f]/60 hover:border-[#93b4dc] dark:hover:border-[#3b5984]'
+                          ? 'border-[var(--green)] bg-[var(--green-light)]/60 shadow-xs'
+                          : 'border-[var(--line)] bg-[var(--soft)]/60 hover:border-[var(--green)]/50'
                       }`}
                     >
                       <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
+                        <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
                           {getPresetName(preset)}
                         </p>
-                        <p className="text-[11px] font-mono text-[#4a6285] dark:text-[#a8b2d1] truncate mt-0.5">
+                        <p className="text-[13px] text-[var(--muted)] truncate mt-0.5">
                           {preset.url || t.customDomainHint}
                         </p>
                       </div>
-                      <span className="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-white dark:bg-[#172a45] border border-[#c5d6ec] dark:border-[#233554] text-[#324a6d] dark:text-[#a8b2d1] shrink-0">
+                      <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--surface)] border border-[var(--line)] text-[var(--muted)] shrink-0">
                         {getPresetBadge(preset)}
                       </span>
                     </button>
@@ -2256,11 +2285,11 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               <form onSubmit={handleDiscover} className="space-y-3 pt-1">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
+                    <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1.5">
                       {t.urlLabel}
                     </label>
                     <div className="relative">
-                      <Link2 className="w-4 h-4 text-[#4a6285] dark:text-[#a8b2d1] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <Link2 className="w-4 h-4 text-[var(--muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={baseUrlInput}
@@ -2269,12 +2298,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           setDiscovery(null);
                         }}
                         placeholder="https://spectrum.um.edu.my"
-                        className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] placeholder-[#7a92b5] focus:outline-none focus:border-[#64ffda]"
+                        className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--green)] focus:bg-[var(--surface)]"
                       />
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
+                    <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1.5">
                       {t.campusNameLabel}
                     </label>
                     <input
@@ -2282,7 +2311,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       value={universityNameInput}
                       onChange={(e) => setUniversityNameInput(e.target.value)}
                       placeholder={t.campusNamePlaceholder}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] placeholder-[#7a92b5] focus:outline-none focus:border-[#64ffda]"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--green)] focus:bg-[var(--surface)]"
                     />
                   </div>
                 </div>
@@ -2291,7 +2320,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   <button
                     type="submit"
                     disabled={discovering}
-                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-2 min-h-[48px] px-5 py-2.5 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-60 text-white text-[14px] font-semibold transition-colors cursor-pointer"
                   >
                     {discovering ? (
                       <>
@@ -2310,7 +2339,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
             </div>
 
             {wizardError && (
-              <div className="rounded-2xl border border-rose-500/35 bg-rose-500/10 p-3.5 flex items-start gap-2.5 text-xs sm:text-sm text-rose-700 dark:text-rose-300">
+              <div className="rounded-[16px] border border-rose-500/35 bg-rose-500/10 p-3.5 flex items-start gap-2.5 text-[13px] text-rose-700 dark:text-rose-300">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{wizardError}</span>
               </div>
@@ -2318,24 +2347,24 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
             {/* Step 2: Dynamic Auth Form based on discovery */}
             {discovery && (
-              <div className="pt-5 border-t border-[#dbe7f7] dark:border-[#233554] space-y-4">
+              <div className="pt-5 border-t border-[var(--line)] space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <span className="w-7 h-7 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] font-mono text-xs font-bold flex items-center justify-center shrink-0">
+                    <span className="w-8 h-8 rounded-[12px] bg-[var(--green)] text-white tabular-nums text-[14px] font-semibold flex items-center justify-center shrink-0">
                       2
                     </span>
                     <div>
-                      <h2 className="font-display text-base sm:text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                      <h2 className="font-display text-[17px] sm:text-[18px] font-semibold text-[var(--ink)]">
                         {discovery.authType === 'standard'
                           ? t.step2StandardTitle
                           : t.step2SsoTitle}
                       </h2>
-                      <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
-                        {t.detectedSite} <strong className="text-[#0a192f] dark:text-[#e6f1ff]">{discovery.sitename}</strong> ({discovery.baseUrl})
+                      <p className="text-[13px] text-[var(--muted)]">
+                        {t.detectedSite} <strong className="text-[var(--ink)]">{discovery.sitename}</strong> ({discovery.baseUrl})
                       </p>
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-[#0284c7]/12 dark:bg-[#38bdf8]/15 text-[#0284c7] dark:text-[#38bdf8]">
+                  <span className="px-3 py-1 rounded-full text-[12px] font-semibold bg-[var(--blue-light)] text-[var(--blue)]">
                     {discovery.authType === 'standard'
                       ? t.standardTag
                       : t.ssoTypeBadge(discovery.typeoflogin)}
@@ -2349,7 +2378,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         <button
                           type="button"
                           onClick={() => setSsoAltMode('token')}
-                          className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] hover:border-[#64ffda] cursor-pointer"
+                          className="min-h-[40px] px-3.5 py-1.5 rounded-[14px] border border-[var(--line)] text-[13px] font-semibold text-[var(--muted)] hover:border-[var(--green)] hover:text-[var(--ink)] cursor-pointer"
                         >
                           {t.backToSsoToken}
                         </button>
@@ -2358,7 +2387,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     <form onSubmit={handleConnectStandard} className="space-y-3.5">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
+                          <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1.5">
                             {t.usernameLabel}
                           </label>
                           <input
@@ -2367,11 +2396,11 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             value={usernameInput}
                             onChange={(e) => setUsernameInput(e.target.value)}
                             placeholder={t.usernamePlaceholder}
-                            className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                            className="w-full min-h-[44px] px-3.5 py-2.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)] focus:bg-[var(--surface)]"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
+                          <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1.5">
                             {t.passwordLabel}
                           </label>
                           <div className="relative">
@@ -2381,12 +2410,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                               value={passwordInput}
                               onChange={(e) => setPasswordInput(e.target.value)}
                               placeholder="••••••••"
-                              className="w-full min-h-[44px] pl-3.5 pr-10 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                              className="w-full min-h-[44px] pl-3.5 pr-10 py-2.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)] focus:bg-[var(--surface)]"
                             />
                             <button
                               type="button"
                               onClick={() => setShowPassword((p) => !p)}
-                              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#4a6285] dark:text-[#a8b2d1] cursor-pointer"
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--muted)] cursor-pointer"
                               aria-label={t.togglePasswordAria}
                             >
                               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -2395,25 +2424,25 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         </div>
                       </div>
 
-                      <label className="inline-flex items-center gap-2 text-xs font-medium text-[#172a45] dark:text-[#ccd6f6] cursor-pointer">
+                      <label className="inline-flex items-center gap-2 text-[13px] font-medium text-[var(--ink)] cursor-pointer">
                         <input
                           type="checkbox"
                           checked={rememberCredentials}
                           onChange={(e) => setRememberCredentials(e.target.checked)}
-                          className="w-4 h-4 accent-[#0f766e] dark:accent-[#64ffda] rounded cursor-pointer"
+                          className="w-4 h-4 accent-[var(--green)] rounded cursor-pointer"
                         />
                         <span>{t.keepSessionLabel}</span>
                       </label>
 
-                      <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] flex items-center gap-1.5">
-                        <Lock className="w-3.5 h-3.5 text-[#0f766e] dark:text-[#64ffda] shrink-0" />
+                      <p className="text-[13px] text-[var(--muted)] flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-[var(--green)] shrink-0" />
                         {t.passwordPrivacyNote}
                       </p>
 
                       <button
                         type="submit"
                         disabled={connecting}
-                        className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-sm font-bold hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
+                        className="inline-flex items-center justify-center gap-2 min-h-[48px] px-5 py-2.5 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[14px] font-semibold disabled:opacity-60 transition-colors cursor-pointer"
                       >
                         {connecting ? (
                           <>
@@ -2432,32 +2461,32 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 ) : (
                   <div className="space-y-4">
                     {/* Visual Step-by-Step SSO Guide */}
-                    <div className="rounded-2xl border border-[#dbe7f7] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f]/75 p-4 space-y-3">
+                    <div className="rounded-[16px] border border-[var(--line)] bg-[var(--soft)] p-4 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-xs font-bold uppercase tracking-wider text-[#0284c7] dark:text-[#38bdf8]">
+                        <p className="text-[13px] font-semibold uppercase tracking-wider text-[var(--blue)]">
                           {t.ssoGuideTitle(discovery.sitename)}
                         </p>
                         {discovery.showLoginForm && (
                           <button
                             type="button"
                             onClick={() => setSsoAltMode('standard')}
-                            className="px-3 py-1 rounded-lg bg-[#FF4081]/12 text-xs font-semibold text-[#D81B60] dark:text-[#FF8AB3] hover:bg-[#FF4081]/20 cursor-pointer"
+                            className="px-3 py-1.5 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-[13px] font-semibold text-[var(--ink)] hover:border-[var(--green)] cursor-pointer"
                           >
                             {t.usePasswordBtn}
                           </button>
                         )}
                       </div>
 
-                      <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
+                      <div className="rounded-[14px] border border-[var(--yellow)]/30 bg-[var(--yellow-light)] p-3 text-[13px] text-[var(--yellow)] flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--yellow)]" />
                         <span>
                           <strong>{t.ssoWarningPrefix}</strong> {t.ssoWarningBody}
                         </span>
                       </div>
 
-                      <ol className="space-y-3 text-xs sm:text-sm text-[#172a45] dark:text-[#ccd6f6]">
+                      <ol className="space-y-3 text-[14px] text-[var(--ink)]">
                         <li className="flex items-start gap-2.5">
-                          <span className="w-5 h-5 rounded-full bg-[#0284c7]/15 dark:bg-[#38bdf8]/20 text-[#0284c7] dark:text-[#38bdf8] font-mono text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                          <span className="w-6 h-6 rounded-full bg-[var(--blue-light)] text-[var(--blue)] tabular-nums text-[12px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
                             1
                           </span>
                           <div className="space-y-2 flex-1">
@@ -2468,7 +2497,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                   href={discovery.launchUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs sm:text-sm font-semibold transition-colors"
+                                  className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold transition-colors"
                                 >
                                   <ExternalLink className="w-4 h-4" />
                                   <span>{t.ssoBtn1}</span>
@@ -2478,22 +2507,22 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 href={discovery.manageTokenUrl || `${discovery.baseUrl}/user/managetoken.php`}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl border border-[#0284c7] text-[#0284c7] dark:text-[#38bdf8] hover:bg-[#0284c7]/10 text-xs sm:text-sm font-semibold transition-colors"
+                                className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--soft)] text-[13px] font-semibold transition-colors"
                               >
-                                <KeyRound className="w-4 h-4" />
+                                <KeyRound className="w-4 h-4 text-[var(--blue)]" />
                                 <span>{t.ssoBtn2}</span>
                               </a>
                             </div>
                           </div>
                         </li>
                         <li className="flex items-start gap-2.5">
-                          <span className="w-5 h-5 rounded-full bg-[#0284c7]/15 dark:bg-[#38bdf8]/20 text-[#0284c7] dark:text-[#38bdf8] font-mono text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                          <span className="w-6 h-6 rounded-full bg-[var(--blue-light)] text-[var(--blue)] tabular-nums text-[12px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
                             2
                           </span>
                           <span>{t.ssoStep2Text}</span>
                         </li>
                         <li className="flex items-start gap-2.5">
-                          <span className="w-5 h-5 rounded-full bg-[#0284c7]/15 dark:bg-[#38bdf8]/20 text-[#0284c7] dark:text-[#38bdf8] font-mono text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                          <span className="w-6 h-6 rounded-full bg-[var(--blue-light)] text-[var(--blue)] tabular-nums text-[12px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
                             3
                           </span>
                           <span>{t.ssoStep3Text}</span>
@@ -2503,30 +2532,30 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
                     <form onSubmit={handleConnectToken} className="space-y-3">
                       <div>
-                        <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
+                        <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1.5">
                           {t.tokenInputLabel}
                         </label>
                         <div className="relative">
-                          <KeyRound className="w-4 h-4 text-[#4a6285] dark:text-[#a8b2d1] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          <KeyRound className="w-4 h-4 text-[var(--muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
                           <input
                             type={showSsoToken ? 'text' : 'password'}
                             required
                             value={ssoTokenInput}
                             onChange={(e) => setSsoTokenInput(e.target.value)}
                             placeholder={t.tokenInputPlaceholder}
-                            className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] font-mono text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                            className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)] focus:bg-[var(--surface)]"
                           />
                           <button
                             type="button"
                             onClick={() => setShowSsoToken((s) => !s)}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#4a6285] dark:text-[#a8b2d1] cursor-pointer"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--muted)] cursor-pointer"
                             aria-label={t.toggleTokenAria}
                           >
                             {showSsoToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                           </button>
                         </div>
                         {ssoTokenInput.trim() && (
-                          <p className="mt-1.5 text-[11px] text-[#4a6285] dark:text-[#a8b2d1]">
+                          <p className="mt-1.5 text-[13px] text-[var(--muted)]">
                             {/^(https?:\/\/|moodlemobile:\/\/)?(ws)?token=\/?$/i.test(
                               ssoTokenInput.replace(/\s+/g, '')
                             )
@@ -2545,7 +2574,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       <button
                         type="submit"
                         disabled={connecting}
-                        className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-sm font-bold hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
+                        className="inline-flex items-center justify-center gap-2 min-h-[48px] px-5 py-2.5 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[14px] font-semibold disabled:opacity-60 transition-colors cursor-pointer"
                       >
                         {connecting ? (
                           <>
@@ -2568,37 +2597,37 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
           {/* Right Column: Security & Features Info */}
           <aside className="lg:col-span-4 space-y-4">
-            <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 space-y-3.5">
-              <div className="flex items-center gap-2 text-[#0f766e] dark:text-[#64ffda]">
+            <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 space-y-3.5 shadow-[0_1px_4px_rgba(31,42,36,0.04)]">
+              <div className="flex items-center gap-2 text-[var(--green-dark)]">
                 <ShieldCheck className="w-5 h-5" />
-                <h3 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                <h3 className="font-display text-[17px] font-semibold text-[var(--ink)]">
                   {t.securityTitle}
                 </h3>
               </div>
-              <ul className="space-y-2.5 text-xs sm:text-sm text-[#4a6285] dark:text-[#a8b2d1]">
+              <ul className="space-y-2.5 text-[14px] text-[var(--muted)]">
                 <li className="flex items-start gap-2">
-                  <Check className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda] shrink-0 mt-0.5" />
+                  <Check className="w-4 h-4 text-[var(--green)] shrink-0 mt-0.5" />
                   <span>{t.secBullet1}</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <Check className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda] shrink-0 mt-0.5" />
+                  <Check className="w-4 h-4 text-[var(--green)] shrink-0 mt-0.5" />
                   <span>{t.secBullet2}</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <Check className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda] shrink-0 mt-0.5" />
+                  <Check className="w-4 h-4 text-[var(--green)] shrink-0 mt-0.5" />
                   <span>{t.secBullet3}</span>
                 </li>
               </ul>
             </div>
 
-            <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 space-y-2.5">
-              <div className="flex items-center gap-2 text-[#FF4081]">
+            <div className="rounded-[20px] border border-[var(--line)] bg-[var(--yellow-light)] p-5 space-y-2.5">
+              <div className="flex items-center gap-2 text-[var(--yellow)]">
                 <Sparkles className="w-4 h-4" />
-                <h3 className="font-display text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                <h3 className="font-display text-[16px] font-semibold text-[var(--ink)]">
                   {t.compatTitle}
                 </h3>
               </div>
-              <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] leading-relaxed">
+              <p className="text-[14px] text-[var(--muted)] leading-relaxed">
                 {t.compatBody}
               </p>
             </div>
@@ -2609,14 +2638,14 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
         <div className="space-y-5">
           {/* Expired Token Banner */}
           {state.connection?.status === 'expired' && (
-            <div className="rounded-2xl border border-amber-500/40 bg-amber-500/12 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="rounded-[20px] border border-[var(--yellow)]/40 bg-[var(--yellow-light)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3">
-                <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5" />
+                <AlertTriangle className="w-5 h-5 text-[var(--yellow)] shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                  <p className="text-[14px] font-semibold text-[var(--ink)]">
                     {t.expiredBannerTitle}
                   </p>
-                  <p className="text-xs text-[#4a6285] dark:text-[#ccd6f6] mt-0.5">
+                  <p className="text-[13px] text-[var(--muted)] mt-0.5">
                     {t.expiredBannerSub}
                   </p>
                 </div>
@@ -2624,23 +2653,23 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               <button
                 type="button"
                 onClick={handleStartReconnect}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs sm:text-sm font-bold shrink-0 cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold shrink-0 cursor-pointer"
               >
                 {t.reconnectBtn}
               </button>
             </div>
           )}
 
-          {/* Connection Header & KPI Overview */}
-          <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-5 space-y-4">
+          {/* Connection Header & Minimalist Unboxed KPI Overview */}
+          <section className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6 space-y-5 shadow-[0_1px_4px_rgba(31,42,36,0.04)]">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="space-y-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-[13px]">
                   <span
                     className={`inline-flex items-center gap-1.5 font-semibold ${
                       state.connection?.status === 'expired'
-                        ? 'text-amber-700 dark:text-amber-300'
-                        : 'text-emerald-700 dark:text-emerald-300'
+                        ? 'text-[var(--yellow)]'
+                        : 'text-[var(--green-dark)]'
                     }`}
                   >
                     {state.connection?.status === 'expired' ? (
@@ -2652,12 +2681,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       {state.connection?.status === 'expired' ? t.statusExpired : t.statusConnected}
                     </span>
                   </span>
-                  <span className="text-[#8892b0]">·</span>
-                  <span className="font-mono text-[#324a6d] dark:text-[#a8b2d1]">
+                  <span className="text-[var(--muted)]">·</span>
+                  <span className="text-[var(--muted)]">
                     {state.connection?.authType === 'sso' ? t.authSsoLabel : t.authStandardLabel}
                   </span>
-                  <span className="text-[#8892b0]">·</span>
-                  <span className="font-mono tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
+                  <span className="text-[var(--muted)]">·</span>
+                  <span className="tabular-nums text-[var(--muted)]">
                     {t.lastSync}{' '}
                     {state.connection?.lastSyncedAt
                       ? new Date(state.connection.lastSyncedAt).toLocaleString(t.locale, {
@@ -2670,23 +2699,23 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   </span>
                 </div>
 
-                <h2 className="font-display text-lg sm:text-xl font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
+                <h2 className="font-display text-[18px] sm:text-[20px] font-semibold text-[var(--ink)] truncate">
                   {state.connection?.universityName}
                 </h2>
 
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[var(--muted)]">
                   <span className="inline-flex items-center gap-1.5">
-                    <UserCheck className="w-3.5 h-3.5 text-[#0f766e] dark:text-[#64ffda]" />
-                    <strong className="text-[#0a192f] dark:text-[#e6f1ff]">
+                    <UserCheck className="w-3.5 h-3.5 text-[var(--green)]" />
+                    <strong className="text-[var(--ink)]">
                       {state.connection?.moodleFullName}
                     </strong>
                   </span>
-                  <span className="text-[#8892b0]">·</span>
+                  <span className="text-[var(--muted)]">·</span>
                   <a
                     href={state.connection?.baseUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 hover:underline text-[#0284c7] dark:text-[#38bdf8] truncate max-w-[260px]"
+                    className="inline-flex items-center gap-1 hover:underline text-[var(--blue)] truncate max-w-[260px]"
                   >
                     <Globe className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{state.connection?.baseUrl}</span>
@@ -2694,68 +2723,89 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 </div>
               </div>
 
-              {/* Action Buttons */}
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <Link
-                  to="/calendar"
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs sm:text-sm font-semibold text-[#0a192f] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <CalendarClock className="w-4 h-4" />
-                  <span>{APP_COPY[language].nav.calendarFull}</span>
-                </Link>
-
+              {/* Clean Header Actions: 1 Sync CTA + Overflow Menu */}
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={handleSyncNow}
                   disabled={syncing}
-                  className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs sm:text-sm font-bold hover:opacity-95 disabled:opacity-60 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] sm:text-[14px] font-semibold disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
                   <span>{syncing ? t.syncingBtn : t.syncNowBtn}</span>
                 </button>
 
-                {!confirmDisconnect ? (
+                <div className="relative" data-lms-menu>
                   <button
                     type="button"
-                    onClick={() => setConfirmDisconnect(true)}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs sm:text-sm font-semibold text-[#324a6d] dark:text-[#a8b2d1] hover:border-rose-500/50 hover:text-rose-600 dark:hover:text-rose-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => setLmsHeaderMenuOpen((v) => !v)}
+                    aria-label={APP_COPY[language].nav.moreActions}
+                    className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--green)] hover:text-[var(--ink)] transition-colors cursor-pointer"
                   >
-                    <Unlink className="w-4 h-4" />
-                    <span>{t.disconnectBtn}</span>
+                    <MoreHorizontal className="w-4 h-4" />
                   </button>
-                ) : (
-                  <div className="inline-flex items-center gap-1.5 bg-rose-500/10 border border-rose-500/35 rounded-xl p-1">
-                    <button
-                      type="button"
-                      disabled={disconnecting}
-                      onClick={handleDisconnect}
-                      className="min-h-[34px] px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold whitespace-nowrap cursor-pointer"
-                    >
-                      {disconnecting ? t.disconnectingBtn : t.confirmDisconnectBtn}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDisconnect(false)}
-                      className="min-h-[34px] px-2.5 rounded-lg text-xs font-semibold text-[#324a6d] dark:text-[#ccd6f6] hover:bg-white/60 dark:hover:bg-[#0a192f] whitespace-nowrap cursor-pointer"
-                    >
-                      {t.cancelBtn}
-                    </button>
-                  </div>
-                )}
+
+                  {lmsHeaderMenuOpen && (
+                    <div className="absolute right-0 mt-2 w-56 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] shadow-xl p-2 space-y-1 z-40">
+                      <Link
+                        to="/calendar"
+                        onClick={() => setLmsHeaderMenuOpen(false)}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)]"
+                      >
+                        <CalendarClock className="w-4 h-4 text-[var(--blue)]" />
+                        <span>{APP_COPY[language].nav.calendarFull}</span>
+                      </Link>
+
+                      {!confirmDisconnect ? (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDisconnect(true)}
+                          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] text-[13px] font-medium text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 cursor-pointer text-left"
+                        >
+                          <Unlink className="w-4 h-4" />
+                          <span>{t.disconnectBtn}</span>
+                        </button>
+                      ) : (
+                        <div className="p-2.5 rounded-[12px] bg-rose-500/10 space-y-2">
+                          <p className="text-[12px] font-semibold text-rose-700 dark:text-rose-300">
+                            {t.disconnectBtn}?
+                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={disconnecting}
+                              onClick={handleDisconnect}
+                              className="flex-1 py-2 rounded-[10px] bg-rose-600 hover:bg-rose-700 text-white text-[12px] font-semibold cursor-pointer"
+                            >
+                              {disconnecting ? t.disconnectingBtn : t.confirmDisconnectBtn}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDisconnect(false)}
+                              className="px-2.5 py-2 rounded-[10px] text-[12px] font-semibold text-[var(--muted)] hover:bg-[var(--soft)] cursor-pointer"
+                            >
+                              {t.cancelBtn}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
-            {/* Interactive 4-Metric KPI Strip */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-3 border-t border-[#dbe7f7] dark:border-[#233554]">
+            {/* Unboxed Hairline 4-Metric KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[var(--line)] pt-4 border-t border-[var(--line)]">
               <button
                 type="button"
                 onClick={() => setActiveTab('deadlines')}
-                className="text-left rounded-2xl border border-[#e2ecfa] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f]/70 hover:border-[#FF4081]/50 p-3 transition-colors cursor-pointer"
+                className="text-left px-3 py-2 lg:first:pl-0 hover:bg-[var(--soft)]/60 rounded-[12px] lg:rounded-none transition-colors cursor-pointer"
               >
-                <p className="text-[11px] font-medium text-[#4a6285] dark:text-[#a8b2d1]">
+                <p className="text-[13px] font-medium text-[var(--muted)]">
                   {t.kpiPendingTasks}
                 </p>
-                <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#FF4081] mt-0.5">
+                <p className="font-display text-[22px] font-semibold tabular-nums text-[var(--yellow)] mt-0.5">
                   {pendingAssignmentsCount}
                 </p>
               </button>
@@ -2763,16 +2813,16 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               <button
                 type="button"
                 onClick={() => setActiveTab('attendance')}
-                className="text-left rounded-2xl border border-[#e2ecfa] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f]/70 hover:border-[#7C5CBF]/50 p-3 transition-colors cursor-pointer"
+                className="text-left px-3 py-2 hover:bg-[var(--soft)]/60 rounded-[12px] lg:rounded-none transition-colors cursor-pointer"
               >
-                <p className="text-[11px] font-medium text-[#4a6285] dark:text-[#a8b2d1]">
+                <p className="text-[13px] font-medium text-[var(--muted)]">
                   {t.kpiAutoAttend}
                 </p>
                 <p
-                  className={`font-mono text-sm sm:text-base font-bold tabular-nums mt-1 truncate ${
+                  className={`font-display text-[17px] sm:text-[18px] font-semibold tabular-nums mt-1 truncate ${
                     autoPrefs.autoEnabled
-                      ? 'text-[#7C5CBF] dark:text-[#c4b5fd]'
-                      : 'text-[#4a6285] dark:text-[#8892b0]'
+                      ? 'text-[var(--green-dark)]'
+                      : 'text-[var(--muted)]'
                   }`}
                 >
                   {autoPrefs.autoEnabled
@@ -2784,12 +2834,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               <button
                 type="button"
                 onClick={() => setActiveTab('courses')}
-                className="text-left rounded-2xl border border-[#e2ecfa] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f]/70 hover:border-[#0f766e]/50 dark:hover:border-[#64ffda]/50 p-3 transition-colors cursor-pointer"
+                className="text-left px-3 py-2 hover:bg-[var(--soft)]/60 rounded-[12px] lg:rounded-none transition-colors cursor-pointer"
               >
-                <p className="text-[11px] font-medium text-[#4a6285] dark:text-[#a8b2d1]">
+                <p className="text-[13px] font-medium text-[var(--muted)]">
                   {t.kpiCourses}
                 </p>
-                <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff] mt-0.5">
+                <p className="font-display text-[22px] font-semibold tabular-nums text-[var(--ink)] mt-0.5">
                   {state.courses.length}
                 </p>
               </button>
@@ -2797,36 +2847,34 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               <button
                 type="button"
                 onClick={() => setActiveTab('announcements')}
-                className="text-left rounded-2xl border border-[#e2ecfa] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f]/70 hover:border-[#0284c7]/50 p-3 transition-colors cursor-pointer"
+                className="text-left px-3 py-2 lg:last:pr-0 hover:bg-[var(--soft)]/60 rounded-[12px] lg:rounded-none transition-colors cursor-pointer"
               >
-                <p className="text-[11px] font-medium text-[#4a6285] dark:text-[#a8b2d1]">
+                <p className="text-[13px] font-medium text-[var(--muted)]">
                   {t.kpiAnnouncements}
                 </p>
-                <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#0284c7] dark:text-[#38bdf8] mt-0.5">
+                <p className="font-display text-[22px] font-semibold tabular-nums text-[var(--blue)] mt-0.5">
                   {state.announcements.length}
                 </p>
               </button>
             </div>
 
-            {/* Today at a Glance: Nearest Deadline & Scheduled Auto-Attendance */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="rounded-2xl border border-[#e2ecfa] dark:border-[#233554] bg-[#f8fbff] dark:bg-[#0a192f]/55 p-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0 space-y-0.5">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#FF4081] flex items-center gap-1.5">
+            {/* Clean 1-Line Glance Summary (Zero nested inner boxes) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-4 border-t border-[var(--line)]">
+              <div className="flex items-center justify-between gap-3 min-w-0">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold text-[var(--yellow)] flex items-center gap-1.5">
                     <CalendarClock className="w-3.5 h-3.5 shrink-0" />
                     <span>{t.glanceNextDeadlineTitle}</span>
                   </p>
                   {nextDeadlineTask ? (
-                    <>
-                      <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
-                        {nextDeadlineTask.title}
-                      </p>
-                      <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] font-mono truncate">
-                        {nextDeadlineTask.courseShortname} · {formatDueDate(nextDeadlineTask.dueDate, t)}
-                      </p>
-                    </>
+                    <p className="text-[13px] font-medium text-[var(--ink)] truncate mt-0.5">
+                      {nextDeadlineTask.title}{' '}
+                      <span className="text-[var(--muted)] tabular-nums">
+                        · {nextDeadlineTask.courseShortname} · {formatDueDate(nextDeadlineTask.dueDate, t)}
+                      </span>
+                    </p>
                   ) : (
-                    <p className="text-xs font-medium text-[#0f766e] dark:text-[#64ffda]">
+                    <p className="text-[13px] text-[var(--green-dark)] mt-0.5">
                       {t.glanceNoDeadline}
                     </p>
                   )}
@@ -2838,224 +2886,194 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       ? handleOpenSubmissionModal(nextDeadlineTask)
                       : setActiveTab('deadlines')
                   }
-                  className="px-3 py-1.5 rounded-xl bg-[#FF4081]/12 text-[#D81B60] dark:text-[#FF8AB3] text-xs font-bold hover:bg-[#FF4081]/20 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="text-[13px] font-semibold text-[var(--green-dark)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {nextDeadlineTask ? t.submitTaskBtn : t.tabDeadlines}
+                  {nextDeadlineTask ? t.submitTaskBtn : t.tabDeadlines} →
                 </button>
               </div>
 
-              <div className="rounded-2xl border border-[#e2ecfa] dark:border-[#233554] bg-[#f8fbff] dark:bg-[#0a192f]/55 p-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0 space-y-0.5">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7C5CBF] dark:text-[#c4b5fd] flex items-center gap-1.5">
+              <div className="flex items-center justify-between gap-3 min-w-0">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold text-[var(--blue)] flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5 shrink-0" />
                     <span>{t.glanceAutoAttendTitle}</span>
                   </p>
-                  {autoAttendGlance.totalRuleCount === 0 && autoAttendGlance.enabledCourseCount === 0 ? (
-                    <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] truncate">
-                      {t.glanceNoRules}
-                    </p>
-                  ) : (
-                    <>
-                      <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
-                        {autoPrefs.autoEnabled && autoAttendGlance.activeRuleCount > 0
-                          ? `${t.glanceActiveNow} (${autoAttendGlance.activeRuleCount})`
-                          : t.glanceScheduledCount(
-                              autoAttendGlance.totalRuleCount || autoAttendGlance.enabledCourseCount
-                            )}
-                      </p>
-                      <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] truncate">
-                        {t.backgroundSchedulerHint}
-                      </p>
-                    </>
-                  )}
+                  <p className="text-[13px] font-medium text-[var(--ink)] truncate mt-0.5">
+                    {autoAttendGlance.totalRuleCount === 0 && autoAttendGlance.enabledCourseCount === 0
+                      ? t.glanceNoRules
+                      : autoPrefs.autoEnabled && autoAttendGlance.activeRuleCount > 0
+                        ? `${t.glanceActiveNow} (${autoAttendGlance.activeRuleCount})`
+                        : t.glanceScheduledCount(
+                            autoAttendGlance.totalRuleCount || autoAttendGlance.enabledCourseCount
+                          )}
+                  </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setActiveTab('attendance')}
-                  className="px-3 py-1.5 rounded-xl bg-[#7C5CBF]/15 text-[#5F419B] dark:text-[#ddd6fe] text-xs font-bold hover:bg-[#7C5CBF]/25 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="text-[13px] font-semibold text-[var(--blue)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {t.tabAttendance}
+                  {t.tabAttendance} →
                 </button>
               </div>
             </div>
           </section>
 
-          {/* Navigation Tabs & Search Filter */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-              <button
-                type="button"
-                onClick={() => setActiveTab('deadlines')}
-                className={`inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  activeTab === 'deadlines'
-                    ? 'bg-[#FF4081] text-white shadow-xs'
-                    : 'bg-white dark:bg-[#172a45] text-[#324a6d] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#FF4081]/50'
-                }`}
-              >
-                <CalendarClock className="w-4 h-4" />
-                <span>{t.tabDeadlines}</span>
-                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-md bg-black/15">
-                  {pendingAssignmentsCount}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('attendance')}
-                className={`inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  activeTab === 'attendance'
-                    ? 'bg-[#7C5CBF] text-white shadow-xs'
-                    : 'bg-white dark:bg-[#172a45] text-[#324a6d] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#7C5CBF]/50'
-                }`}
-              >
-                <ClipboardCheck className="w-4 h-4" />
-                <span>{t.tabAttendance}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('grades')}
-                className={`inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  activeTab === 'grades'
-                    ? 'bg-[#d97706] text-white shadow-xs'
-                    : 'bg-white dark:bg-[#172a45] text-[#324a6d] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#d97706]/50'
-                }`}
-              >
-                <Award className="w-4 h-4" />
-                <span>{t.tabGrades}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('announcements')}
-                className={`inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  activeTab === 'announcements'
-                    ? 'bg-[#0284c7] text-white shadow-xs'
-                    : 'bg-white dark:bg-[#172a45] text-[#324a6d] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#38bdf8]/50'
-                }`}
-              >
-                <Megaphone className="w-4 h-4" />
-                <span>{t.tabAnnouncements}</span>
-                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-md bg-black/15">
-                  {state.announcements.length}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('courses')}
-                className={`inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  activeTab === 'courses'
-                    ? 'bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] shadow-xs'
-                    : 'bg-white dark:bg-[#172a45] text-[#324a6d] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda]/50'
-                }`}
-              >
-                <BookOpen className="w-4 h-4" />
-                <span>{t.tabCourses}</span>
-                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-md bg-black/15">
-                  {state.courses.length}
-                </span>
-              </button>
+          {/* Minimalist Underline Tabs & Search */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[var(--line)]">
+            <div className="flex items-center gap-5 overflow-x-auto no-scrollbar -mb-px">
+              {(
+                [
+                  { key: 'deadlines', label: t.tabDeadlines, icon: CalendarClock, count: pendingAssignmentsCount },
+                  { key: 'attendance', label: t.tabAttendance, icon: ClipboardCheck },
+                  { key: 'grades', label: t.tabGrades, icon: Award },
+                  { key: 'announcements', label: t.tabAnnouncements, icon: Megaphone, count: state.announcements.length },
+                  { key: 'courses', label: t.tabCourses, icon: BookOpen, count: state.courses.length },
+                ] as Array<{
+                  key: 'deadlines' | 'attendance' | 'grades' | 'announcements' | 'courses';
+                  label: string;
+                  icon: React.ComponentType<{ className?: string }>;
+                  count?: number;
+                }>
+              ).map(({ key, label, icon: Icon, count }) => {
+                const active = activeTab === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setActiveTab(key)}
+                    className={`inline-flex items-center gap-2 py-3 text-[14px] whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[var(--green)] text-[var(--green-dark)] font-semibold'
+                        : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)] font-medium'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{label}</span>
+                    {count !== undefined && (
+                      <span className="text-[12px] tabular-nums opacity-75">
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="relative w-full sm:w-64 shrink-0">
-              <Search className="w-4 h-4 text-[#4a6285] dark:text-[#a8b2d1] absolute left-3 top-1/2 -translate-y-1/2" />
+            <div className="relative w-full lg:w-64 shrink-0 pb-2 lg:pb-1.5">
+              <Search className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t.searchPlaceholder}
-                className="w-full min-h-[40px] pl-9 pr-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-xs sm:text-sm text-[#0a192f] dark:text-[#e6f1ff] placeholder-[#7a92b5] focus:outline-none focus:border-[#64ffda]"
+                className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--green)]"
               />
             </div>
           </div>
 
-          {/* Unified Course Filter, Sort & Quick Actions Toolbar */}
-          <div className="rounded-2xl border border-[#dbe7f7] dark:border-[#233554] bg-white/90 dark:bg-[#172a45]/90 p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          {/* Unboxed Course Filter, Sort & Overflow Options */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#f4f8ff] dark:bg-[#0a192f] px-2.5 min-h-[38px] max-w-full">
-                <BookOpen className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />
+              <div className="inline-flex items-center gap-1.5 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] px-3 min-h-[44px] max-w-full">
+                <BookOpen className="w-4 h-4 text-[var(--blue)] shrink-0" />
                 <select
                   aria-label={t.allCoursesFilter}
                   value={selectedCourseFilter}
                   onChange={(e) => setSelectedCourseFilter(e.target.value)}
-                  className="bg-transparent text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none max-w-[220px] sm:max-w-[260px] truncate py-1 cursor-pointer"
+                  className="bg-transparent text-[13px] font-semibold text-[var(--ink)] focus:outline-none max-w-[200px] sm:max-w-[240px] truncate py-1 cursor-pointer"
                 >
-                  <option value="all" className="bg-white dark:bg-[#0a192f]">
+                  <option value="all" className="bg-[var(--surface)] text-[var(--ink)]">
                     {t.allCoursesFilter} ({visibleCourses.length})
                   </option>
                   {visibleCourses.map((c) => (
-                    <option key={c.id} value={c.id} className="bg-white dark:bg-[#0a192f]">
+                    <option key={c.id} value={c.id} className="bg-[var(--surface)] text-[var(--ink)]">
                       {c.shortname} — {c.fullname}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#f4f8ff] dark:bg-[#0a192f] px-2.5 min-h-[38px]">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#7C5CBF] dark:text-[#c4b5fd] shrink-0" />
-                <span className="text-[11px] font-medium text-[#4a6285] dark:text-[#a8b2d1] hidden sm:inline">
-                  {t.sortLabel}
-                </span>
+              <div className="inline-flex items-center gap-1.5 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] px-3 min-h-[44px]">
+                <SlidersHorizontal className="w-4 h-4 text-[var(--green)] shrink-0" />
                 <select
                   aria-label={t.sortLabel}
                   value={sortOrder}
                   onChange={(e) =>
                     setSortOrder(e.target.value as 'due_asc' | 'course_asc' | 'status_urgent')
                   }
-                  className="bg-transparent text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none py-1 cursor-pointer"
+                  className="bg-transparent text-[13px] font-semibold text-[var(--ink)] focus:outline-none py-1 cursor-pointer"
                 >
-                  <option value="due_asc" className="bg-white dark:bg-[#0a192f]">
+                  <option value="due_asc" className="bg-[var(--surface)] text-[var(--ink)]">
                     {t.sortByDue}
                   </option>
-                  <option value="course_asc" className="bg-white dark:bg-[#0a192f]">
+                  <option value="course_asc" className="bg-[var(--surface)] text-[var(--ink)]">
                     {t.sortByCourse}
                   </option>
-                  <option value="status_urgent" className="bg-white dark:bg-[#0a192f]">
+                  <option value="status_urgent" className="bg-[var(--surface)] text-[var(--ink)]">
                     {t.sortByStatus}
                   </option>
                 </select>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="relative shrink-0" data-lms-menu>
               <button
                 type="button"
-                onClick={handleExportIcsCalendar}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#38bdf8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => setLmsToolbarMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
               >
-                <CalendarPlus className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
-                <span>{t.exportIcsBtn}</span>
+                <span>{APP_COPY[language].nav.moreActions}</span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-60" />
               </button>
 
-              <button
-                type="button"
-                disabled={syncingReminders}
-                onClick={handleSyncDeadlinesToReminders}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0f766e]/12 dark:bg-[#64ffda]/14 border border-[#0f766e]/25 dark:border-[#64ffda]/30 text-xs font-semibold text-[#0f766e] dark:text-[#64ffda] hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {syncingReminders ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <BellRing className="w-3.5 h-3.5" />
-                )}
-                <span>{t.syncRemindersBtn}</span>
-              </button>
+              {lmsToolbarMenuOpen && (
+                <div className="absolute right-0 mt-2 w-60 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] shadow-xl p-2 space-y-1 z-40">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLmsToolbarMenuOpen(false);
+                      handleExportIcsCalendar();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
+                  >
+                    <CalendarPlus className="w-4 h-4 text-[var(--blue)]" />
+                    <span>{t.exportIcsBtn}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={syncingReminders}
+                    onClick={() => {
+                      setLmsToolbarMenuOpen(false);
+                      handleSyncDeadlinesToReminders();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
+                  >
+                    {syncingReminders ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-[var(--green)]" />
+                    ) : (
+                      <BellRing className="w-4 h-4 text-[var(--green)]" />
+                    )}
+                    <span>{t.syncRemindersBtn}</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
           {/* TAB 1: UPCOMING DEADLINES & SUBMISSION */}
           {activeTab === 'deadlines' && (
-            <section className="space-y-3">
+            <section className="space-y-4">
               {urgentDeadlinesCount > 0 && (
-                <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex items-center justify-between gap-3">
+                <div className="rounded-[20px] border border-[var(--yellow)]/35 bg-[var(--yellow-light)] px-4 py-3.5 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0" />
+                    <AlertTriangle className="w-4 h-4 text-[var(--yellow)] shrink-0" />
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-amber-800 dark:text-amber-200">
+                      <p className="text-[13px] font-bold text-[var(--yellow)]">
                         {t.urgentBannerTitle}
                       </p>
-                      <p className="text-[11px] text-amber-700 dark:text-amber-300/90">
+                      <p className="text-[13px] text-[var(--ink)]/85">
                         {t.urgentBannerSub(urgentDeadlinesCount)}
                       </p>
                     </div>
@@ -3063,18 +3081,18 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 </div>
               )}
 
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[13px] text-[var(--muted)]">
                   {t.deadlinesSortHint}
                 </p>
-                <div className="inline-flex rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-0.5 shrink-0">
+                <div className="inline-flex rounded-[14px] border border-[var(--line)] bg-[var(--soft)] p-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => setAssignmentFilter('pending')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    className={`px-3.5 py-1.5 rounded-[10px] text-[13px] font-semibold cursor-pointer transition-colors ${
                       assignmentFilter === 'pending'
-                        ? 'bg-[#e6f1ff] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#64ffda]'
-                        : 'text-[#4a6285] dark:text-[#a8b2d1]'
+                        ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     {t.filterPending}
@@ -3082,10 +3100,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   <button
                     type="button"
                     onClick={() => setAssignmentFilter('all')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    className={`px-3.5 py-1.5 rounded-[10px] text-[13px] font-semibold cursor-pointer transition-colors ${
                       assignmentFilter === 'all'
-                        ? 'bg-[#e6f1ff] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#64ffda]'
-                        : 'text-[#4a6285] dark:text-[#a8b2d1]'
+                        ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     {t.filterAll}
@@ -3094,17 +3112,17 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               </div>
 
               {filteredAssignments.length === 0 ? (
-                <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-8 text-center space-y-2">
-                  <CheckCircle2 className="w-8 h-8 text-[#0f766e] dark:text-[#64ffda] mx-auto" />
-                  <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-8 text-center space-y-2">
+                  <CheckCircle2 className="w-8 h-8 text-[var(--green)] mx-auto" />
+                  <p className="text-[15px] font-bold text-[var(--ink)]">
                     {assignmentFilter === 'pending' ? t.emptyPending : t.emptyAllTasks}
                   </p>
-                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                  <p className="text-[13px] text-[var(--muted)]">
                     {t.emptyTasksHint}
                   </p>
                 </div>
               ) : (
-                <div className="space-y-2.5">
+                <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] divide-y divide-[var(--line)]">
                   {filteredAssignments.map((assign) => {
                     const badge = getDueBadge(
                       assign.dueDate,
@@ -3115,16 +3133,13 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     );
                     const isDraft =
                       assign.submissionStatus === 'draft' && !assign.isCompleted;
+                    const menuOpen = openAssignMenuId === assign.id;
                     return (
                       <article
                         key={assign.id}
-                        className={`rounded-2xl border p-4 transition-colors ${
-                          assign.isCompleted
-                            ? 'border-[#dbe7f7] dark:border-[#233554]/70 bg-white/70 dark:bg-[#172a45]/60 opacity-85'
-                            : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45]'
-                        }`}
+                        className={`p-4 sm:p-5 transition-colors ${assign.isCompleted ? 'opacity-70' : ''}`}
                       >
-                        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div className="flex items-start gap-3 min-w-0">
                             <button
                               type="button"
@@ -3138,94 +3153,109 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                     ? `Tandai ${assign.title} belum selesai`
                                     : `Tandai ${assign.title} selesai`
                               }
-                              className={`mt-0.5 w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                              className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                                 assign.isCompleted
-                                  ? 'bg-[#0f766e] dark:bg-[#64ffda] border-[#0f766e] dark:border-[#64ffda] text-white dark:text-[#0a192f]'
-                                  : 'border-[#93b4dc] dark:border-[#3b5984] hover:border-[#64ffda]'
+                                  ? 'bg-[var(--green)] border-[var(--green)] text-white'
+                                  : 'border-[var(--line)] bg-[var(--soft)] hover:border-[var(--green)]'
                               }`}
                             >
-                              {assign.isCompleted && <Check className="w-4 h-4 stroke-[2.5]" />}
+                              {assign.isCompleted && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
                             </button>
 
                             <div className="min-w-0 space-y-1.5">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[#e6f1ff] dark:bg-[#0a192f] text-[#0284c7] dark:text-[#38bdf8]">
+                              <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                                <span className="px-2 py-0.5 rounded-full font-semibold bg-[var(--blue-light)] text-[var(--blue)]">
                                   {assign.courseShortname}
                                 </span>
-                                <span
-                                  className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${badge.className}`}
-                                >
+                                <span className={`px-2.5 py-0.5 rounded-full font-semibold border ${badge.className}`}>
                                   {badge.label}
                                 </span>
                                 {isDraft && (
-                                  <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold border border-[#38bdf8]/40 bg-[#38bdf8]/12 text-[#0284c7] dark:text-[#38bdf8]">
+                                  <span className="px-2.5 py-0.5 rounded-full font-semibold border border-[var(--blue)]/30 bg-[var(--blue-light)] text-[var(--blue)]">
                                     {t.dueBadges.draft}
                                   </span>
                                 )}
                               </div>
 
                               <h3
-                                className={`text-sm sm:text-base font-bold text-[#0a192f] dark:text-[#e6f1ff] ${
-                                  assign.isCompleted ? 'line-through opacity-70' : ''
+                                className={`text-[15px] font-bold text-[var(--ink)] ${
+                                  assign.isCompleted ? 'line-through' : ''
                                 }`}
                               >
                                 {assign.title}
                               </h3>
 
-                              <p className="text-xs font-mono tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
+                              <p className="text-[13px] tabular-nums text-[var(--muted)]">
                                 {t.dueLabel} {formatDueDate(assign.dueDate, t)}
                               </p>
-
-                              {assign.description && (
-                                <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] line-clamp-2 leading-relaxed">
-                                  {assign.description}
-                                </p>
-                              )}
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {/* 1 Primary Submit CTA + Overflow Menu */}
+                          <div className="flex items-center gap-2 shrink-0 pl-8 sm:pl-0">
                             <button
                               type="button"
                               onClick={() => handleOpenSubmissionModal(assign)}
-                              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                             >
-                              <UploadCloud className="w-3.5 h-3.5" />
+                              <UploadCloud className="w-4 h-4" />
                               <span>{t.submitTaskBtn}</span>
                             </button>
 
-                            <button
-                              type="button"
-                              disabled={creatingNoteAssignId === assign.id}
-                              onClick={() => handleCreateStudyNoteFromTask(assign)}
-                              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#0f766e]/12 dark:bg-[#64ffda]/14 text-[#0f766e] dark:text-[#64ffda] text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              <NotebookPen className="w-3.5 h-3.5" />
-                              <span>{t.studyTaskBtn}</span>
-                            </button>
+                            <div className="relative" data-lms-menu>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOpenAssignMenuId((id) => (id === assign.id ? null : assign.id))
+                                }
+                                aria-label={APP_COPY[language].nav.moreActions}
+                                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer transition-colors"
+                              >
+                                <MoreHorizontal className="w-4 h-4" />
+                              </button>
 
-                            <button
-                              type="button"
-                              onClick={() =>
-                                navigate(
-                                  `/arena?topic=${encodeURIComponent(`${assign.courseShortname}: ${assign.title}`)}`
-                                )
-                              }
-                              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#7C5CBF]/12 dark:bg-[#7C5CBF]/25 text-[#5F419B] dark:text-[#ddd6fe] text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              <Sparkles className="w-3.5 h-3.5" />
-                              <span>{t.practiceQuizBtn}</span>
-                            </button>
+                              {menuOpen && (
+                                <div className="absolute right-0 mt-1.5 w-56 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] shadow-xl p-1.5 space-y-0.5 z-30">
+                                  <button
+                                    type="button"
+                                    disabled={creatingNoteAssignId === assign.id}
+                                    onClick={() => {
+                                      setOpenAssignMenuId(null);
+                                      handleCreateStudyNoteFromTask(assign);
+                                    }}
+                                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
+                                  >
+                                    <NotebookPen className="w-4 h-4 text-[var(--green)]" />
+                                    <span>{t.studyTaskBtn}</span>
+                                  </button>
 
-                            <a
-                              href={assign.courseUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap shrink-0"
-                            >
-                              <span>{t.openInLms}</span>
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenAssignMenuId(null);
+                                      navigate(
+                                        `/arena?topic=${encodeURIComponent(`${assign.courseShortname}: ${assign.title}`)}`
+                                      );
+                                    }}
+                                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
+                                  >
+                                    <Sparkles className="w-4 h-4 text-[var(--yellow)]" />
+                                    <span>{t.practiceQuizBtn}</span>
+                                  </button>
+
+                                  <a
+                                    href={assign.courseUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={() => setOpenAssignMenuId(null)}
+                                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)]"
+                                  >
+                                    <ExternalLink className="w-4 h-4 text-[var(--blue)]" />
+                                    <span>{t.openInLms}</span>
+                                  </a>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </article>
@@ -3239,12 +3269,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           {/* TAB 2: ATTENDANCE (MOODLE CHECK-IN + SMART AUTO-INPUT + PERSONAL LOG) */}
           {activeTab === 'attendance' && (
             <section className="space-y-5">
-              <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h3 className="font-display text-base sm:text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                  <h3 className="font-display text-[17px] font-semibold text-[var(--ink)]">
                     {t.attendanceTitle}
                   </h3>
-                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
+                  <p className="text-[13px] text-[var(--muted)] mt-0.5">
                     {t.attendanceSub}
                   </p>
                 </div>
@@ -3252,31 +3282,31 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   type="button"
                   onClick={fetchAttendance}
                   disabled={loadingAttendance}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl bg-[#7C5CBF] hover:opacity-95 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-60 text-white text-[13px] font-semibold whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer transition-colors"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingAttendance ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-4 h-4 ${loadingAttendance ? 'animate-spin' : ''}`} />
                   <span>{t.attendanceLoadBtn}</span>
                 </button>
               </div>
 
               {/* Scheduled Smart Auto-Input Attendance Panel */}
-              <div className="rounded-2xl border border-[#7C5CBF]/35 bg-white dark:bg-[#172a45] p-4 sm:p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-[#7C5CBF]/15 dark:bg-[#7C5CBF]/30 flex items-center justify-center shrink-0">
-                      <Zap className="w-4 h-4 text-[#5F419B] dark:text-[#ddd6fe]" />
+              <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-[12px] bg-[var(--green-light)] flex items-center justify-center shrink-0">
+                      <Zap className="w-5 h-5 text-[var(--green-dark)]" />
                     </div>
                     <div className="min-w-0">
-                      <h4 className="font-display text-sm sm:text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                      <h4 className="font-display text-[16px] font-semibold text-[var(--ink)]">
                         {t.autoAttendTitle}
                       </h4>
-                      <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                      <p className="text-[13px] text-[var(--muted)]">
                         {t.autoAttendDesc}
                       </p>
                     </div>
                   </div>
 
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer shrink-0">
+                  <label className="inline-flex items-center gap-2 text-[13px] font-semibold text-[var(--ink)] cursor-pointer shrink-0">
                     <input
                       type="checkbox"
                       checked={autoPrefs.autoEnabled}
@@ -3285,7 +3315,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         setAutoPrefs(next);
                         writeAutoAttendPrefs(activeUid, next);
                       }}
-                      className="w-4 h-4 accent-[#7C5CBF] rounded cursor-pointer"
+                      className="w-4 h-4 accent-[var(--green)] rounded cursor-pointer"
                     />
                     <span>{t.autoAttendToggle}</span>
                   </label>
@@ -3293,31 +3323,31 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
                 {/* Course Picker for Auto Check-In */}
                 {visibleCourses.length > 0 && (
-                  <div className="rounded-xl border border-[#e2ecfa] dark:border-[#233554] bg-[#f8fbff] dark:bg-[#0a192f]/60 p-3 space-y-2.5">
+                  <div className="pt-4 border-t border-[var(--line)] space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                      <p className="text-[13px] font-bold text-[var(--ink)]">
                         {t.autoAttendCoursesTitle}
                       </p>
-                      <div className="flex items-center gap-2 text-[11px]">
+                      <div className="flex items-center gap-2 text-[12px]">
                         <button
                           type="button"
                           onClick={() => handleSelectAllAutoCourses(true)}
-                          className="font-semibold text-[#0f766e] dark:text-[#64ffda] hover:underline cursor-pointer"
+                          className="font-semibold text-[var(--green-dark)] hover:underline cursor-pointer"
                         >
                           {t.selectAllCourses}
                         </button>
-                        <span className="text-[#8892b0]">·</span>
+                        <span className="text-[var(--muted)]">·</span>
                         <button
                           type="button"
                           onClick={() => handleSelectAllAutoCourses(false)}
-                          className="font-semibold text-[#4a6285] dark:text-[#a8b2d1] hover:underline cursor-pointer"
+                          className="font-semibold text-[var(--muted)] hover:underline cursor-pointer"
                         >
                           {t.deselectAllCourses}
                         </button>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       {visibleCourses.map((course) => {
                         const checked = autoPrefs.selectedCourseIds.includes(course.moodleCourseId);
                         return (
@@ -3325,14 +3355,14 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             key={course.id}
                             type="button"
                             onClick={() => handleToggleAutoCourse(course.moodleCourseId)}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer border ${
                               checked
-                                ? 'border-[#7C5CBF] bg-[#7C5CBF]/14 text-[#5F419B] dark:text-[#ddd6fe]'
-                                : 'border-[#dbe7f7] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#4a6285] dark:text-[#a8b2d1] hover:border-[#7C5CBF]/40'
+                                ? 'bg-[var(--green-light)] border-[var(--green)]/35 text-[var(--green-dark)]'
+                                : 'bg-[var(--soft)] border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
                             }`}
                           >
-                            {checked && <Check className="w-3 h-3 shrink-0" />}
-                            <span className="font-mono">{course.shortname}</span>
+                            {checked && <Check className="w-3.5 h-3.5 shrink-0" />}
+                            <span>{course.shortname}</span>
                           </button>
                         );
                       })}
@@ -3341,11 +3371,11 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 )}
 
                 {/* Scheduled Time Windows & Per-Course Passwords */}
-                <div className="rounded-xl border border-[#e2ecfa] dark:border-[#233554] bg-[#f8fbff] dark:bg-[#0a192f]/60 p-3 space-y-2.5">
+                <div className="pt-4 border-t border-[var(--line)] space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <Clock className="w-3.5 h-3.5 text-[#7C5CBF] dark:text-[#c4b5fd]" />
-                      <p className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                      <Clock className="w-4 h-4 text-[var(--green)]" />
+                      <p className="text-[13px] font-bold text-[var(--ink)]">
                         {t.autoAttendScheduleTitle}
                       </p>
                     </div>
@@ -3353,7 +3383,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       type="button"
                       onClick={handleAddAutoRule}
                       disabled={visibleCourses.length === 0}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#7C5CBF] hover:opacity-95 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-[12px] bg-[var(--green-light)] hover:bg-[var(--green)] hover:text-white disabled:opacity-50 text-[var(--green-dark)] text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>{t.addRuleBtn.replace(/^\+\s*/, '')}</span>
@@ -3361,14 +3391,11 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   </div>
 
                   {autoPrefs.rules.length > 0 && (
-                    <div className="space-y-2">
+                    <div className="divide-y divide-[var(--line)]">
                       {autoPrefs.rules.map((rule) => {
                         const isActiveNow = isRuleActiveAt(rule, new Date(clockTick));
                         return (
-                          <div
-                            key={rule.id}
-                            className="rounded-xl border border-[#dbe7f7] dark:border-[#233554] bg-white dark:bg-[#172a45] p-3 space-y-2.5"
-                          >
+                          <div key={rule.id} className="py-3 first:pt-1 last:pb-1 space-y-2.5">
                             <div className="flex flex-wrap items-center gap-2">
                               <input
                                 type="checkbox"
@@ -3376,7 +3403,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 onChange={(e) =>
                                   handleUpdateAutoRule(rule.id, { enabled: e.target.checked })
                                 }
-                                className="w-4 h-4 accent-[#7C5CBF] rounded cursor-pointer shrink-0"
+                                className="w-4 h-4 accent-[var(--green)] rounded cursor-pointer shrink-0"
                               />
 
                               <select
@@ -3386,7 +3413,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                     moodleCourseId: Number(e.target.value),
                                   })
                                 }
-                                className="flex-1 min-w-[160px] min-h-[36px] px-2.5 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff]"
+                                className="flex-1 min-w-[160px] min-h-[38px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                               >
                                 {visibleCourses.map((c) => (
                                   <option key={c.id} value={c.moodleCourseId}>
@@ -3402,7 +3429,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                     dayOfWeek: Number(e.target.value),
                                   })
                                 }
-                                className="min-h-[36px] px-2.5 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff]"
+                                className="min-h-[38px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                               >
                                 <option value={-1}>{t.everyDayLabel}</option>
                                 {t.dayNames.map((dayLabel, idx) => (
@@ -3413,10 +3440,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                               </select>
 
                               <span
-                                className={`px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap ${
+                                className={`text-[12px] font-semibold whitespace-nowrap px-2.5 py-0.5 rounded-full ${
                                   isActiveNow
-                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                    : 'bg-[#e6f1ff] dark:bg-[#0a192f] text-[#4a6285] dark:text-[#a8b2d1]'
+                                    ? 'bg-[var(--green-light)] text-[var(--green-dark)]'
+                                    : 'bg-[var(--soft)] text-[var(--muted)]'
                                 }`}
                               >
                                 {isActiveNow ? t.autoAttendActiveNow : t.autoAttendWaitingSchedule}
@@ -3426,14 +3453,14 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 type="button"
                                 onClick={() => handleDeleteAutoRule(rule.id)}
                                 aria-label="Delete rule"
-                                className="p-1.5 rounded-lg text-[#4a6285] hover:text-rose-600 dark:text-[#a8b2d1] dark:hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                                className="p-2 rounded-[10px] text-[var(--muted)] hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer shrink-0"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Trash2 className="w-4 h-4" />
                               </button>
                             </div>
 
-                            <div className="flex flex-col md:flex-row md:items-center gap-2">
-                              <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#4a6285] dark:text-[#a8b2d1] whitespace-nowrap cursor-pointer">
+                            <div className="flex flex-col md:flex-row md:items-center gap-2 pl-6">
+                              <label className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--muted)] whitespace-nowrap cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={rule.useTimeWindow}
@@ -3442,14 +3469,14 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                       useTimeWindow: e.target.checked,
                                     })
                                   }
-                                  className="w-3.5 h-3.5 accent-[#7C5CBF] rounded cursor-pointer"
+                                  className="w-3.5 h-3.5 accent-[var(--green)] rounded cursor-pointer"
                                 />
                                 <span>{t.useTimeWindowLabel}</span>
                               </label>
 
                               {rule.useTimeWindow && (
-                                <div className="flex items-center gap-1.5 text-xs">
-                                  <span className="text-[11px] text-[#4a6285] dark:text-[#a8b2d1]">
+                                <div className="flex items-center gap-1.5 text-[13px] tabular-nums">
+                                  <span className="text-[12px] text-[var(--muted)]">
                                     {t.startTimeLabel}
                                   </span>
                                   <input
@@ -3458,9 +3485,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                     onChange={(e) =>
                                       handleUpdateAutoRule(rule.id, { startTime: e.target.value })
                                     }
-                                    className="min-h-[34px] px-2 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] font-mono text-xs text-[#0a192f] dark:text-[#e6f1ff]"
+                                    className="min-h-[34px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] tabular-nums"
                                   />
-                                  <span className="text-[11px] text-[#4a6285] dark:text-[#a8b2d1]">
+                                  <span className="text-[12px] text-[var(--muted)]">
                                     {t.endTimeLabel}
                                   </span>
                                   <input
@@ -3469,13 +3496,13 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                     onChange={(e) =>
                                       handleUpdateAutoRule(rule.id, { endTime: e.target.value })
                                     }
-                                    className="min-h-[34px] px-2 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] font-mono text-xs text-[#0a192f] dark:text-[#e6f1ff]"
+                                    className="min-h-[34px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] tabular-nums"
                                   />
                                 </div>
                               )}
 
                               <div className="relative flex-1 min-w-[180px]">
-                                <KeyRound className="w-3.5 h-3.5 text-[#7C5CBF] dark:text-[#c4b5fd] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                <KeyRound className="w-3.5 h-3.5 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
                                 <input
                                   type="text"
                                   value={rule.password}
@@ -3483,7 +3510,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                     handleUpdateAutoRule(rule.id, { password: e.target.value })
                                   }
                                   placeholder={t.coursePasswordPlaceholder}
-                                  className="w-full min-h-[34px] pl-8 pr-2.5 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff] placeholder-[#7a92b5] focus:outline-none focus:border-[#7C5CBF]"
+                                  className="w-full min-h-[36px] pl-8 pr-3 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
                                 />
                               </div>
                             </div>
@@ -3495,9 +3522,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 </div>
 
                 {/* Preset Status, Global Fallback Password/QR, Run Now */}
-                <div className="flex flex-col md:flex-row md:items-center gap-2.5">
-                  <div className="inline-flex items-center gap-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] px-3 min-h-[40px] shrink-0">
-                    <span className="text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1] whitespace-nowrap">
+                <div className="flex flex-col md:flex-row md:items-center gap-2.5 pt-1">
+                  <div className="inline-flex items-center gap-2 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] px-3.5 min-h-[44px] shrink-0">
+                    <span className="text-[12px] font-semibold text-[var(--muted)] whitespace-nowrap">
                       {t.autoAttendStatusPreset}
                     </span>
                     <select
@@ -3511,22 +3538,22 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         setAutoPrefs(next);
                         writeAutoAttendPrefs(activeUid, next);
                       }}
-                      className="bg-transparent text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none cursor-pointer"
+                      className="bg-transparent text-[13px] font-bold text-[var(--ink)] focus:outline-none cursor-pointer"
                     >
-                      <option value="present" className="bg-white dark:bg-[#0a192f]">
+                      <option value="present" className="bg-[var(--surface)]">
                         {t.autoAttendRolePresent}
                       </option>
-                      <option value="late" className="bg-white dark:bg-[#0a192f]">
+                      <option value="late" className="bg-[var(--surface)]">
                         {t.autoAttendRoleLate}
                       </option>
-                      <option value="excused" className="bg-white dark:bg-[#0a192f]">
+                      <option value="excused" className="bg-[var(--surface)]">
                         {t.autoAttendRoleExcused}
                       </option>
                     </select>
                   </div>
 
                   <div className="relative flex-1 min-w-0">
-                    <QrCode className="w-4 h-4 text-[#7C5CBF] dark:text-[#c4b5fd] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <QrCode className="w-4 h-4 text-[var(--muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={autoQrInput}
@@ -3538,7 +3565,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         writeAutoAttendPrefs(activeUid, next);
                       }}
                       placeholder={t.autoAttendQrPlaceholder}
-                      className="w-full min-h-[40px] pl-9 pr-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff] placeholder-[#7a92b5] focus:outline-none focus:border-[#7C5CBF]"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
                     />
                   </div>
 
@@ -3546,16 +3573,16 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     type="button"
                     disabled={runningAutoAttend}
                     onClick={() => handleRunAutoAttendance()}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs font-bold hover:opacity-95 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                   >
                     {runningAutoAttend ? (
                       <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 className="w-4 h-4 animate-spin" />
                         <span>{t.autoAttendRunning}</span>
                       </>
                     ) : (
                       <>
-                        <Play className="w-3.5 h-3.5" />
+                        <Play className="w-4 h-4" />
                         <span>{t.autoAttendRunBtn}</span>
                       </>
                     )}
@@ -3563,28 +3590,28 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 </div>
 
                 {autoAttendResults.length > 0 && (
-                  <div className="space-y-2 pt-2 border-t border-[#dbe7f7] dark:border-[#233554]">
+                  <div className="space-y-2 pt-3 border-t border-[var(--line)]">
                     {autoAttendResults.map((r) => (
                       <div
                         key={r.sessionId}
-                        className="rounded-xl border border-[#dbe7f7] dark:border-[#233554] bg-white dark:bg-[#0a192f]/80 px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                        className="rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/60 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px]"
                       >
                         <div className="min-w-0 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono font-semibold text-[#7C5CBF] dark:text-[#c4b5fd]">
+                            <span className="font-semibold text-[var(--blue)]">
                               {r.courseShortname}
                             </span>
                             {r.outcome === 'submitted' ? (
-                              <span className="px-2 py-0.5 rounded-md font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                              <span className="px-2.5 py-0.5 rounded-full font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
                                 {t.attendanceRecordedBadge}
                                 {r.statusLabel ? `: ${r.statusLabel}` : ''}
                               </span>
                             ) : r.outcome === 'needs_password' ? (
-                              <span className="px-2 py-0.5 rounded-md font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                              <span className="px-2.5 py-0.5 rounded-full font-semibold bg-[var(--yellow-light)] text-[var(--yellow)]">
                                 {t.autoAttendNeedsPassPrefix} {r.message}
                               </span>
                             ) : (
-                              <span className="px-2 py-0.5 rounded-md font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300">
+                              <span className="px-2.5 py-0.5 rounded-full font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300">
                                 {t.autoAttendBlockedPrefix} {r.message}
                               </span>
                             )}
@@ -3597,10 +3624,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                               href={r.url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#2e4a72] font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] whitespace-nowrap"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] whitespace-nowrap"
                             >
                               <span>{t.openAttendancePage}</span>
-                              <ExternalLink className="w-3 h-3" />
+                              <ExternalLink className="w-3.5 h-3.5" />
                             </a>
                             <button
                               type="button"
@@ -3616,9 +3643,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                   'sage'
                                 );
                               }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0f766e]/12 dark:bg-[#64ffda]/15 text-[#0f766e] dark:text-[#64ffda] font-semibold whitespace-nowrap cursor-pointer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] bg-[var(--green-light)] text-[var(--green-dark)] font-semibold whitespace-nowrap cursor-pointer"
                             >
-                              <Check className="w-3 h-3" />
+                              <Check className="w-3.5 h-3.5" />
                               <span>{t.markViaPortalAndLog}</span>
                             </button>
                           </div>
@@ -3630,12 +3657,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               </div>
 
               {loadingAttendance && !attendanceData ? (
-                <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-8 flex items-center justify-center gap-2 text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-8 flex items-center justify-center gap-2 text-[13px] text-[var(--muted)]">
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>{t.loadingAttendance}</span>
                 </div>
               ) : attendanceError ? (
-                <div className="rounded-2xl border border-rose-500/35 bg-rose-500/10 p-4 text-xs text-rose-700 dark:text-rose-300">
+                <div className="rounded-[20px] border border-rose-500/35 bg-rose-500/10 p-4 text-[13px] text-rose-700 dark:text-rose-300">
                   {attendanceError}
                 </div>
               ) : (
@@ -3646,7 +3673,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     filteredAttendanceActivities.length > 0) ? (
                     <div className="space-y-3">
                       {!attendanceData.wsSupported && (
-                        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+                        <div className="rounded-[16px] border border-[var(--yellow)]/35 bg-[var(--yellow-light)] p-3.5 text-[13px] text-[var(--yellow)]">
                           {t.attendanceFallbackHint}
                         </div>
                       )}
@@ -3657,28 +3684,28 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         return (
                           <article
                             key={session.sessionId}
-                            className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 space-y-3"
+                            className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-3"
                           >
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                               <div className="space-y-1 min-w-0">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[#7C5CBF]/15 text-[#5F419B] dark:text-[#ddd6fe]">
+                                  <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--blue-light)] text-[var(--blue)]">
                                     {session.courseShortname}
                                   </span>
                                   {session.statusLabel ? (
-                                    <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                                    <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
                                       {t.attendanceRecordedBadge}: {session.statusLabel}
                                     </span>
                                   ) : session.canTakeAttendance ? (
-                                    <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#FF4081]/15 text-[#D81B60] dark:text-[#FF8AB3]">
+                                    <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--pink-light)] text-[var(--pink)]">
                                       {t.attendanceOpenBadge}
                                     </span>
                                   ) : null}
                                 </div>
-                                <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                                <p className="text-[15px] font-bold text-[var(--ink)]">
                                   {session.description || session.courseFullname}
                                 </p>
-                                <p className="text-xs font-mono tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
+                                <p className="text-[13px] tabular-nums text-[var(--muted)]">
                                   {formatDueDate(session.sessionDate, t)} · {session.durationMinutes}m
                                 </p>
                               </div>
@@ -3687,7 +3714,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 href={session.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] whitespace-nowrap shrink-0 self-start"
+                                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] whitespace-nowrap shrink-0 self-start"
                               >
                                 <span>{t.openAttendancePage}</span>
                                 <ExternalLink className="w-3.5 h-3.5" />
@@ -3695,7 +3722,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             </div>
 
                             {session.canTakeAttendance && session.statuses.length > 0 && (
-                              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2 border-t border-[#e2ecfa] dark:border-[#233554]">
+                              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-3 border-t border-[var(--line)]">
                                 <select
                                   value={selectedId}
                                   onChange={(e) =>
@@ -3704,7 +3731,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                       [session.sessionId]: Number(e.target.value),
                                     }))
                                   }
-                                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff]"
+                                  className="min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                                 >
                                   {session.statuses.map((st) => (
                                     <option key={st.id} value={st.id}>
@@ -3714,7 +3741,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 </select>
 
                                 <div className="relative flex-1 min-w-0">
-                                  <KeyRound className="w-3.5 h-3.5 text-[#4a6285] dark:text-[#a8b2d1] absolute left-3 top-1/2 -translate-y-1/2" />
+                                  <KeyRound className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
                                   <input
                                     type="text"
                                     value={sessionPassword[session.sessionId] || ''}
@@ -3725,7 +3752,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                       }))
                                     }
                                     placeholder={t.attendancePasswordPlaceholder}
-                                    className="w-full min-h-[38px] pl-8 pr-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff]"
+                                    className="w-full min-h-[44px] pl-9 pr-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
                                   />
                                 </div>
 
@@ -3733,13 +3760,13 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                   type="button"
                                   disabled={submittingSessionId === session.sessionId}
                                   onClick={() => handleSubmitMoodleAttendance(session)}
-                                  className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                                 >
                                   {submittingSessionId === session.sessionId ? (
                                     <span>{t.markingAttendanceBtn}</span>
                                   ) : (
                                     <>
-                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      <CheckCircle2 className="w-4 h-4" />
                                       <span>{t.markAttendanceBtn}</span>
                                     </>
                                   )}
@@ -3756,13 +3783,13 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             {filteredAttendanceActivities.map((act) => (
                               <div
                                 key={`${act.courseId}-${act.instanceId}`}
-                                className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 flex items-center justify-between gap-3"
+                                className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 flex items-center justify-between gap-3"
                               >
                                 <div className="min-w-0">
-                                  <span className="text-[11px] font-mono font-semibold text-[#7C5CBF] dark:text-[#c4b5fd]">
+                                  <span className="text-[12px] font-semibold text-[var(--blue)]">
                                     {act.courseShortname}
                                   </span>
-                                  <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
+                                  <p className="text-[14px] font-bold text-[var(--ink)] truncate">
                                     {act.name}
                                   </p>
                                 </div>
@@ -3770,7 +3797,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                   href={act.url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#7C5CBF] text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors"
                                 >
                                   <span>{t.openAttendancePage}</span>
                                   <ExternalLink className="w-3.5 h-3.5" />
@@ -3781,7 +3808,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         )}
                     </div>
                   ) : (
-                    <div className="rounded-2xl border border-[#dbe7f7] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                    <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 text-[13px] text-[var(--muted)]">
                       {t.noAttendanceFound}
                     </div>
                   )}
@@ -3789,12 +3816,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               )}
 
               {/* Always-available Personal Attendance Tracker + Quick Manual Input */}
-              <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-5 space-y-4">
+              <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="font-display text-sm sm:text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                  <h4 className="font-display text-[16px] font-semibold text-[var(--ink)]">
                     {t.personalAttendanceTitle}
                   </h4>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#0f766e]/12 dark:bg-[#64ffda]/14 text-xs font-bold font-mono tabular-nums text-[#0f766e] dark:text-[#64ffda]">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--green-light)] text-[13px] font-bold tabular-nums text-[var(--green-dark)]">
                     <span>{t.overallAttendanceRate}:</span>
                     <span>{overallAttendanceStats.rate}%</span>
                   </span>
@@ -3804,16 +3831,16 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 {visibleCourses.length > 0 && (
                   <form
                     onSubmit={handleManualQuickAttendanceLog}
-                    className="rounded-xl border border-[#e2ecfa] dark:border-[#233554] bg-[#f8fbff] dark:bg-[#0a192f]/60 p-3 flex flex-col sm:flex-row sm:items-end gap-2.5"
+                    className="pt-4 border-t border-[var(--line)] flex flex-col sm:flex-row sm:items-end gap-2.5"
                   >
                     <div className="flex-1 min-w-0">
-                      <label className="block text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1">
+                      <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
                         {t.manualEntryTitle} · {t.manualEntryCourseLabel}
                       </label>
                       <select
                         value={manualLogCourseId || visibleCourses[0]?.id || ''}
                         onChange={(e) => setManualLogCourseId(e.target.value)}
-                        className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#172a45] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff]"
+                        className="w-full min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                       >
                         {visibleCourses.map((c) => (
                           <option key={c.id} value={c.id}>
@@ -3824,7 +3851,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     </div>
 
                     <div className="sm:w-44 shrink-0">
-                      <label className="block text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1">
+                      <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
                         {t.manualEntryStatusLabel}
                       </label>
                       <select
@@ -3832,7 +3859,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         onChange={(e) =>
                           setManualLogStatus(e.target.value as keyof PersonalCourseAttendance)
                         }
-                        className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#172a45] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff]"
+                        className="w-full min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                       >
                         <option value="present">{t.presentShort}</option>
                         <option value="late">{t.lateShort}</option>
@@ -3843,15 +3870,15 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
                     <button
                       type="submit"
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs font-bold hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                     >
-                      <Plus className="w-3.5 h-3.5" />
+                      <Plus className="w-4 h-4" />
                       <span>{t.manualEntrySaveBtn}</span>
                     </button>
                   </form>
                 )}
 
-                <div className="divide-y divide-[#e2ecfa] dark:divide-[#233554]">
+                <div className="divide-y divide-[var(--line)]">
                   {filteredCourses.map((course) => {
                     const log = personalAttendance[course.id] || {
                       present: 0,
@@ -3868,18 +3895,18 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     return (
                       <div
                         key={course.id}
-                        className="py-3 first:pt-1 last:pb-1 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                        className="py-3.5 first:pt-1 last:pb-1 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-xs font-mono font-semibold text-[#0284c7] dark:text-[#38bdf8]">
+                            <span className="text-[13px] font-semibold text-[var(--blue)]">
                               {course.shortname}
                             </span>
-                            <span className="font-mono text-xs font-bold tabular-nums text-[#0f766e] dark:text-[#64ffda]">
+                            <span className="text-[13px] font-bold tabular-nums text-[var(--green-dark)]">
                               {attendPct}%
                             </span>
                           </div>
-                          <p className="text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] truncate">
+                          <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
                             {course.fullname}
                           </p>
                         </div>
@@ -3888,37 +3915,37 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           <button
                             type="button"
                             onClick={() => handleAdjustPersonalAttendance(course.id, 'present', 1)}
-                            className="inline-flex items-center gap-1 rounded-xl bg-[#0f766e]/12 dark:bg-[#64ffda]/15 border border-[#0f766e]/25 dark:border-[#64ffda]/30 px-2.5 py-1 text-xs font-bold text-[#0f766e] dark:text-[#64ffda] hover:opacity-90 whitespace-nowrap cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-[10px] bg-[var(--green-light)] px-3 py-1.5 text-[13px] font-semibold text-[var(--green-dark)] hover:opacity-90 whitespace-nowrap cursor-pointer"
                           >
                             {t.quickLogPresentBtn}
                           </button>
                           {(
                             [
-                              ['present', t.presentShort, 'text-[#0f766e] dark:text-[#64ffda]'],
-                              ['late', t.lateShort, 'text-amber-600 dark:text-amber-300'],
-                              ['excused', t.excusedShort, 'text-[#0284c7] dark:text-[#38bdf8]'],
+                              ['present', t.presentShort, 'text-[var(--green-dark)]'],
+                              ['late', t.lateShort, 'text-[var(--yellow)]'],
+                              ['excused', t.excusedShort, 'text-[var(--blue)]'],
                               ['absent', t.absentShort, 'text-rose-600 dark:text-rose-300'],
                             ] as const
                           ).map(([field, label, colorCls]) => (
                             <div
                               key={field}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#dbe7f7] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] px-2.5 py-1 text-xs"
+                              className="inline-flex items-center gap-1 rounded-[10px] bg-[var(--soft)] px-2.5 py-1 text-[13px]"
                             >
                               <span className={`font-semibold ${colorCls}`}>{label}</span>
                               <button
                                 type="button"
                                 onClick={() => handleAdjustPersonalAttendance(course.id, field, -1)}
-                                className="w-5 h-5 rounded-md hover:bg-black/10 dark:hover:bg-white/10 font-mono font-bold cursor-pointer"
+                                className="w-6 h-6 rounded hover:bg-black/10 dark:hover:bg-white/10 font-bold cursor-pointer"
                               >
                                 -
                               </button>
-                              <span className="font-mono font-bold tabular-nums min-w-[16px] text-center text-[#0a192f] dark:text-[#e6f1ff]">
+                              <span className="font-bold tabular-nums min-w-[16px] text-center text-[var(--ink)]">
                                 {log[field]}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => handleAdjustPersonalAttendance(course.id, field, 1)}
-                                className="w-5 h-5 rounded-md hover:bg-black/10 dark:hover:bg-white/10 font-mono font-bold cursor-pointer"
+                                className="w-6 h-6 rounded hover:bg-black/10 dark:hover:bg-white/10 font-bold cursor-pointer"
                               >
                                 +
                               </button>
@@ -3927,7 +3954,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           <button
                             type="button"
                             onClick={() => handleAdjustPersonalAttendance(course.id, 'reset')}
-                            className="text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1] hover:underline px-1.5 cursor-pointer"
+                            className="text-[12px] font-semibold text-[var(--muted)] hover:underline px-1.5 cursor-pointer"
                           >
                             {t.resetCounter}
                           </button>
@@ -3944,40 +3971,40 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           {activeTab === 'grades' && (
             <section className="space-y-5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="font-display text-base sm:text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                <h3 className="font-display text-[17px] font-semibold text-[var(--ink)]">
                   {t.gradesTitle} & {t.quizzesTitle}
                 </h3>
                 <button
                   type="button"
                   onClick={fetchAcademicOverview}
                   disabled={loadingAcademic}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold cursor-pointer transition-colors"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingAcademic ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-4 h-4 ${loadingAcademic ? 'animate-spin' : ''}`} />
                   <span>{t.loadAcademicBtn}</span>
                 </button>
               </div>
 
               {loadingAcademic && !academicOverview ? (
-                <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-8 flex items-center justify-center gap-2 text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-8 flex items-center justify-center gap-2 text-[13px] text-[var(--muted)]">
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>{t.loadingAcademic}</span>
                 </div>
               ) : academicError ? (
-                <div className="rounded-2xl border border-rose-500/35 bg-rose-500/10 p-4 text-xs text-rose-700 dark:text-rose-300">
+                <div className="rounded-[20px] border border-rose-500/35 bg-rose-500/10 p-4 text-[13px] text-rose-700 dark:text-rose-300">
                   {academicError}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                   {/* Grades Table */}
-                  <div className="lg:col-span-7 rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-5 space-y-3">
+                  <div className="lg:col-span-7 rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="font-display text-sm sm:text-base font-bold text-[#0a192f] dark:text-[#e6f1ff] flex items-center gap-2">
-                        <Award className="w-4 h-4 text-[#d97706] dark:text-[#fbbf24]" />
+                      <h4 className="font-display text-[16px] font-semibold text-[var(--ink)] flex items-center gap-2">
+                        <Award className="w-4 h-4 text-[var(--yellow)]" />
                         <span>{t.gradesTitle}</span>
                       </h4>
                       {gradeStats.count > 0 && gradeStats.avg !== null && (
-                        <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[#d97706]/12 dark:bg-[#fbbf24]/15 text-[11px] font-mono tabular-nums font-bold text-[#b45309] dark:text-[#fbbf24]">
+                        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--yellow-light)] text-[12px] tabular-nums font-bold text-[var(--yellow)]">
                           <span>
                             {t.gradeSummaryAvg}: {gradeStats.avg}%
                           </span>
@@ -3990,35 +4017,35 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     </div>
 
                     {!academicOverview || filteredGrades.length === 0 ? (
-                      <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] py-4">
+                      <p className="text-[13px] text-[var(--muted)] py-4">
                         {t.emptyGrades}
                       </p>
                     ) : (
-                      <div className="divide-y divide-[#e2ecfa] dark:divide-[#233554]">
+                      <div className="divide-y divide-[var(--line)]">
                         {filteredGrades.slice(0, 35).map((g, idx) => (
                           <div
                             key={`${g.courseId}-${g.id}-${idx}`}
-                            className="py-2.5 first:pt-1 last:pb-1 flex items-center justify-between gap-3"
+                            className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3"
                           >
                             <div className="min-w-0">
-                              <span className="text-[11px] font-mono font-semibold text-[#0284c7] dark:text-[#38bdf8]">
+                              <span className="text-[12px] font-semibold text-[var(--blue)]">
                                 {g.courseShortname}
                               </span>
-                              <p className="text-xs sm:text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] truncate">
+                              <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
                                 {g.itemName}
                               </p>
                               {g.feedback && (
-                                <p className="text-[11px] text-[#4a6285] dark:text-[#a8b2d1] truncate">
+                                <p className="text-[12px] text-[var(--muted)] truncate">
                                   {g.feedback}
                                 </p>
                               )}
                             </div>
-                            <div className="text-right shrink-0 font-mono tabular-nums">
-                              <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                            <div className="text-right shrink-0 tabular-nums">
+                              <p className="text-[15px] font-bold text-[var(--ink)]">
                                 {g.gradeFormatted}
                               </p>
                               {g.percentageFormatted !== '-' && (
-                                <p className="text-[11px] text-[#0f766e] dark:text-[#64ffda]">
+                                <p className="text-[12px] font-semibold text-[var(--green-dark)]">
                                   {g.percentageFormatted}
                                 </p>
                               )}
@@ -4030,47 +4057,44 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   </div>
 
                   {/* Quizzes List */}
-                  <div className="lg:col-span-5 rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-5 space-y-3">
-                    <h4 className="font-display text-sm sm:text-base font-bold text-[#0a192f] dark:text-[#e6f1ff] flex items-center gap-2">
-                      <HelpCircle className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda]" />
+                  <div className="lg:col-span-5 rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-3">
+                    <h4 className="font-display text-[16px] font-semibold text-[var(--ink)] flex items-center gap-2">
+                      <HelpCircle className="w-4 h-4 text-[var(--green)]" />
                       <span>{t.quizzesTitle}</span>
                     </h4>
 
                     {!academicOverview || filteredQuizzes.length === 0 ? (
-                      <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] py-4">
+                      <p className="text-[13px] text-[var(--muted)] py-4">
                         {t.emptyQuizzes}
                       </p>
                     ) : (
-                      <div className="space-y-2.5">
+                      <div className="divide-y divide-[var(--line)]">
                         {filteredQuizzes.map((q) => (
-                          <div
-                            key={q.id}
-                            className="rounded-xl border border-[#dbe7f7] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f]/60 p-3.5 space-y-2"
-                          >
+                          <div key={q.id} className="py-3 first:pt-1 last:pb-1 space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-mono font-semibold text-[#0284c7] dark:text-[#38bdf8]">
+                              <span className="text-[12px] font-semibold text-[var(--blue)]">
                                 {q.courseShortname}
                               </span>
-                              <span className="text-[11px] font-mono tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
+                              <span className="text-[12px] tabular-nums text-[var(--muted)]">
                                 {q.timeLimitMinutes > 0
                                   ? t.quizTimeLimit(q.timeLimitMinutes)
                                   : t.quizNoLimit}
                               </span>
                             </div>
-                            <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                            <p className="text-[14px] font-bold text-[var(--ink)]">
                               {q.name}
                             </p>
                             {q.timeClose && (
-                              <p className="text-[11px] font-mono tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
+                              <p className="text-[12px] tabular-nums text-[var(--muted)]">
                                 {t.dueLabel} {formatDueDate(q.timeClose, t)}
                               </p>
                             )}
-                            <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                            <div className="flex flex-wrap items-center gap-3 pt-1">
                               <a
                                 href={q.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FF4081] hover:underline whitespace-nowrap"
+                                className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--green-dark)] hover:underline whitespace-nowrap"
                               >
                                 <span>{t.openQuizBtn}</span>
                                 <ExternalLink className="w-3.5 h-3.5" />
@@ -4082,7 +4106,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                     `/arena?topic=${encodeURIComponent(`${q.courseShortname}: ${q.name}`)}`
                                   )
                                 }
-                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7C5CBF] dark:text-[#c4b5fd] hover:underline whitespace-nowrap cursor-pointer"
+                                className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--yellow)] hover:underline whitespace-nowrap cursor-pointer"
                               >
                                 <Sparkles className="w-3.5 h-3.5" />
                                 <span>{t.practiceQuizBtn}</span>
@@ -4100,17 +4124,17 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
           {/* TAB 4: ANNOUNCEMENTS & INTERACTIVE FORUMS */}
           {activeTab === 'announcements' && (
-            <section className="space-y-3">
+            <section className="space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                <span className="text-[13px] text-[var(--muted)]">
                   {t.kpiAnnouncements}: {filteredAnnouncements.length}
                 </span>
                 <button
                   type="button"
                   onClick={() => setNewTopicOpen((o) => !o)}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold cursor-pointer transition-colors"
                 >
-                  <MessageSquare className="w-3.5 h-3.5" />
+                  <MessageSquare className="w-4 h-4" />
                   <span>{t.newDiscussionBtn}</span>
                 </button>
               </div>
@@ -4118,29 +4142,29 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               {newTopicOpen && (
                 <form
                   onSubmit={handleCreateForumTopic}
-                  className="rounded-2xl border border-[#0284c7]/40 bg-white dark:bg-[#172a45] p-4 sm:p-5 space-y-3"
+                  className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-3"
                 >
                   <div className="flex items-center justify-between">
-                    <h4 className="font-display text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                    <h4 className="font-display text-[16px] font-semibold text-[var(--ink)]">
                       {t.newDiscussionTitle}
                     </h4>
                     <button
                       type="button"
                       onClick={() => setNewTopicOpen(false)}
-                      className="p-1 text-[#4a6285] dark:text-[#a8b2d1] cursor-pointer"
+                      className="p-2 rounded-[10px] text-[var(--muted)] hover:bg-[var(--soft)] cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1">
+                    <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1.5">
                       {t.selectForumLabel}
                     </label>
                     <select
                       value={newTopicForumId}
                       onChange={(e) => setNewTopicForumId(Number(e.target.value))}
-                      className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff]"
+                      className="w-full min-h-[44px] px-3.5 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                     >
                       {(academicOverview?.forums || []).map((f) => {
                         const course = state.courses.find((c) => c.moodleCourseId === f.courseId);
@@ -4160,7 +4184,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     value={newTopicSubject}
                     onChange={(e) => setNewTopicSubject(e.target.value)}
                     placeholder={t.discussionSubjectLabel}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-xs sm:text-sm text-[#0a192f] dark:text-[#e6f1ff]"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
                   />
 
                   <textarea
@@ -4169,27 +4193,27 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     value={newTopicMessage}
                     onChange={(e) => setNewTopicMessage(e.target.value)}
                     placeholder={t.discussionMessageLabel}
-                    className="w-full p-3 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-xs sm:text-sm text-[#0a192f] dark:text-[#e6f1ff]"
+                    className="w-full p-3.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
                   />
 
                   <button
                     type="submit"
                     disabled={creatingTopic || !newTopicForumId}
-                    className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs font-bold disabled:opacity-60 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold disabled:opacity-60 cursor-pointer transition-colors"
                   >
-                    <Send className="w-3.5 h-3.5" />
+                    <Send className="w-4 h-4" />
                     <span>{creatingTopic ? t.markingAttendanceBtn : t.postDiscussionBtn}</span>
                   </button>
                 </form>
               )}
 
               {filteredAnnouncements.length === 0 ? (
-                <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-8 text-center space-y-2">
-                  <Megaphone className="w-8 h-8 text-[#0284c7] dark:text-[#38bdf8] mx-auto" />
-                  <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-8 text-center space-y-2">
+                  <Megaphone className="w-8 h-8 text-[var(--blue)] mx-auto" />
+                  <p className="text-[15px] font-bold text-[var(--ink)]">
                     {t.emptyAnnouncements}
                   </p>
-                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                  <p className="text-[13px] text-[var(--muted)]">
                     {t.emptyAnnouncementsSub}
                   </p>
                 </div>
@@ -4205,21 +4229,21 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     return (
                       <article
                         key={item.id}
-                        className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-5 space-y-3"
+                        className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[#0284c7]/12 dark:bg-[#38bdf8]/15 text-[#0284c7] dark:text-[#38bdf8]">
+                            <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--blue-light)] text-[var(--blue)]">
                               {item.courseShortname}
                             </span>
-                            <span className="text-xs font-medium text-[#4a6285] dark:text-[#a8b2d1]">
+                            <span className="text-[13px] font-medium text-[var(--muted)]">
                               {t.byAuthor}{' '}
-                              <strong className="text-[#0a192f] dark:text-[#e6f1ff]">
+                              <strong className="text-[var(--ink)]">
                                 {item.author}
                               </strong>
                             </span>
                           </div>
-                          <span className="text-[11px] font-mono tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
+                          <span className="text-[12px] tabular-nums text-[var(--muted)]">
                             {new Date(item.postedAt).toLocaleString(t.locale, {
                               day: 'numeric',
                               month: 'short',
@@ -4230,13 +4254,13 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           </span>
                         </div>
 
-                        <h3 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                        <h3 className="font-display text-[16px] font-semibold text-[var(--ink)]">
                           {item.title}
                         </h3>
 
                         {cleanHtml && (
                           <div
-                            className="text-xs sm:text-sm text-[#324a6d] dark:text-[#ccd6f6] leading-relaxed space-y-2 [&_a]:text-[#0284c7] dark:[&_a]:text-[#64ffda] [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-1.5"
+                            className="text-[14px] text-[var(--ink)]/90 leading-relaxed space-y-2 [&_a]:text-[var(--green-dark)] [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-1.5"
                             dangerouslySetInnerHTML={{ __html: cleanHtml }}
                           />
                         )}
@@ -4245,7 +4269,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           <button
                             type="button"
                             onClick={() => handleToggleDiscussionPosts(item.moodleDiscussionId)}
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0284c7] dark:text-[#38bdf8] hover:underline cursor-pointer"
+                            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--green-dark)] hover:underline cursor-pointer"
                           >
                             <MessageSquare className="w-3.5 h-3.5" />
                             <span>{isThreadOpen ? t.hideRepliesBtn : t.viewRepliesBtn}</span>
@@ -4253,10 +4277,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         </div>
 
                         {isThreadOpen && (
-                          <div className="mt-2 pt-3 border-t border-[#e2ecfa] dark:border-[#233554] space-y-3">
+                          <div className="mt-2 pt-3 border-t border-[var(--line)] space-y-3">
                             {loadingDiscussionId === item.moodleDiscussionId ? (
-                              <div className="flex items-center gap-2 text-xs text-[#4a6285] dark:text-[#a8b2d1]">
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <div className="flex items-center gap-2 text-[13px] text-[var(--muted)]">
+                                <Loader2 className="w-4 h-4 animate-spin" />
                                 <span>{t.loading}</span>
                               </div>
                             ) : (
@@ -4268,18 +4292,18 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                   return (
                                     <div
                                       key={post.id}
-                                      className="rounded-xl bg-[#f4f8ff] dark:bg-[#0a192f] p-3 space-y-1"
+                                      className="border-l-2 border-[var(--green)]/40 pl-3.5 py-1 space-y-1"
                                     >
-                                      <div className="flex items-center justify-between text-[11px] text-[#4a6285] dark:text-[#a8b2d1]">
-                                        <strong className="text-[#0a192f] dark:text-[#e6f1ff]">
+                                      <div className="flex items-center justify-between text-[12px] text-[var(--muted)]">
+                                        <strong className="text-[var(--ink)]">
                                           {post.author}
                                         </strong>
-                                        <span className="font-mono tabular-nums">
+                                        <span className="tabular-nums">
                                           {formatDueDate(post.createdAt, t)}
                                         </span>
                                       </div>
                                       <div
-                                        className="text-xs text-[#324a6d] dark:text-[#ccd6f6]"
+                                        className="text-[13px] text-[var(--ink)]/90"
                                         dangerouslySetInnerHTML={{ __html: postHtml }}
                                       />
                                     </div>
@@ -4298,7 +4322,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                         }))
                                       }
                                       placeholder={t.replyPlaceholder}
-                                      className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff]"
+                                      className="flex-1 min-h-[44px] px-3.5 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
                                     />
                                     <button
                                       type="button"
@@ -4310,7 +4334,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                           item.title
                                         )
                                       }
-                                      className="inline-flex items-center gap-1 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0284c7] text-white text-xs font-semibold cursor-pointer"
+                                      className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold cursor-pointer transition-colors"
                                     >
                                       <Send className="w-3.5 h-3.5" />
                                       <span>{t.sendReplyBtn}</span>
@@ -4337,12 +4361,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   <button
                     type="button"
                     onClick={() => setShowHiddenCourses((s) => !s)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#172a45] text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] hover:border-[#64ffda] whitespace-nowrap cursor-pointer"
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] whitespace-nowrap cursor-pointer transition-colors"
                   >
                     {showHiddenCourses ? (
-                      <EyeOff className="w-3.5 h-3.5" />
+                      <EyeOff className="w-4 h-4" />
                     ) : (
-                      <Eye className="w-3.5 h-3.5" />
+                      <Eye className="w-4 h-4" />
                     )}
                     <span>{t.showHiddenCourses(hiddenCoursesCount)}</span>
                   </button>
@@ -4350,9 +4374,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               )}
 
               {filteredCourses.length === 0 ? (
-                <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-8 text-center space-y-2">
-                  <FolderOpen className="w-8 h-8 text-[#0f766e] dark:text-[#64ffda] mx-auto" />
-                  <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-8 text-center space-y-2">
+                  <FolderOpen className="w-8 h-8 text-[var(--green)] mx-auto" />
+                  <p className="text-[15px] font-bold text-[var(--ink)]">
                     {t.emptyCourses}
                   </p>
                 </div>
@@ -4370,11 +4394,11 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     return (
                       <div
                         key={course.id}
-                        className={`rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] overflow-hidden ${
+                        className={`rounded-[20px] border border-[var(--line)] bg-[var(--surface)] overflow-hidden ${
                           course.isHidden ? 'opacity-70' : ''
                         }`}
                       >
-                        <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <button
                             type="button"
                             onClick={() => {
@@ -4386,22 +4410,22 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           >
                             <div className="min-w-0 space-y-1">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[#0f766e]/12 dark:bg-[#64ffda]/14 text-[#0f766e] dark:text-[#64ffda]">
+                                <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
                                   {course.shortname}
                                 </span>
                                 {courseAssignCount > 0 && (
-                                  <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#FF4081]/12 text-[#D81B60] dark:text-[#FF8AB3]">
+                                  <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--yellow-light)] text-[var(--yellow)]">
                                     {t.activeTasksPill(courseAssignCount)}
                                   </span>
                                 )}
                               </div>
-                              <h3 className="font-display text-sm sm:text-base font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
+                              <h3 className="font-display text-[15px] sm:text-[16px] font-semibold text-[var(--ink)] truncate">
                                 {course.fullname}
                               </h3>
                             </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0 text-[#4a6285] dark:text-[#a8b2d1]">
-                              <span className="hidden md:inline text-xs font-medium whitespace-nowrap">
+                            <div className="flex items-center gap-1.5 shrink-0 text-[var(--muted)]">
+                              <span className="hidden md:inline text-[13px] font-medium whitespace-nowrap">
                                 {isExpanded ? t.hideMaterials : t.viewMaterials}
                               </span>
                               {isExpanded ? (
@@ -4413,50 +4437,71 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           </button>
 
                           <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                navigate(
-                                  `/arena?topic=${encodeURIComponent(`${course.shortname} - ${course.fullname}`)}`
-                                )
-                              }
-                              className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-xl bg-[#7C5CBF]/12 dark:bg-[#7C5CBF]/25 text-[#5F419B] dark:text-[#ddd6fe] text-xs font-semibold hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              <Sparkles className="w-3.5 h-3.5" />
-                              <span>{t.practiceQuizBtn}</span>
-                            </button>
+                            <div className="relative" data-lms-menu>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOpenCourseMenuId((id) => (id === course.id ? null : course.id))
+                                }
+                                aria-label={APP_COPY[language].nav.moreActions}
+                                className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer transition-colors"
+                              >
+                                <MoreHorizontal className="w-4 h-4" />
+                              </button>
 
-                            <button
-                              type="button"
-                              onClick={() => handleToggleCourseVisibility(course)}
-                              className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-xl border border-[#dbe7f7] dark:border-[#2e4a72] text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] hover:border-[#64ffda] whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              {course.isHidden ? (
-                                <>
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>{t.unhideCourseBtn}</span>
-                                </>
-                              ) : (
-                                <>
-                                  <EyeOff className="w-3.5 h-3.5" />
-                                  <span>{t.hideCourseBtn}</span>
-                                </>
+                              {openCourseMenuId === course.id && (
+                                <div className="absolute right-0 mt-1.5 w-52 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] shadow-xl p-1.5 space-y-0.5 z-30">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenCourseMenuId(null);
+                                      navigate(
+                                        `/arena?topic=${encodeURIComponent(`${course.shortname} - ${course.fullname}`)}`
+                                      );
+                                    }}
+                                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
+                                  >
+                                    <Sparkles className="w-4 h-4 text-[var(--yellow)]" />
+                                    <span>{t.practiceQuizBtn}</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenCourseMenuId(null);
+                                      handleToggleCourseVisibility(course);
+                                    }}
+                                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
+                                  >
+                                    {course.isHidden ? (
+                                      <>
+                                        <Eye className="w-4 h-4 text-[var(--green)]" />
+                                        <span>{t.unhideCourseBtn}</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <EyeOff className="w-4 h-4 text-[var(--muted)]" />
+                                        <span>{t.hideCourseBtn}</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
                               )}
-                            </button>
+                            </div>
                           </div>
                         </div>
 
                         {isExpanded && (
-                          <div className="border-t border-[#dbe7f7] dark:border-[#233554] bg-[#f8fbff] dark:bg-[#0a192f]/55 p-4 space-y-4">
+                          <div className="border-t border-[var(--line)] px-4 sm:px-5 py-4 space-y-4">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1]">
+                              <span className="text-[13px] font-semibold text-[var(--muted)]">
                                 {t.courseModulesLabel}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => fetchCourseMaterials(course.id, true)}
                                 disabled={isLoading}
-                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0284c7] dark:text-[#64ffda] hover:underline cursor-pointer"
+                                className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--green-dark)] hover:underline cursor-pointer"
                               >
                                 <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
                                 <span>{t.reloadBtn}</span>
@@ -4464,39 +4509,33 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             </div>
 
                             {isLoading && !sections ? (
-                              <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                              <div className="py-6 flex items-center justify-center gap-2 text-[13px] text-[var(--muted)]">
                                 <Loader2 className="w-4 h-4 animate-spin" />
                                 <span>{t.loadingModules}</span>
                               </div>
                             ) : loadErr ? (
-                              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-600 dark:text-rose-300">
+                              <div className="rounded-[14px] border border-rose-500/30 bg-rose-500/10 p-3 text-[13px] text-rose-600 dark:text-rose-300">
                                 {loadErr}
                               </div>
                             ) : !sections || sections.length === 0 ? (
-                              <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] py-3">
+                              <p className="text-[13px] text-[var(--muted)] py-3">
                                 {t.noModules}
                               </p>
                             ) : (
-                              <div className="space-y-3">
+                              <div className="divide-y divide-[var(--line)]">
                                 {sections.map((section) => (
-                                  <div
-                                    key={section.id}
-                                    className="rounded-xl border border-[#dbe7f7] dark:border-[#233554] bg-white dark:bg-[#172a45] p-3.5 space-y-2.5"
-                                  >
-                                    <h4 className="text-xs sm:text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                                  <div key={section.id} className="py-3 first:pt-0 last:pb-0 space-y-2">
+                                    <h4 className="text-[12px] font-bold uppercase tracking-wider text-[var(--muted)]">
                                       {section.name}
                                     </h4>
 
-                                    <div className="space-y-2">
+                                    <div className="divide-y divide-[var(--line)]/60">
                                       {section.modules.map((mod) => (
-                                        <div
-                                          key={mod.id}
-                                          className="rounded-xl border border-[#e6eefb] dark:border-[#233554] bg-[#f8fbff] dark:bg-[#0a192f]/60 p-3 space-y-2"
-                                        >
+                                        <div key={mod.id} className="py-2.5 first:pt-1 last:pb-1 space-y-2">
                                           <div className="flex flex-wrap items-center justify-between gap-2">
                                             <div className="flex items-center gap-2 min-w-0">
-                                              <FileText className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />
-                                              <span className="text-xs sm:text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] truncate">
+                                              <FileText className="w-4 h-4 text-[var(--blue)] shrink-0" />
+                                              <span className="text-[14px] font-semibold text-[var(--ink)] truncate">
                                                 {mod.name}
                                               </span>
                                             </div>
@@ -4505,31 +4544,31 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                                 href={mod.url}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0284c7] dark:text-[#38bdf8] hover:underline shrink-0"
+                                                className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--green-dark)] hover:underline shrink-0"
                                               >
                                                 <span>{t.openModule}</span>
-                                                <ExternalLink className="w-3 h-3" />
+                                                <ExternalLink className="w-3.5 h-3.5" />
                                               </a>
                                             )}
                                           </div>
 
                                           {mod.files.length > 0 && (
-                                            <div className="space-y-1.5 pt-1">
+                                            <div className="pl-6 space-y-1.5">
                                               {mod.files.map((file, idx) => (
                                                 <div
                                                   key={`${mod.id}-${idx}`}
-                                                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-white dark:bg-[#172a45] border border-[#dbe7f7] dark:border-[#233554] px-3 py-2"
+                                                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-[12px] bg-[var(--soft)] px-3.5 py-2.5"
                                                 >
                                                   <div className="min-w-0">
-                                                    <p className="text-xs font-medium text-[#0a192f] dark:text-[#e6f1ff] truncate">
+                                                    <p className="text-[13px] font-semibold text-[var(--ink)] truncate">
                                                       {file.filename}
                                                     </p>
-                                                    <p className="text-[10px] font-mono text-[#4a6285] dark:text-[#a8b2d1]">
+                                                    <p className="text-[12px] tabular-nums text-[var(--muted)]">
                                                       {formatBytes(file.filesize)} · {file.mimetype}
                                                     </p>
                                                   </div>
 
-                                                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                                  <div className="flex flex-wrap items-center gap-2 shrink-0 text-[12px] font-semibold">
                                                     <button
                                                       type="button"
                                                       disabled={savingFileKey === `${mod.id}-${idx}`}
@@ -4540,35 +4579,32 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                                           `${mod.id}-${idx}`
                                                         )
                                                       }
-                                                      className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0284c7]/12 dark:bg-[#38bdf8]/15 text-[#0284c7] dark:text-[#38bdf8] text-[11px] font-semibold hover:opacity-85 disabled:opacity-60 cursor-pointer"
+                                                      className="inline-flex items-center gap-1 text-[var(--blue)] hover:underline disabled:opacity-60 cursor-pointer"
                                                     >
                                                       {savingFileKey === `${mod.id}-${idx}` ? (
-                                                        <>
-                                                          <Loader2 className="w-3 h-3 animate-spin" />
-                                                          <span>{t.savingToDriveBtn}</span>
-                                                        </>
+                                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                                       ) : (
-                                                        <>
-                                                          <FolderPlus className="w-3 h-3" />
-                                                          <span>{t.saveToDriveBtn}</span>
-                                                        </>
+                                                        <FolderPlus className="w-3.5 h-3.5" />
                                                       )}
+                                                      <span>{t.saveToDriveBtn}</span>
                                                     </button>
+                                                    <span className="text-[var(--line)]">·</span>
                                                     <a
                                                       href={buildSecureProxyUrl(file.fileurl, false)}
                                                       target="_blank"
                                                       rel="noopener noreferrer"
-                                                      className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0f766e]/12 dark:bg-[#64ffda]/15 text-[#0f766e] dark:text-[#64ffda] text-[11px] font-semibold hover:opacity-85"
+                                                      className="inline-flex items-center gap-1 text-[var(--green-dark)] hover:underline"
                                                     >
-                                                      <ExternalLink className="w-3 h-3" />
+                                                      <ExternalLink className="w-3.5 h-3.5" />
                                                       <span>{t.openFile}</span>
                                                     </a>
+                                                    <span className="text-[var(--line)]">·</span>
                                                     <a
                                                       href={buildSecureProxyUrl(file.fileurl, true)}
                                                       download={file.filename}
-                                                      className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#FF4081]/12 text-[#D81B60] dark:text-[#FF8AB3] text-[11px] font-semibold hover:opacity-85"
+                                                      className="inline-flex items-center gap-1 text-[var(--ink)] hover:underline"
                                                     >
-                                                      <Download className="w-3 h-3" />
+                                                      <Download className="w-3.5 h-3.5" />
                                                       <span>{t.downloadFile}</span>
                                                     </a>
                                                   </div>
@@ -4597,55 +4633,56 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
       {/* ASSIGNMENT SUBMISSION MODAL */}
       {submissionModalAssign && (
-        <div className="fixed inset-0 z-50 bg-[#0a192f]/65 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-xl rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-xl rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-xs font-mono font-semibold text-[#FF4081]">
+                <p className="text-[13px] font-semibold text-[var(--green-dark)]">
                   {submissionModalAssign.courseShortname} · {t.submitModalTitle}
                 </p>
-                <h3 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-0.5">
+                <h3 className="font-display text-[19px] font-semibold text-[var(--ink)] mt-0.5">
                   {submissionModalAssign.title}
                 </h3>
-                <p className="text-xs font-mono tabular-nums text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
+                <p className="text-[13px] tabular-nums text-[var(--muted)] mt-0.5">
                   {t.dueLabel} {formatDueDate(submissionModalAssign.dueDate, t)}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setSubmissionModalAssign(null)}
-                className="p-2 rounded-xl text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f] cursor-pointer"
+                aria-label="Close"
+                className="p-2 rounded-[12px] text-[var(--muted)] hover:bg-[var(--soft)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {loadingSubmission ? (
-              <div className="py-8 flex items-center justify-center gap-2 text-xs text-[#4a6285] dark:text-[#a8b2d1]">
-                <Loader2 className="w-4 h-4 animate-spin text-[#FF4081]" />
+              <div className="py-8 flex items-center justify-center gap-2 text-[13px] text-[var(--muted)]">
+                <Loader2 className="w-4 h-4 animate-spin text-[var(--green)]" />
                 <span>{t.loadingSubmission}</span>
               </div>
             ) : (
               <>
                 {submissionInfo && (
-                  <div className="rounded-2xl border border-[#dbe7f7] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] p-3.5 space-y-2 text-xs">
+                  <div className="rounded-[16px] border border-[var(--line)] bg-[var(--soft)] p-3.5 space-y-2 text-[13px]">
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       <div>
-                        <p className="text-[#4a6285] dark:text-[#a8b2d1]">{t.submissionStatusLabel}</p>
-                        <p className="font-mono font-bold text-[#0a192f] dark:text-[#e6f1ff] capitalize">
+                        <p className="text-[var(--muted)]">{t.submissionStatusLabel}</p>
+                        <p className="font-bold text-[var(--ink)] capitalize">
                           {submissionInfo.status}
                         </p>
                       </div>
                       <div>
-                        <p className="text-[#4a6285] dark:text-[#a8b2d1]">{t.gradingStatusLabel}</p>
-                        <p className="font-mono font-bold text-[#0a192f] dark:text-[#e6f1ff] capitalize">
+                        <p className="text-[var(--muted)]">{t.gradingStatusLabel}</p>
+                        <p className="font-bold text-[var(--ink)] capitalize">
                           {submissionInfo.gradingStatus}
                         </p>
                       </div>
                       {submissionInfo.grade && (
                         <div>
-                          <p className="text-[#4a6285] dark:text-[#a8b2d1]">{t.gradeLabel}</p>
-                          <p className="font-mono font-bold text-[#0f766e] dark:text-[#64ffda]">
+                          <p className="text-[var(--muted)]">{t.gradeLabel}</p>
+                          <p className="font-bold text-[var(--green-dark)]">
                             {submissionInfo.grade}
                           </p>
                         </div>
@@ -4653,8 +4690,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     </div>
 
                     {submissionInfo.submittedFiles.length > 0 && (
-                      <div className="pt-2 border-t border-[#dbe7f7] dark:border-[#233554] space-y-1">
-                        <p className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">
+                      <div className="pt-2 border-t border-[var(--line)] space-y-1">
+                        <p className="font-semibold text-[var(--ink)]">
                           {t.submittedFilesLabel}:
                         </p>
                         <div className="flex flex-wrap gap-2">
@@ -4663,7 +4700,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                               key={i}
                               href={buildSecureProxyUrl(sf.fileurl, true)}
                               download={sf.filename}
-                              className="inline-flex items-center gap-1 text-[#0284c7] dark:text-[#38bdf8] hover:underline font-medium"
+                              className="inline-flex items-center gap-1 text-[var(--blue)] hover:underline font-medium"
                             >
                               <FileText className="w-3.5 h-3.5" />
                               <span>{sf.filename}</span>
@@ -4674,12 +4711,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     )}
 
                     {submissionInfo.feedbackHtml && (
-                      <div className="pt-2 border-t border-[#dbe7f7] dark:border-[#233554]">
-                        <p className="font-semibold text-[#0a192f] dark:text-[#e6f1ff] mb-1">
+                      <div className="pt-2 border-t border-[var(--line)]">
+                        <p className="font-semibold text-[var(--ink)] mb-1">
                           {t.lecturerFeedbackLabel}:
                         </p>
                         <div
-                          className="text-xs text-[#324a6d] dark:text-[#ccd6f6]"
+                          className="text-[13px] text-[var(--ink)]/90"
                           dangerouslySetInnerHTML={{
                             __html: DOMPurify.sanitize(submissionInfo.feedbackHtml, {
                               USE_PROFILES: { html: true },
@@ -4692,7 +4729,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 )}
 
                 {submissionError && (
-                  <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300 space-y-1.5">
+                  <div className="rounded-[14px] border border-rose-500/35 bg-rose-500/10 p-3 text-[13px] text-rose-700 dark:text-rose-300 space-y-1.5">
                     <p>{submissionError}</p>
                     <a
                       href={submissionModalAssign.courseUrl}
@@ -4701,14 +4738,14 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       className="inline-flex items-center gap-1 font-semibold underline"
                     >
                       <span>{t.openInLms}</span>
-                      <ExternalLink className="w-3 h-3" />
+                      <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   </div>
                 )}
 
                 <div className="space-y-3">
                   <div>
-                    <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
+                    <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1.5">
                       {t.onlineTextLabel}
                     </label>
                     <textarea
@@ -4716,21 +4753,21 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       value={submissionText}
                       onChange={(e) => setSubmissionText(e.target.value)}
                       placeholder={t.onlineTextPlaceholder}
-                      className="w-full p-3 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-xs sm:text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                      className="w-full p-3.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
+                    <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1.5">
                       {t.attachFileLabel}
                     </label>
-                    <label className="flex items-center justify-between gap-2 min-h-[44px] px-3.5 py-2 rounded-xl border border-dashed border-[#93b4dc] dark:border-[#3b5984] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs cursor-pointer hover:border-[#64ffda]">
-                      <span className="truncate text-[#0a192f] dark:text-[#e6f1ff] font-medium">
+                    <label className="flex items-center justify-between gap-2 min-h-[48px] px-3.5 py-2 rounded-[14px] border border-dashed border-[var(--line)] bg-[var(--soft)] text-[13px] cursor-pointer hover:border-[var(--green)]">
+                      <span className="truncate text-[var(--ink)] font-medium">
                         {submissionFile
                           ? `${submissionFile.name} (${formatBytes(submissionFile.size)})`
                           : t.chooseUploadFile}
                       </span>
-                      <UploadCloud className="w-4 h-4 text-[#FF4081] shrink-0" />
+                      <UploadCloud className="w-4 h-4 text-[var(--green)] shrink-0" />
                       <input
                         type="file"
                         className="sr-only"
@@ -4740,12 +4777,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#e2ecfa] dark:border-[#233554]">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--line)]">
                   <a
                     href={submissionModalAssign.courseUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#0284c7] dark:text-[#38bdf8] hover:underline"
+                    className="inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--blue)] hover:underline"
                   >
                     <span>{t.openInLms}</span>
                     <ExternalLink className="w-3.5 h-3.5" />
@@ -4756,7 +4793,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       type="button"
                       disabled={submittingAssign}
                       onClick={() => handleSubmitAssignmentToMoodle(false)}
-                      className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] disabled:opacity-60 cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] disabled:opacity-60 cursor-pointer transition-colors"
                     >
                       {t.saveDraftBtn}
                     </button>
@@ -4765,16 +4802,16 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       type="button"
                       disabled={submittingAssign}
                       onClick={() => handleSubmitAssignmentToMoodle(true)}
-                      className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-[#FF4081] hover:bg-[#E73370] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-60 text-white text-[13px] font-bold cursor-pointer transition-colors"
                     >
                       {submittingAssign ? (
                         <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <Loader2 className="w-4 h-4 animate-spin" />
                           <span>{t.submittingBtn}</span>
                         </>
                       ) : (
                         <>
-                          <Send className="w-3.5 h-3.5" />
+                          <Send className="w-4 h-4" />
                           <span>{t.submitFinalBtn}</span>
                         </>
                       )}

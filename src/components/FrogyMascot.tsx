@@ -708,7 +708,7 @@ export function FrogyMascot({
               width="184"
               height="184"
               rx="44"
-              className="fill-[#e6f1ff] dark:fill-[#112240]"
+              className="fill-[#E3F4EA] dark:fill-[#193829]"
             />
           )}
         </g>
@@ -720,7 +720,7 @@ export function FrogyMascot({
           width="183"
           height="183"
           rx="43.5"
-          className="stroke-[#9db6d8] dark:stroke-[#2d4a72]"
+          className="stroke-[#C6E3D2] dark:stroke-[#2E4F3D]"
           strokeWidth="1.5"
         />
 

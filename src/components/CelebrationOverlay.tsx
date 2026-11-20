@@ -7,6 +7,7 @@ import { useLofiAudio } from '../context/AudioContext';
 import { APP_COPY } from '../lib/i18n';
 import { playCelebrationSfx } from '../lib/soundEffects';
 import { FrogyMascot } from './FrogyMascot';
+import { Badge, Button } from './ui';
 
 export function CelebrationOverlay() {
   const { user, language, celebrationEvent, dismissCelebration } = useApp();
@@ -20,13 +21,13 @@ export function CelebrationOverlay() {
 
     try {
       confetti({
-        particleCount: celebrationEvent.kind === 'bossDefeat' ? 130 : 95,
-        spread: 85,
+        particleCount: celebrationEvent.kind === 'bossDefeat' ? 120 : 85,
+        spread: 80,
         origin: { y: 0.56 },
         colors:
           celebrationEvent.kind === 'streakFreeze'
-            ? ['#38bdf8', '#64ffda', '#e0f2fe', '#7dd3fc']
-            : ['#FF4081', '#64ffda', '#fbbf24', '#38bdf8', '#7C5CBF'],
+            ? ['#3B6FD6', '#2F9E6B', '#E6EEFB', '#E3F4EA']
+            : ['#EC5F8C', '#2F9E6B', '#FDE8EF', '#FFF3D6'],
       });
     } catch {
       // Ignore confetti error in headless environments
@@ -71,27 +72,27 @@ export function CelebrationOverlay() {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={dismissCelebration}
-          className="fixed inset-0 bg-[#040c18]/70 backdrop-blur-xs"
+          className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
         />
 
         <motion.div
-          initial={{ opacity: 0, scale: 0.9, y: 18 }}
+          initial={{ opacity: 0, scale: 0.92, y: 16 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.92, y: 12 }}
-          transition={{ type: 'spring', stiffness: 280, damping: 22 }}
-          className="relative z-10 w-full max-w-md rounded-3xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#172a45] p-6 sm:p-7 text-center shadow-2xl overflow-hidden"
+          exit={{ opacity: 0, scale: 0.94, y: 12 }}
+          transition={{ duration: 0.2 }}
+          className="relative z-10 w-full max-w-md rounded-[24px] border border-[var(--line)] bg-[var(--surface)] p-6 sm:p-7 text-center shadow-[var(--shadow-soft)] overflow-hidden"
         >
-          {/* Top Action Bar: Mute SFX + Close */}
+          {/* Top Action Bar */}
           <div className="flex items-center justify-between gap-2 mb-3">
             <button
               type="button"
               onClick={toggleSfxMuted}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-[11px] font-semibold text-[#324a6d] dark:text-[#a8b2d1] hover:border-[#64ffda] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line)] bg-[var(--soft)] text-[12px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
             >
               {sfxMuted ? (
-                <VolumeX className="w-3.5 h-3.5 text-[#ef4444]" />
+                <VolumeX className="w-3.5 h-3.5 text-[#DC2626]" />
               ) : (
-                <Volume2 className="w-3.5 h-3.5 text-[#0f766e] dark:text-[#64ffda]" />
+                <Volume2 className="w-3.5 h-3.5 text-[var(--green)]" />
               )}
               <span>{sfxMuted ? copy.unmuteSfx : copy.muteSfx}</span>
             </button>
@@ -99,24 +100,22 @@ export function CelebrationOverlay() {
             <button
               type="button"
               onClick={dismissCelebration}
-              className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#edf4fc] dark:hover:bg-[#0a192f] cursor-pointer"
+              className="w-9 h-9 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] flex items-center justify-center cursor-pointer"
               aria-label={copy.continueBtn}
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          {/* Jumping Happy Frogy Stage */}
           <div className="flex justify-center py-2">
             <motion.div
               animate={{
-                y: [0, -16, 0, -10, 0],
-                rotate: [0, -3, 3, -2, 0],
+                y: [0, -12, 0, -6, 0],
               }}
               transition={{
-                duration: 1.35,
+                duration: 1.4,
                 repeat: Infinity,
-                repeatDelay: 0.4,
+                repeatDelay: 0.5,
                 ease: 'easeInOut',
               }}
             >
@@ -131,58 +130,47 @@ export function CelebrationOverlay() {
             </motion.div>
           </div>
 
-          <span
-            className={`mt-2 inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider ${
-              isFreeze
-                ? 'text-[#0284c7] dark:text-[#38bdf8]'
-                : 'text-[#0f766e] dark:text-[#64ffda]'
-            }`}
-          >
+          <Badge variant={isFreeze ? 'blue' : 'pink'} className="mt-2">
             <Sparkles className="w-3.5 h-3.5" />
             <span>{eyebrow}</span>
-          </span>
+          </Badge>
 
-          <h2 className="font-display text-2xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-1.5 leading-snug">
+          <h2 className="font-display text-[22px] font-semibold text-[var(--ink)] mt-2 leading-snug">
             {title}
           </h2>
 
-          <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-2 leading-relaxed">
-            {desc}
-          </p>
+          <p className="text-[14px] text-[var(--muted)] mt-2 leading-relaxed">{desc}</p>
 
           {(celebrationEvent.xpGained || celebrationEvent.coinsGained) && (
             <div className="mt-4 grid grid-cols-2 gap-2.5">
               {Boolean(celebrationEvent.xpGained) && (
-                <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] p-3">
-                  <p className="text-[11px] font-medium text-[#4a6285] dark:text-[#a8b2d1]">
-                    {copy.xpLabel}
-                  </p>
-                  <p className="font-mono text-lg font-bold text-[#0f766e] dark:text-[#64ffda] mt-0.5">
+                <div className="rounded-[16px] border border-[var(--line)] bg-[var(--green-light)]/60 p-3">
+                  <p className="text-[12px] font-medium text-[var(--muted)]">{copy.xpLabel}</p>
+                  <p className="text-[18px] font-bold text-[var(--green-dark)] mt-0.5 tabular-nums">
                     +{celebrationEvent.xpGained} XP
                   </p>
                 </div>
               )}
               {Boolean(celebrationEvent.coinsGained) && (
-                <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] p-3">
-                  <p className="text-[11px] font-medium text-[#4a6285] dark:text-[#a8b2d1]">
-                    {copy.coinsLabel}
-                  </p>
-                  <p className="font-mono text-lg font-bold text-[#b45309] dark:text-[#fbbf24] mt-0.5 inline-flex items-center justify-center gap-1">
-                    <Coins className="w-4 h-4" />
-                    +{celebrationEvent.coinsGained}
+                <div className="rounded-[16px] border border-[var(--line)] bg-[var(--pink-light)]/70 p-3">
+                  <p className="text-[12px] font-medium text-[var(--muted)]">{copy.coinsLabel}</p>
+                  <p className="text-[18px] font-bold text-[var(--pink)] mt-0.5 inline-flex items-center justify-center gap-1 tabular-nums">
+                    <Coins className="w-4 h-4" />+{celebrationEvent.coinsGained}
                   </p>
                 </div>
               )}
             </div>
           )}
 
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="lg"
+            fullWidth
             onClick={dismissCelebration}
-            className="mt-5 w-full min-h-[44px] py-2.5 px-5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-sm font-bold transition-colors cursor-pointer"
+            className="mt-5"
           >
             {copy.continueBtn}
-          </button>
+          </Button>
         </motion.div>
       </div>
     </AnimatePresence>

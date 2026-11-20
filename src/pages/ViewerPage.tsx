@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   CheckCircle2,
   Download,
-  Save,
   Eye,
   Edit3,
   PenTool,
@@ -15,7 +14,6 @@ import {
   Undo2,
   Trash2,
   FilePlus,
-  Columns2,
   Bold,
   Heading1,
   Heading2,
@@ -23,14 +21,14 @@ import {
   CheckSquare,
   FileDown,
   Type,
-  Maximize2,
-  Minimize2,
   RotateCw,
   RectangleVertical,
   RectangleHorizontal,
   ZoomIn,
+  MoreHorizontal,
+  ChevronDown,
+  Check,
   SlidersHorizontal,
-  BookOpen,
 } from 'lucide-react';
 import { apiRequest, formatFileSize } from '../lib/api';
 import { useApp } from '../context/AppContext';
@@ -71,22 +69,24 @@ import {
   StudyFile,
   WorkspacePage,
 } from '../types';
+import { Button, Card, EmptyState, SegmentedControl } from '../components/ui';
 
 const INK_COLORS = [
-  { labelId: 'Hitam Tinta', labelEn: 'Ink Black', value: '#1F1D1A' },
-  { labelId: 'Biru Pena', labelEn: 'Pen Blue', value: '#2563EB' },
-  { labelId: 'Pink Frogy', labelEn: 'Frogy Pink', value: '#FF4081' },
-  { labelId: 'Hijau Sage', labelEn: 'Sage Green', value: '#3E7B58' },
+  { labelId: 'Hitam Tinta', labelEn: 'Ink Black', value: '#1F2A24' },
+  { labelId: 'Hijau Hutan', labelEn: 'Forest Green', value: '#2F9E6B' },
+  { labelId: 'Biru Pena', labelEn: 'Pen Blue', value: '#3B6FD6' },
+  { labelId: 'Pink', labelEn: 'Pink', value: '#EC5F8C' },
   { labelId: 'Oranye', labelEn: 'Orange', value: '#EA580C' },
-  { labelId: 'Ungu', labelEn: 'Purple', value: '#7C5CBF' },
   { labelId: 'Kuning Stabilo', labelEn: 'Highlighter Yellow', value: '#FACC15' },
 ];
 
-const PAPER_STYLE_KEYS: PaperStyle[] = ['blank', 'lined', 'grid', 'dot'];
+const PAPER_STYLE_KEYS: PaperStyle[] = ['lined', 'blank', 'grid', 'dot'];
 
 type PageOrientation = 'portrait' | 'landscape';
 type NoteZoomScale = 'standard' | 'large' | 'xlarge';
 type SplitRatioMode = 'even' | 'notes-wide' | 'notes-full' | 'material-wide';
+type ViewerFocusMode = 'read-only' | 'split' | 'notes-only';
+type MobileTabMode = 'material' | 'notes';
 
 interface NoteLayoutPrefs {
   defaultOrientation: PageOrientation;
@@ -135,7 +135,7 @@ function saveNoteLayoutPrefs(fileId: string, prefs: NoteLayoutPrefs) {
   try {
     window.localStorage.setItem(`frogystudy_note_layout_v1_${fileId}`, JSON.stringify(prefs));
   } catch {
-    // ignore storage quota errors
+    // ignore
   }
 }
 
@@ -171,28 +171,51 @@ export function ViewerPage() {
   );
   const file = listFile || (directFile && directFile.id === fileId ? directFile : null);
 
-  // Text Notes (Left GDocs Pane)
+  // Notes & Mode
   const [notes, setNotes] = useState('');
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [leftSpaceMode, setLeftSpaceMode] = useState<'hybrid' | 'text' | 'canvas'>('hybrid');
   const [textTab, setTextTab] = useState<'edit' | 'preview'>('edit');
   const [paperStyle, setPaperStyle] = useState<PaperStyle>('lined');
+  const [viewFocusMode, setViewFocusMode] = useState<ViewerFocusMode>('split');
+  const [mobilePane, setMobilePane] = useState<MobileTabMode>('material');
 
-  // Split Ratio, Orientation & Paper Size (Persisted per file)
+  // Split Ratio, Orientation & Paper Size
   const [noteLayout, setNoteLayout] = useState<NoteLayoutPrefs>(() => loadNoteLayoutPrefs(fileId));
   const splitRatio = noteLayout.splitRatio;
 
-  // Mobile / Small-Screen Ergonomic States
-  const [mobilePane, setMobilePane] = useState<'both' | 'material' | 'notes'>('both');
-  const [mobileHeaderActionsOpen, setMobileHeaderActionsOpen] = useState(false);
-  const [mobileInkOptionsOpen, setMobileInkOptionsOpen] = useState(false);
-  const [mobileNoteToolsOpen, setMobileNoteToolsOpen] = useState(false);
+  // Popover states
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [paperMenuOpen, setPaperMenuOpen] = useState(false);
+  const [formatMenuOpen, setFormatMenuOpen] = useState(false);
 
-  // Drawing & iPad Apple Pencil State
+  useEffect(() => {
+    const closeAllMenus = () => {
+      setMoreMenuOpen(false);
+      setPaperMenuOpen(false);
+      setFormatMenuOpen(false);
+    };
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-viewer-menu]')) {
+        closeAllMenus();
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeAllMenus();
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  // Drawing & Touch Mode
   const [ipadMode, setIpadMode] = useState<boolean>(() => detectIsIpad());
   const [applePencilOnly, setApplePencilOnly] = useState<boolean>(true);
   const [tool, setTool] = useState<InkTool>(() => (detectIsIpad() ? 'pen' : 'cursor'));
-  const [inkColor, setInkColor] = useState('#1F1D1A');
+  const [inkColor, setInkColor] = useState('#1F2A24');
   const [strokeWidth, setStrokeWidth] = useState(2.5);
 
   // Multi-page Notebook & Material Annotations State
@@ -201,7 +224,7 @@ export function ViewerPage() {
   const [undoHistory, setUndoHistory] = useState<Array<{ pageId: string; prevStrokes: InkStroke[] }>>([]);
   const [inkSaveState, setInkSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
-  // Direct Material Editing State (DOCX, PPTX, PDF Text Boxes, MD/TXT)
+  // Direct Material Editing State
   const [materialEdit, setMaterialEdit] = useState<MaterialEditDoc | null>(null);
   const [isEditingMaterial, setIsEditingMaterial] = useState(false);
   const [pdfTextMode, setPdfTextMode] = useState(false);
@@ -220,7 +243,6 @@ export function ViewerPage() {
   const [exportingMaterial, setExportingMaterial] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [materialReloadTick, setMaterialReloadTick] = useState(0);
-
   const [completing, setCompleting] = useState(false);
 
   const hydratedFileIdRef = useRef<string | null>(null);
@@ -246,31 +268,17 @@ export function ViewerPage() {
         )
         .join('\n\n');
     }
-    if (materialEdit?.docxHtml) {
-      return extractHtmlPlainText(materialEdit.docxHtml);
-    }
-    if (extractedMaterialText.trim()) {
-      return extractedMaterialText;
-    }
+    if (materialEdit?.docxHtml) return extractHtmlPlainText(materialEdit.docxHtml);
+    if (extractedMaterialText.trim()) return extractedMaterialText;
     if (loadedPptxSlides.length > 0) {
       return loadedPptxSlides
         .map((s) => `[Slide ${s.slideNumber}: ${s.title}]\n${s.paragraphs.join('\n')}`)
         .join('\n\n');
     }
-    if (loadedDocxHtml) {
-      return extractHtmlPlainText(loadedDocxHtml);
-    }
+    if (loadedDocxHtml) return extractHtmlPlainText(loadedDocxHtml);
     return file.contentText || '';
-  }, [
-    file,
-    notes,
-    materialEdit,
-    extractedMaterialText,
-    loadedPptxSlides,
-    loadedDocxHtml,
-  ]);
+  }, [file, notes, materialEdit, extractedMaterialText, loadedPptxSlides, loadedDocxHtml, language]);
 
-  // Direct-URL / hard-refresh safety fetch if fileId is not yet in files list
   useEffect(() => {
     setDirectFile(null);
     if (!fileId || listFile || !authReady || loadingUser) {
@@ -286,13 +294,9 @@ export function ViewerPage() {
     setResolvingDirectFile(true);
     apiRequest<{ file?: StudyFile }>(`/api/files/${encodeURIComponent(fileId)}`)
       .then((res) => {
-        if (active && res?.file) {
-          setDirectFile(res.file);
-        }
+        if (active && res?.file) setDirectFile(res.file);
       })
-      .catch(() => {
-        // Not found; fallback UI handles cleanly
-      })
+      .catch(() => {})
       .finally(() => {
         if (active) setResolvingDirectFile(false);
       });
@@ -302,7 +306,6 @@ export function ViewerPage() {
     };
   }, [fileId, listFile, authReady, loadingUser, uid, localBackendAvailable]);
 
-  // Hydrate text notes, workspace pages & material edits when opening a file
   useEffect(() => {
     if (!file) return;
     if (hydratedFileIdRef.current !== file.id) {
@@ -370,7 +373,6 @@ export function ViewerPage() {
     }
   };
 
-  // Debounced autosave for text notes
   useEffect(() => {
     if (!file || hydratedFileIdRef.current !== file.id) return;
     if (notes === lastSavedNotesRef.current) return;
@@ -384,7 +386,6 @@ export function ViewerPage() {
     };
   }, [notes, file?.id]);
 
-  // Helper: schedule workspace page persistence
   const schedulePageSave = (updatedPage: WorkspacePage, allPagesSnapshot: WorkspacePage[]) => {
     if (!file) return;
     setInkSaveState('saving');
@@ -407,7 +408,6 @@ export function ViewerPage() {
     }, 650);
   };
 
-  // Helper: update & persist direct material edits (DOCX / PPTX / PDF Text Boxes / MD / TXT)
   const handleUpdateMaterialEdit = (patch: Partial<MaterialEditDoc>) => {
     if (!file) return;
     const defaultKind: MaterialEditDoc['kind'] =
@@ -676,9 +676,7 @@ export function ViewerPage() {
 
     updateNoteLayout((prev) => {
       const nextMap = { ...prev.pageOrientations };
-      for (const id of noteIds) {
-        nextMap[id] = nextOrientation;
-      }
+      for (const id of noteIds) nextMap[id] = nextOrientation;
       return {
         ...prev,
         defaultOrientation: nextOrientation,
@@ -719,7 +717,6 @@ export function ViewerPage() {
       },
     }));
     if (tool === 'cursor') setTool('pen');
-    if (leftSpaceMode === 'text') setLeftSpaceMode('canvas');
     schedulePageSave(newPage, nextPages);
     showToast(t.toastBlankNote, undefined, 'sage');
   };
@@ -809,7 +806,7 @@ export function ViewerPage() {
         setPdfTextMode(false);
         if (tool === 'cursor') setTool('pen');
         setApplePencilOnly(true);
-        showToast(t.toastIpadOnTitle, t.toastIpadOnSub, 'pink');
+        showToast(t.toastIpadOnTitle, t.toastIpadOnSub, 'sage');
       } else {
         showToast(t.toastIpadOffTitle, t.toastIpadOffSub, 'sage');
       }
@@ -823,10 +820,10 @@ export function ViewerPage() {
       setPdfTextMode(false);
       setIsEditingMaterial(false);
     }
-    if (nextTool === 'highlighter' && inkColor === '#1F1D1A') {
+    if (nextTool === 'highlighter' && inkColor === '#1F2A24') {
       setInkColor('#FACC15');
     } else if (nextTool === 'pen' && inkColor === '#FACC15') {
-      setInkColor('#1F1D1A');
+      setInkColor('#1F2A24');
     }
   };
 
@@ -1003,26 +1000,30 @@ export function ViewerPage() {
   if (!authReady || loadingUser || resolvingDirectFile) {
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 animate-pulse">
-        <div className="lg:col-span-6 h-[75vh] rounded-2xl bg-[#d8e6f7] dark:bg-[#172a45]" />
-        <div className="lg:col-span-6 h-[75vh] rounded-2xl bg-[#d8e6f7] dark:bg-[#172a45]" />
+        <div className="lg:col-span-6 h-[72vh] rounded-[20px] bg-[var(--soft)]" />
+        <div className="lg:col-span-6 h-[72vh] rounded-[20px] bg-[var(--soft)]" />
       </div>
     );
   }
 
   if (!file) {
     return (
-      <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-12 text-center">
-        <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-          {t.notFound}
-        </h2>
-        <Link
-          to="/drive"
-          className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0284c7] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-sm font-semibold"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>{t.backToDrive}</span>
-        </Link>
-      </div>
+      <EmptyState
+        equippedMascot={user?.equippedMascot}
+        title={t.notFound}
+        description={
+          language === 'en'
+            ? 'This material could not be found. Return to My Materials to pick another file.'
+            : 'Materi ini tidak ditemukan. Kembali ke Materi Saya untuk memilih file lainnya.'
+        }
+        action={
+          <Link to="/drive">
+            <Button variant="primary" size="lg" leftIcon={<ArrowLeft className="w-4 h-4" />}>
+              {t.backToDrive}
+            </Button>
+          </Link>
+        }
+      />
     );
   }
 
@@ -1038,27 +1039,35 @@ export function ViewerPage() {
     file.fileType === 'PPTX' &&
     Boolean((materialEdit?.pptxSlides && materialEdit.pptxSlides.length > 0) || loadedPptxSlides.length > 0);
 
-  const isNotesFull = splitRatio === 'notes-full';
-  const leftColSpan =
-    mobilePane === 'material'
-      ? 'hidden lg:flex lg:col-span-6'
-      : splitRatio === 'notes-full'
-        ? 'flex lg:col-span-12'
-        : splitRatio === 'notes-wide'
-          ? 'flex lg:col-span-8'
-          : splitRatio === 'material-wide'
-            ? 'flex lg:col-span-4'
-            : 'flex lg:col-span-6';
-  const rightColSpan =
-    mobilePane === 'notes'
-      ? 'hidden lg:flex lg:col-span-6'
-      : splitRatio === 'notes-full'
-        ? 'hidden'
-        : splitRatio === 'notes-wide'
-          ? 'flex lg:col-span-4'
-          : splitRatio === 'material-wide'
-            ? 'flex lg:col-span-8'
-            : 'flex lg:col-span-6';
+  const isDrawModeActive = tool !== 'cursor';
+  const showInkCanvasInNotes =
+    isDrawModeActive || notePages.some((p) => p.strokes && p.strokes.length > 0);
+
+  // Desktop column spans (Document LEFT, Notes RIGHT)
+  const docDesktopSpan =
+    viewFocusMode === 'notes-only'
+      ? 'lg:hidden'
+      : viewFocusMode === 'read-only'
+        ? 'lg:flex lg:col-span-12'
+        : splitRatio === 'material-wide'
+          ? 'lg:flex lg:col-span-7'
+          : splitRatio === 'notes-wide'
+            ? 'lg:flex lg:col-span-5'
+            : 'lg:flex lg:col-span-6';
+
+  const notesDesktopSpan =
+    viewFocusMode === 'read-only'
+      ? 'lg:hidden'
+      : viewFocusMode === 'notes-only'
+        ? 'lg:flex lg:col-span-12'
+        : splitRatio === 'material-wide'
+          ? 'lg:flex lg:col-span-5'
+          : splitRatio === 'notes-wide'
+            ? 'lg:flex lg:col-span-7'
+            : 'lg:flex lg:col-span-6';
+
+  const docMobileClass = mobilePane === 'material' ? 'flex' : 'hidden';
+  const notesMobileClass = mobilePane === 'notes' ? 'flex' : 'hidden';
 
   const activeHintForAi = isEditingMaterial
     ? t.activityHints.editing(file.fileType)
@@ -1068,951 +1077,312 @@ export function ViewerPage() {
         ? t.activityHints.drawing(t.tools[tool], ipadMode)
         : t.activityHints.reading;
 
+  const bottomToolValue: 'cursor' | 'pen' | 'highlighter' =
+    tool === 'highlighter' ? 'highlighter' : tool === 'pen' || tool === 'eraser' ? 'pen' : 'cursor';
+
+  const notesSavedLabel =
+    saveState === 'saving' || inkSaveState === 'saving' || editSaveState === 'saving'
+      ? language === 'en'
+        ? 'Saving...'
+        : 'Menyimpan...'
+      : language === 'en'
+        ? '✓ Auto-saved'
+        : '✓ Tersimpan otomatis';
+
   return (
-    <div className="space-y-3 sm:space-y-4 min-w-0 pb-24 sm:pb-28">
-      {/* Studio Header Bar */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-3 sm:pb-3.5 border-b border-[#c5d6ec] dark:border-[#233554]">
-        <div className="min-w-0">
-          <Link
-            to="/drive"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0284c7] dark:text-[#64ffda] hover:underline mb-1"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>{t.backToDrive}</span>
-          </Link>
-          <h1 className="font-display text-lg sm:text-2xl font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
-            {file.title}
-          </h1>
-          <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5 font-mono tabular-nums truncate">
-            {file.folderName || t.noFolder} · {file.fileType} · {formatFileSize(file.fileSize)}
-            {pdfPageCount > 0 ? ` · ${t.pdfPages(pdfPageCount)}` : ''}
-          </p>
-        </div>
-
-        {/* Mobile Quick Action Row (<sm) + Full Desktop Row (sm+) */}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Primary Mark Complete CTA */}
-            <button
-              type="button"
-              disabled={completing}
-              onClick={handleMarkComplete}
-              className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer flex-1 sm:flex-initial ${
-                isCompleted
-                  ? 'bg-[#10b981] text-white hover:bg-[#059669]'
-                  : 'bg-[#FF4081] hover:bg-[#E73370] text-white'
-              }`}
+    <div className="space-y-4 min-w-0 pb-16">
+      {/* Clean Top Bar: Back, Title + Subject, [Baca saja | Baca + Catat | Catat saja], Lainnya (⋯), Tandai Selesai */}
+      <header className="flex flex-col gap-3 pb-4 border-b border-[var(--line)]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Left: Back + Title & Subject */}
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <Link
+              to="/drive"
+              aria-label={t.backToDrive}
+              className="w-11 h-11 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] flex items-center justify-center text-[var(--ink)] shrink-0 transition-colors"
             >
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{isCompleted ? t.doneBadge : t.completeBtn}</span>
-            </button>
+              <ArrowLeft className="w-5 h-5" />
+            </Link>
 
-            <button
-              type="button"
-              disabled={downloading}
-              onClick={handleDownloadOriginal}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>{downloading ? t.preparing : t.downloadBtn(file.fileType)}</span>
-            </button>
-
-            {/* Mobile Extra Tools Drawer Toggle (<sm) */}
-            <button
-              type="button"
-              onClick={() => setMobileHeaderActionsOpen((v) => !v)}
-              className={`sm:hidden inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                mobileHeaderActionsOpen
-                  ? 'border-[#64ffda] bg-[#0a192f] text-[#64ffda]'
-                  : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff]'
-              }`}
-              aria-label={t.optionsAria}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>{t.optionsBtn}</span>
-            </button>
-
-            {/* Desktop/Tablet Inline Secondary Actions (sm+) */}
-            <div className="hidden sm:flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={toggleIpadMode}
-                className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer border ${
-                  ipadMode
-                    ? 'bg-[#0284c7] border-[#0284c7] text-white shadow-xs'
-                    : 'bg-white dark:bg-[#172a45] border-[#c5d6ec] dark:border-[#233554] text-[#0284c7] dark:text-[#64ffda] hover:border-[#64ffda]'
-                }`}
-              >
-                <Tablet className="w-4 h-4 shrink-0" />
-                <span>
-                  {ipadMode
-                    ? t.pencilActive
-                    : isLikelyIpad
-                      ? t.ipadPencil
-                      : t.ipadMode}
-                </span>
-              </button>
-
-              {/* Split Ratio Control */}
-              <div className="hidden lg:inline-flex items-center p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240]">
-                <Columns2 className="w-3.5 h-3.5 text-[#324a6d] dark:text-[#a8b2d1] mx-1.5" />
-                {(['even', 'notes-wide', 'notes-full', 'material-wide'] as const).map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setSplitRatio(key)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      splitRatio === key
-                        ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
-                        : 'text-[#324a6d] dark:text-[#a8b2d1]'
-                    }`}
-                  >
-                    {t.splitLabels[key]}
-                  </button>
-                ))}
-              </div>
-
-              {file.fileType === 'PDF' && (
-                <button
-                  type="button"
-                  disabled={exportingMaterial}
-                  onClick={handleExportPdfWithExtras}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <FileDown className="w-3.5 h-3.5" />
-                  <span>{exportingMaterial ? t.exporting : t.exportPdf}</span>
-                </button>
-              )}
-
-              {hasDocxEdits && (
-                <button
-                  type="button"
-                  disabled={exportingMaterial}
-                  onClick={handleExportEditedDocx}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] hover:border-[#64ffda] transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <FileDown className="w-3.5 h-3.5" />
-                  <span>{exportingMaterial ? t.exporting : t.exportDocx}</span>
-                </button>
-              )}
-
-              {hasPptxEdits && (
-                <button
-                  type="button"
-                  disabled={exportingMaterial}
-                  onClick={handleExportEditedPptx}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#fbbf24]/45 bg-[#FEF7EA] dark:bg-[#232018] text-xs font-semibold text-[#9B5D08] dark:text-[#fbbf24] hover:border-[#fbbf24] transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <FileDown className="w-3.5 h-3.5" />
-                  <span>{exportingMaterial ? t.exporting : t.exportPptx}</span>
-                </button>
-              )}
+            <div className="min-w-0">
+              <h1 className="font-display text-[20px] sm:text-[24px] font-semibold text-[var(--ink)] truncate leading-tight">
+                {file.title}
+              </h1>
+              <p className="text-[13px] text-[var(--muted)] truncate mt-0.5 tabular-nums">
+                {file.folderName || (language === 'en' ? 'General' : 'Umum')} · {file.fileType} ·{' '}
+                {formatFileSize(file.fileSize)}
+                {pdfPageCount > 0 ? ` · ${t.pdfPages(pdfPageCount)}` : ''}
+              </p>
             </div>
           </div>
 
-          {/* Mobile Expandable Secondary Actions (<sm) */}
-          {mobileHeaderActionsOpen && (
-            <div className="sm:hidden flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={toggleIpadMode}
-                className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer border ${
-                  ipadMode
-                    ? 'bg-[#0284c7] border-[#0284c7] text-white'
-                    : 'bg-white dark:bg-[#172a45] border-[#c5d6ec] dark:border-[#233554] text-[#0284c7] dark:text-[#64ffda]'
-                }`}
-              >
-                <Tablet className="w-4 h-4 shrink-0" />
-                <span>{ipadMode ? t.stylusActive : t.stylusMode}</span>
-              </button>
-
-              {file.fileType === 'PDF' && (
-                <button
-                  type="button"
-                  disabled={exportingMaterial}
-                  onClick={handleExportPdfWithExtras}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] whitespace-nowrap cursor-pointer"
-                >
-                  <FileDown className="w-3.5 h-3.5" />
-                  <span>{exportingMaterial ? t.exporting : t.exportPdf}</span>
-                </button>
-              )}
-
-              {hasDocxEdits && (
-                <button
-                  type="button"
-                  disabled={exportingMaterial}
-                  onClick={handleExportEditedDocx}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#38bdf8]/45 bg-[#edf4fc] dark:bg-[#112240] text-xs font-semibold text-[#0369a1] dark:text-[#64ffda] whitespace-nowrap cursor-pointer"
-                >
-                  <FileDown className="w-3.5 h-3.5" />
-                  <span>{exportingMaterial ? t.exporting : t.exportDocx}</span>
-                </button>
-              )}
-
-              {hasPptxEdits && (
-                <button
-                  type="button"
-                  disabled={exportingMaterial}
-                  onClick={handleExportEditedPptx}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#fbbf24]/45 bg-[#FEF7EA] dark:bg-[#232018] text-xs font-semibold text-[#9B5D08] dark:text-[#fbbf24] whitespace-nowrap cursor-pointer"
-                >
-                  <FileDown className="w-3.5 h-3.5" />
-                  <span>{exportingMaterial ? t.exporting : t.exportPptx}</span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Mobile & Tablet (<lg) Quick Workspace Switcher — prevents endless scrolling between Notes & Material */}
-      <div className="lg:hidden grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554]">
-        {(
-          [
-            { key: 'both', label: t.mobileTabs.both, icon: Columns2 },
-            { key: 'material', label: t.mobileTabs.material, icon: BookOpen },
-            { key: 'notes', label: t.mobileTabs.notes, icon: PenTool },
-          ] as const
-        ).map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => {
-              setMobilePane(key);
-              if (key !== 'notes' && splitRatio === 'notes-full') {
-                setSplitRatio('even');
-              }
-            }}
-            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              mobilePane === key
-                ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
-                : 'text-[#324a6d] dark:text-[#a8b2d1]'
-            }`}
-          >
-            <Icon className="w-3.5 h-3.5 shrink-0" />
-            <span>{label}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* Unified Drawing & Apple Pencil Pen Dock (non-sticky on mobile so reading/writing viewport stays generous) */}
-      <div className="md:sticky md:top-[64px] z-20 rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white/95 dark:bg-[#172a45]/95 px-2.5 py-2 sm:px-3.5 sm:py-2.5 shadow-xs space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
-          {/* Core Drawing / Navigation Tools */}
-          <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-            {(
-              [
-                { key: 'cursor', label: t.tools.cursor, shortLabel: t.tools.cursorShort, icon: MousePointer2 },
-                { key: 'pen', label: t.tools.pen, shortLabel: t.tools.penShort, icon: PenTool },
-                { key: 'highlighter', label: t.tools.highlighter, shortLabel: t.tools.highlighterShort, icon: Highlighter },
-                { key: 'eraser', label: t.tools.eraser, shortLabel: t.tools.eraserShort, icon: Eraser },
-              ] as const
-            ).map(({ key, label, shortLabel, icon: Icon }) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => handleSelectTool(key)}
-                className={`inline-flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  tool === key
-                    ? key === 'pen' || key === 'highlighter'
-                      ? 'bg-[#FF4081] text-white'
-                      : key === 'eraser'
-                        ? 'bg-[#DC2626] text-white'
-                        : 'bg-[#0a192f] dark:bg-[#64ffda] text-[#e6f1ff] dark:text-[#0a192f]'
-                    : 'bg-[#edf4fc] dark:bg-[#0a192f] text-[#324a6d] dark:text-[#e6f1ff] hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span className="sm:hidden">{shortLabel}</span>
-                <span className="hidden sm:inline">{label}</span>
-              </button>
-            ))}
-
-            {ipadMode && (
-              <button
-                type="button"
-                onClick={() => setApplePencilOnly((v) => !v)}
-                className={`hidden sm:inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  applePencilOnly
-                    ? 'border-[#38bdf8] bg-[#edf4fc] dark:bg-[#0a192f] text-[#0369a1] dark:text-[#64ffda]'
-                    : 'border-[#c5d6ec] dark:border-[#233554] bg-transparent text-[#324a6d] dark:text-[#a8b2d1]'
-                }`}
-                title={t.pencilOnlyTitle}
-              >
-                <Tablet className="w-3.5 h-3.5" />
-                <span>{applePencilOnly ? t.pencilOnly : t.allTouch}</span>
-              </button>
-            )}
-          </div>
-
-          {/* Mobile Compact Right Controls: Active Ink Color Trigger + Undo + Clear */}
-          <div className="flex items-center gap-1.5 shrink-0 sm:hidden">
-            <button
-              type="button"
-              onClick={() => setMobileInkOptionsOpen((v) => !v)}
-              className={`inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
-                mobileInkOptionsOpen
-                  ? 'border-[#FF4081] bg-[#fff0f6] dark:bg-[#1f3454] text-[#0a192f] dark:text-[#e6f1ff]'
-                  : 'border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff]'
-              }`}
-              aria-label={t.inkAria}
-            >
-              <span
-                className="w-4 h-4 rounded-full border border-white dark:border-[#233554] shrink-0"
-                style={{ backgroundColor: inkColor }}
+          {/* Right: Desktop Mode Switcher + Lainnya (⋯) + Tandai Selesai */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="hidden lg:block">
+              <SegmentedControl<ViewerFocusMode>
+                value={viewFocusMode}
+                onChange={setViewFocusMode}
+                size="sm"
+                ariaLabel={language === 'en' ? 'Reading layout mode' : 'Mode tampilan belajar'}
+                options={[
+                  { value: 'read-only', label: language === 'en' ? 'Read only' : 'Baca saja' },
+                  { value: 'split', label: language === 'en' ? 'Read + Notes' : 'Baca + Catat' },
+                  { value: 'notes-only', label: language === 'en' ? 'Notes only' : 'Catat saja' },
+                ]}
               />
-              <span>{t.inkBtn}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={undoHistory.length === 0}
-              onClick={handleUndo}
-              className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-[#0a192f] dark:text-[#e6f1ff] disabled:opacity-40 cursor-pointer"
-              aria-label={t.undoAria}
-            >
-              <Undo2 className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={handleClearActivePage}
-              className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-[#DC2626] dark:text-[#f87171] cursor-pointer"
-              aria-label={t.clearAria}
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Desktop/Tablet Inline Ink Colors, Width & Undo (sm+) */}
-          <div className="hidden sm:flex items-center gap-2 flex-wrap">
-            <div className="flex items-center gap-1.5">
-              {INK_COLORS.map((c) => {
-                const colorLabel = language === 'en' ? c.labelEn : c.labelId;
-                return (
-                  <button
-                    key={c.value}
-                    type="button"
-                    onClick={() => {
-                      setInkColor(c.value);
-                      if (tool === 'cursor' || tool === 'eraser') setTool('pen');
-                    }}
-                    className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 transition-transform cursor-pointer ${
-                      inkColor === c.value
-                        ? 'scale-110 border-[#0a192f] dark:border-[#64ffda] ring-2 ring-offset-1 ring-[#FF4081]'
-                        : 'border-white dark:border-[#233554]'
-                    }`}
-                    style={{ backgroundColor: c.value }}
-                    aria-label={colorLabel}
-                    title={colorLabel}
-                  />
-                );
-              })}
             </div>
 
-            <div className="inline-flex items-center p-0.5 rounded-xl bg-[#d8e6f7] dark:bg-[#0a192f]">
-              {[
-                { w: 1.8, label: t.thickness.thin },
-                { w: 3.2, label: t.thickness.medium },
-                { w: 5.5, label: t.thickness.thick },
-              ].map((sz) => (
-                <button
-                  key={sz.w}
-                  type="button"
-                  onClick={() => setStrokeWidth(sz.w)}
-                  className={`px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
-                    Math.abs(strokeWidth - sz.w) < 0.5
-                      ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
-                      : 'text-[#324a6d] dark:text-[#a8b2d1]'
-                  }`}
-                >
-                  {sz.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                disabled={undoHistory.length === 0}
-                onClick={handleUndo}
-                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] disabled:opacity-40 cursor-pointer"
-                title={t.undoAria}
+            {/* More Options Menu (⋯) */}
+            <div className="relative" data-viewer-menu>
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => {
+                  setMoreMenuOpen((v) => !v);
+                  setPaperMenuOpen(false);
+                  setFormatMenuOpen(false);
+                }}
+                aria-label={t.optionsBtn}
+                aria-expanded={moreMenuOpen}
+                leftIcon={<MoreHorizontal className="w-4 h-4" />}
               >
-                <Undo2 className="w-3.5 h-3.5" />
-                <span>{t.undo}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleClearActivePage}
-                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#DC2626] dark:text-[#f87171] hover:bg-[#FEE2E2]/50 dark:hover:bg-[#3b1c24] cursor-pointer"
-                title={t.clearTitle}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{t.clear}</span>
-              </button>
-            </div>
+                <span className="hidden sm:inline">{t.optionsBtn}</span>
+              </Button>
 
-            {(inkSaveState !== 'idle' || editSaveState !== 'idle') && (
-              <span className="text-[11px] font-mono text-[#324a6d] dark:text-[#64ffda]">
-                {inkSaveState === 'saving' || editSaveState === 'saving'
-                  ? t.saving
-                  : t.changesSaved}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Mobile Expandable Color & Thickness Row (<sm) */}
-        {mobileInkOptionsOpen && (
-          <div className="sm:hidden pt-2 border-t border-[#e2ecf8] dark:border-[#233554] flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              {INK_COLORS.map((c) => {
-                const colorLabel = language === 'en' ? c.labelEn : c.labelId;
-                return (
+              {moreMenuOpen && (
+                <div className="absolute right-0 mt-2 w-64 rounded-[18px] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-soft)] p-2 space-y-1 z-40">
                   <button
-                    key={c.value}
                     type="button"
+                    disabled={downloading}
                     onClick={() => {
-                      setInkColor(c.value);
-                      if (tool === 'cursor' || tool === 'eraser') setTool('pen');
+                      setMoreMenuOpen(false);
+                      handleDownloadOriginal();
                     }}
-                    className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer ${
-                      inkColor === c.value
-                        ? 'scale-110 border-[#0a192f] dark:border-[#64ffda] ring-2 ring-offset-1 ring-[#FF4081]'
-                        : 'border-white dark:border-[#233554]'
-                    }`}
-                    style={{ backgroundColor: c.value }}
-                    aria-label={colorLabel}
-                  />
-                );
-              })}
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <div className="inline-flex items-center p-0.5 rounded-xl bg-[#d8e6f7] dark:bg-[#0a192f]">
-                {[
-                  { w: 1.8, label: t.thickness.thin },
-                  { w: 3.2, label: t.thickness.medium },
-                  { w: 5.5, label: t.thickness.thick },
-                ].map((sz) => (
-                  <button
-                    key={sz.w}
-                    type="button"
-                    onClick={() => setStrokeWidth(sz.w)}
-                    className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
-                      Math.abs(strokeWidth - sz.w) < 0.5
-                        ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
-                        : 'text-[#324a6d] dark:text-[#a8b2d1]'
-                    }`}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[12px] text-[14px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
                   >
-                    {sz.label}
+                    <Download className="w-4 h-4 text-[var(--blue)] shrink-0" />
+                    <span>{downloading ? t.preparing : t.downloadBtn(file.fileType)}</span>
                   </button>
-                ))}
-              </div>
 
-              {ipadMode && (
-                <button
-                  type="button"
-                  onClick={() => setApplePencilOnly((v) => !v)}
-                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                    applePencilOnly
-                      ? 'border-[#38bdf8] bg-[#edf4fc] dark:bg-[#0a192f] text-[#0369a1] dark:text-[#64ffda]'
-                      : 'border-[#c5d6ec] dark:border-[#233554] text-[#324a6d] dark:text-[#a8b2d1]'
-                  }`}
-                >
-                  {applePencilOnly ? t.stylusOnly : t.allTouch}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Google Docs + GoodNotes Side-by-Side Split: LEFT = Blank Space & Notes, RIGHT = Material File */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-        {/* LEFT PANE: Blank Space (GDocs Text Notes + Apple Pencil Drawing Pages) */}
-        <section className={`${leftColSpan} flex flex-col gap-4 min-w-0`}>
-          <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] flex flex-col overflow-hidden">
-            {/* Left Pane Header */}
-            <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 border-b border-[#e2ecf8] dark:border-[#233554] flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                  {t.notesSpace} {isNotesFull ? t.fullscreenTag : ''}
-                </span>
-                <span className="text-[11px] font-mono text-[#324a6d] dark:text-[#a8b2d1]">
-                  {saveState === 'saving'
-                    ? `· ${t.saving}`
-                    : saveState === 'saved'
-                      ? t.savedState
-                      : t.autoSaveState}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <div className="inline-flex items-center p-0.5 rounded-lg bg-[#d8e6f7] dark:bg-[#0a192f]">
-                  {(['hybrid', 'text', 'canvas'] as const).map((key) => (
+                  {file.fileType === 'PDF' && (
                     <button
-                      key={key}
                       type="button"
-                      onClick={() => setLeftSpaceMode(key)}
-                      className={`min-h-[32px] px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
-                        leftSpaceMode === key
-                          ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
-                          : 'text-[#324a6d] dark:text-[#a8b2d1]'
-                      }`}
+                      disabled={exportingMaterial}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        handleExportPdfWithExtras();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[12px] text-[14px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
                     >
-                      {t.spaceModes[key]}
+                      <FileDown className="w-4 h-4 text-[var(--pink)] shrink-0" />
+                      <span>{exportingMaterial ? t.exporting : t.exportPdf}</span>
                     </button>
-                  ))}
-                </div>
-
-                {/* Expand / Collapse Notes Workspace (Desktop lg+) */}
-                <button
-                  type="button"
-                  onClick={() => setSplitRatio(isNotesFull ? 'even' : 'notes-full')}
-                  className={`hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                    isNotesFull
-                      ? 'border-[#64ffda] bg-[#0a192f] text-[#64ffda]'
-                      : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda]'
-                  }`}
-                  title={isNotesFull ? t.collapseTitle : t.expandTitle}
-                >
-                  {isNotesFull ? (
-                    <>
-                      <Minimize2 className="w-3 h-3" />
-                      <span>{t.showMaterial}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Maximize2 className="w-3 h-3" />
-                      <span>{t.expandSpace}</span>
-                    </>
                   )}
-                </button>
 
-                {/* Mobile Paper & Format Options Toggle (<md) */}
-                <button
-                  type="button"
-                  onClick={() => setMobileNoteToolsOpen((v) => !v)}
-                  className={`md:hidden inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
-                    mobileNoteToolsOpen
-                      ? 'border-[#64ffda] bg-[#0a192f] text-[#64ffda]'
-                      : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff]'
-                  }`}
-                >
-                  <SlidersHorizontal className="w-3 h-3" />
-                  <span>{t.paperBtn}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDownloadPersonalNotes}
-                  className="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#233554] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer whitespace-nowrap shrink-0"
-                  title={t.downloadMdTitle}
-                >
-                  <Download className="w-3 h-3" />
-                  <span>.MD</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => persistNotes(notes)}
-                  className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0ea5e9]/15 dark:bg-[#64ffda]/15 text-[#0369a1] dark:text-[#64ffda] hover:opacity-90 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Save className="w-3 h-3" />
-                  <span>{t.saveBtn}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* GDocs Formatting Toolbar & Paper Orientation / Size / Style Selector (always shown md+, toggled on <md) */}
-            <div
-              className={`${
-                mobileNoteToolsOpen ? 'flex' : 'hidden md:flex'
-              } px-3.5 sm:px-4 py-2 border-b border-[#e2ecf8] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#112240] items-center justify-between gap-2.5 flex-wrap`}
-            >
-              {leftSpaceMode !== 'canvas' ? (
-                <div className="flex items-center gap-1 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => insertMarkdownFormat('# ')}
-                    className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
-                    title="Heading 1"
-                  >
-                    <Heading1 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertMarkdownFormat('## ')}
-                    className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
-                    title="Heading 2"
-                  >
-                    <Heading2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertMarkdownFormat('**', '**')}
-                    className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
-                    title={language === 'en' ? 'Bold' : 'Tebal'}
-                  >
-                    <Bold className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertMarkdownFormat('- ')}
-                    className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
-                    title={language === 'en' ? 'Bullet List' : 'Daftar Poin'}
-                  >
-                    <List className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertMarkdownFormat('- [ ] ')}
-                    className="p-1.5 rounded-lg hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456] text-[#324a6d] dark:text-[#e6f1ff] cursor-pointer"
-                    title="Checklist"
-                  >
-                    <CheckSquare className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTextTab((tab) => (tab === 'edit' ? 'preview' : 'edit'))}
-                    className="ml-1 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#172a45] border border-[#c5d6ec] dark:border-[#233554] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    {textTab === 'edit' ? (
-                      <>
-                        <Eye className="w-3 h-3" />
-                        <span>{t.previewBtn}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Edit3 className="w-3 h-3" />
-                        <span>{t.editTextBtn}</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              ) : (
-                <span className="text-[11px] font-medium text-[#324a6d] dark:text-[#a8b2d1]">
-                  {t.freeCanvasPages(notePages.length)}
-                </span>
-              )}
-
-              {/* Paper Orientation (Portrait/Landscape), Paper Scale & Paper Texture */}
-              <div className="flex items-center gap-2 flex-wrap">
-                {/* Orientation Toggle (Portrait / Landscape) */}
-                <div
-                  className="inline-flex items-center p-0.5 rounded-lg bg-[#d8e6f7] dark:bg-[#0a192f]"
-                  title={t.orientTitle}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleSetAllNoteOrientation('portrait')}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
-                      noteLayout.defaultOrientation === 'portrait'
-                        ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
-                        : 'text-[#324a6d] dark:text-[#a8b2d1]'
-                    }`}
-                  >
-                    <RectangleVertical className="w-3 h-3" />
-                    <span>{t.portrait}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSetAllNoteOrientation('landscape')}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
-                      noteLayout.defaultOrientation === 'landscape'
-                        ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
-                        : 'text-[#324a6d] dark:text-[#a8b2d1]'
-                    }`}
-                  >
-                    <RectangleHorizontal className="w-3 h-3" />
-                    <span>{t.landscape}</span>
-                  </button>
-                </div>
-
-                {/* Paper Size / Zoom Control */}
-                <div
-                  className="inline-flex items-center p-0.5 rounded-lg bg-[#d8e6f7] dark:bg-[#0a192f]"
-                  title={t.zoomTitle}
-                >
-                  <ZoomIn className="w-3 h-3 text-[#324a6d] dark:text-[#a8b2d1] mx-1.5" />
-                  {(['standard', 'large', 'xlarge'] as const).map((szKey) => (
+                  {hasDocxEdits && (
                     <button
-                      key={szKey}
                       type="button"
-                      onClick={() =>
-                        updateNoteLayout((prev) => ({ ...prev, noteScale: szKey }))
-                      }
-                      className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
-                        noteLayout.noteScale === szKey
-                          ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
-                          : 'text-[#324a6d] dark:text-[#a8b2d1]'
-                      }`}
+                      disabled={exportingMaterial}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        handleExportEditedDocx();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[12px] text-[14px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
                     >
-                      {t.zoomLevels[szKey]}
+                      <FileDown className="w-4 h-4 text-[var(--blue)] shrink-0" />
+                      <span>{exportingMaterial ? t.exporting : t.exportDocx}</span>
                     </button>
-                  ))}
-                </div>
+                  )}
 
-                {/* Paper Texture Switcher */}
-                {leftSpaceMode !== 'text' && (
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {PAPER_STYLE_KEYS.map((styleKey) => (
+                  {hasPptxEdits && (
+                    <button
+                      type="button"
+                      disabled={exportingMaterial}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        handleExportEditedPptx();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[12px] text-[14px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
+                    >
+                      <FileDown className="w-4 h-4 text-[var(--yellow)] shrink-0" />
+                      <span>{exportingMaterial ? t.exporting : t.exportPptx}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleDownloadPersonalNotes();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[12px] text-[14px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
+                  >
+                    <FileDown className="w-4 h-4 text-[var(--green)] shrink-0" />
+                    <span>{t.downloadMdBtn}</span>
+                  </button>
+
+                  <div className="my-1 border-t border-[var(--line)]" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleIpadMode();
+                      setMoreMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-[12px] text-[14px] font-medium cursor-pointer ${
+                      ipadMode
+                        ? 'bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#7CE0B0]'
+                        : 'text-[var(--ink)] hover:bg-[var(--soft)]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Tablet className="w-4 h-4 shrink-0" />
+                      <span>{t.ipadMode}</span>
+                    </span>
+                    {ipadMode && <Check className="w-4 h-4 shrink-0" />}
+                  </button>
+
+                  {ipadMode && (
+                    <button
+                      type="button"
+                      onClick={() => setApplePencilOnly((v) => !v)}
+                      className="w-full flex items-center justify-between px-3 py-2 rounded-[12px] text-[13px] text-[var(--muted)] hover:bg-[var(--soft)] cursor-pointer"
+                    >
+                      <span>{applePencilOnly ? t.pencilOnly : t.allTouch}</span>
+                      {applePencilOnly && <Check className="w-3.5 h-3.5 text-[var(--green)]" />}
+                    </button>
+                  )}
+
+                  <div className="hidden lg:block my-1 border-t border-[var(--line)] pt-1">
+                    <p className="px-3 py-1 text-[12px] font-semibold text-[var(--muted)]">
+                      {language === 'en' ? 'Split Width' : 'Rasio Layar'}
+                    </p>
+                    {(['even', 'material-wide', 'notes-wide'] as const).map((ratioKey) => (
                       <button
-                        key={styleKey}
+                        key={ratioKey}
                         type="button"
-                        onClick={() => handleChangeNotePaperStyle(styleKey)}
-                        className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
-                          paperStyle === styleKey
-                            ? 'bg-[#0284c7] dark:bg-[#64ffda] text-white dark:text-[#0a192f]'
-                            : 'bg-white dark:bg-[#172a45] text-[#324a6d] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554]'
+                        onClick={() => {
+                          setViewFocusMode('split');
+                          setSplitRatio(ratioKey);
+                          setMoreMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3 py-2 rounded-[10px] text-[13px] cursor-pointer ${
+                          splitRatio === ratioKey && viewFocusMode === 'split'
+                            ? 'bg-[var(--green-light)] text-[var(--green-dark)] font-semibold'
+                            : 'text-[var(--ink)] hover:bg-[var(--soft)]'
                         }`}
                       >
-                        {t.paperStyles[styleKey]}
+                        <span>{t.splitLabels[ratioKey]}</span>
+                        {splitRatio === ratioKey && viewFocusMode === 'split' && (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
                       </button>
                     ))}
                   </div>
-                )}
 
-                <button
-                  type="button"
-                  onClick={handleDownloadPersonalNotes}
-                  className="md:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[11px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Download className="w-3 h-3" />
-                  <span>{t.downloadMdBtn}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Left Pane Body (Generous height without cramped inner box) */}
-            <div className="p-3 sm:p-5 space-y-4 sm:space-y-5">
-              {/* GDocs Text Editor Block */}
-              {leftSpaceMode !== 'canvas' && (
-                <div
-                  className={`mx-auto w-full rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] transition-all ${
-                    noteLayout.defaultOrientation === 'landscape'
-                      ? 'max-w-[1120px]'
-                      : 'max-w-[840px]'
-                  }`}
-                >
-                  {textTab === 'edit' ? (
-                    <textarea
-                      ref={textareaRef}
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder={t.notesPlaceholder}
-                      className={`w-full p-4 sm:p-5 bg-transparent text-sm sm:text-[15px] text-[#0a192f] dark:text-[#e6f1ff] placeholder:text-[#4a6285] dark:placeholder:text-[#a8b2d1] focus:outline-none resize-y leading-relaxed font-sans ${
-                        leftSpaceMode === 'text'
-                          ? isNotesFull
-                            ? 'min-h-[68vh]'
-                            : 'min-h-[620px]'
-                          : isNotesFull || splitRatio === 'notes-wide'
-                            ? 'min-h-[300px]'
-                            : 'min-h-[260px]'
-                      }`}
-                    />
-                  ) : (
-                    <div
-                      className={`p-4 sm:p-5 overflow-y-auto ${
-                        leftSpaceMode === 'text'
-                          ? isNotesFull
-                            ? 'min-h-[68vh]'
-                            : 'min-h-[620px]'
-                          : isNotesFull || splitRatio === 'notes-wide'
-                            ? 'min-h-[300px]'
-                            : 'min-h-[260px]'
-                      }`}
-                    >
-                      {notes.trim() ? (
-                        renderMarkdownBlocks(notes)
-                      ) : (
-                        <p className="text-sm text-[#4a6285] dark:text-[#a8b2d1]">
-                          {t.noNotesYet}
-                        </p>
+                  {(canDirectEditMaterial || (file.fileType === 'PDF' && pdfPageCount > 0)) && (
+                    <div className="my-1 border-t border-[var(--line)] pt-1 space-y-0.5">
+                      {canDirectEditMaterial && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleToggleEditMaterial();
+                            setMoreMenuOpen(false);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
+                        >
+                          <Edit3 className="w-4 h-4 text-[var(--green)]" />
+                          <span>{isEditingMaterial ? t.finishEdit : t.editFile(file.fileType)}</span>
+                        </button>
+                      )}
+                      {file.fileType === 'PDF' && pdfPageCount > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleTogglePdfTextMode();
+                              setMoreMenuOpen(false);
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
+                          >
+                            <Type className="w-4 h-4 text-[var(--blue)]" />
+                            <span>{pdfTextMode ? t.finishText : t.addPdfText}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleAddPdfBlankPage(pdfPageCount, paperStyle);
+                              setMoreMenuOpen(false);
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer text-left"
+                          >
+                            <FilePlus className="w-4 h-4 text-[var(--green)]" />
+                            <span>{t.addPdfPage}</span>
+                          </button>
+                        </>
                       )}
                     </div>
                   )}
                 </div>
               )}
-
-              {/* Blank / Lined / Grid / Dot Apple Pencil Drawing Sheets (Portrait / Landscape + Zoomable) */}
-              {leftSpaceMode !== 'text' && (
-                <div className="space-y-5">
-                  {notePages.map((pg, idx) => {
-                    const pageOrientation: PageOrientation =
-                      noteLayout.pageOrientations[pg.id] || noteLayout.defaultOrientation || 'portrait';
-                    const isLandscape = pageOrientation === 'landscape';
-
-                    const sheetSizeClasses =
-                      noteLayout.noteScale === 'xlarge'
-                        ? isLandscape
-                          ? 'w-full min-w-[1160px] max-w-[1440px]'
-                          : 'w-full min-w-[1000px] max-w-[1180px]'
-                        : noteLayout.noteScale === 'large'
-                          ? isLandscape
-                            ? 'w-full min-w-[920px] max-w-[1140px]'
-                            : 'w-full min-w-[820px] max-w-[960px]'
-                          : isLandscape
-                            ? 'w-full max-w-[1120px]'
-                            : 'w-full max-w-[840px]';
-
-                    return (
-                      <div key={pg.id} className="w-full overflow-x-auto pb-1">
-                        <div
-                          className={`relative mx-auto rounded-xl border overflow-hidden transition-all shadow-xs ${sheetSizeClasses} ${
-                            activePageId === pg.id
-                              ? 'border-[#FF4081]/75 ring-2 ring-[#FF4081]/20'
-                              : 'border-[#c5d6ec] dark:border-[#233554]'
-                          } ${
-                            isLandscape
-                              ? noteLayout.noteScale === 'standard'
-                                ? 'min-h-[260px] sm:min-h-[420px]'
-                                : 'min-h-[420px] sm:min-h-[540px]'
-                              : leftSpaceMode === 'canvas'
-                                ? 'min-h-[400px] sm:min-h-[620px]'
-                                : 'min-h-[360px] sm:min-h-[540px]'
-                          }`}
-                          style={{
-                            aspectRatio: isLandscape ? '297 / 210' : '210 / 297',
-                          }}
-                        >
-                          <div className="absolute top-2.5 left-3 right-3 z-10 flex items-center justify-between gap-2 pointer-events-none">
-                            <span className="px-2.5 py-1 rounded-lg bg-[#0a192f]/85 text-[#e6f1ff] font-mono text-[10px] sm:text-[11px] font-medium">
-                              {t.pageLabel(
-                                idx + 1,
-                                t.paperStyles[pg.paperStyle || 'lined'],
-                                isLandscape ? t.landscape : t.portrait
-                              )}
-                            </span>
-
-                            <div className="flex items-center gap-1.5 pointer-events-auto">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleSinglePageOrientation(pg.id)}
-                                className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg bg-white/95 dark:bg-[#172a45]/95 text-[#0a192f] dark:text-[#64ffda] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda] text-[11px] font-semibold cursor-pointer shadow-xs whitespace-nowrap"
-                                title={isLandscape ? t.rotateToPortrait : t.rotateToLandscape}
-                              >
-                                <RotateCw className="w-3 h-3" />
-                                <span>{isLandscape ? t.portrait : t.landscape}</span>
-                              </button>
-
-                              {notePages.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeletePage(pg.id)}
-                                  className="min-h-[30px] p-1.5 rounded-lg bg-white/95 dark:bg-[#172a45]/95 text-[#DC2626] border border-[#c5d6ec] dark:border-[#233554] hover:bg-[#FEE2E2] cursor-pointer shadow-xs"
-                                  title={t.deleteNotePageTitle}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          <InkCanvas
-                            key={pg.id}
-                            pageId={pg.id}
-                            strokes={pg.strokes}
-                            onChangeStrokes={(s) => handleUpdatePageStrokes(pg, s)}
-                            tool={tool === 'cursor' ? 'pen' : tool}
-                            color={inkColor}
-                            strokeWidth={strokeWidth}
-                            ipadMode={ipadMode}
-                            applePencilOnly={applePencilOnly}
-                            paperStyle={pg.paperStyle || paperStyle}
-                            darkInkSurface={false}
-                            onActivateCanvas={() => setActivePageId(pg.id)}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  <button
-                    type="button"
-                    onClick={handleAddNotePage}
-                    className="w-full py-3 px-4 rounded-xl border border-dashed border-[#93b3db] dark:border-[#2e4a72] hover:border-[#FF4081] bg-[#edf4fc] dark:bg-[#0a192f] text-xs font-semibold text-[#324a6d] dark:text-[#e6f1ff] hover:text-[#FF4081] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <FilePlus className="w-4 h-4" />
-                    <span>{t.addBlankSpace}</span>
-                  </button>
-                </div>
-              )}
             </div>
-          </div>
-        </section>
 
-        {/* RIGHT PANE: Study Material Viewer & Editor (DOCX / PPTX / PDF + Text + Pages / MD / TXT / IMAGE) */}
+            {/* Primary CTA: Tandai Selesai */}
+            <Button
+              variant={isCompleted ? 'soft' : 'primary'}
+              size="md"
+              disabled={completing}
+              onClick={handleMarkComplete}
+              leftIcon={<CheckCircle2 className="w-4 h-4" />}
+              className={
+                isCompleted
+                  ? 'bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#7CE0B0] border-[var(--green)]/30'
+                  : ''
+              }
+            >
+              {isCompleted ? t.doneBadge : t.completeBtn}
+            </Button>
+          </div>
+        </div>
+
+        {/* Mobile Tab Switcher: [Materi | Catatan] */}
+        <div className="lg:hidden">
+          <SegmentedControl<MobileTabMode>
+            value={mobilePane}
+            onChange={setMobilePane}
+            fullWidth
+            ariaLabel={language === 'en' ? 'Switch between material and notes' : 'Pilih Materi atau Catatan'}
+            options={[
+              { value: 'material', label: t.mobileTabs.material },
+              { value: 'notes', label: t.mobileTabs.notes },
+            ]}
+          />
+        </div>
+      </header>
+
+      {/* Main Split Workspace: LEFT = Document, RIGHT = Catatanku */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* LEFT PANE: Document Viewer */}
         <section
-          className={`${rightColSpan} rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] flex-col min-h-[420px] sm:min-h-[640px] overflow-hidden min-w-0`}
+          className={`${docMobileClass} ${docDesktopSpan} flex-col rounded-[20px] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-card)] overflow-hidden min-w-0 min-h-[520px] lg:min-h-[72vh]`}
         >
-          <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 border-b border-[#e2ecf8] dark:border-[#233554] flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                {t.materialHeader(file.fileType)}
+          {(isEditingMaterial || pdfTextMode) && (
+            <div className="px-4 py-2.5 border-b border-[var(--line)] bg-[var(--green-light)]/50 flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-[var(--green-dark)] dark:text-[#7CE0B0]">
+                {isEditingMaterial ? t.activityHints.editing(file.fileType) : t.activityHints.pdfText}
               </span>
-              {tool !== 'cursor' && !isEditingMaterial && !pdfTextMode && (
-                <span className="text-[11px] font-mono text-[#FF4081]">
-                  {t.inkActive}
-                </span>
-              )}
-              {isEditingMaterial && (
-                <span className="text-[11px] font-mono text-[#0284c7] dark:text-[#64ffda]">
-                  {t.editMode}
-                </span>
-              )}
-              {pdfTextMode && (
-                <span className="text-[11px] font-mono text-[#0284c7] dark:text-[#64ffda]">
-                  {t.pdfTextMode}
-                </span>
-              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setIsEditingMaterial(false);
+                  setPdfTextMode(false);
+                }}
+              >
+                {isEditingMaterial ? t.finishEdit : t.finishText}
+              </Button>
             </div>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              {canDirectEditMaterial && (
-                <button
-                  type="button"
-                  onClick={handleToggleEditMaterial}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                    isEditingMaterial
-                      ? 'bg-[#10b981] text-white'
-                      : 'bg-[#0ea5e9]/15 dark:bg-[#64ffda]/15 hover:opacity-90 text-[#0369a1] dark:text-[#64ffda]'
-                  }`}
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  <span>{isEditingMaterial ? t.finishEdit : t.editFile(file.fileType)}</span>
-                </button>
-              )}
-
-              {file.fileType === 'PDF' && pdfPageCount > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleTogglePdfTextMode}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                      pdfTextMode
-                        ? 'bg-[#0284c7] text-white'
-                        : 'bg-[#edf4fc] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#e6f1ff] hover:bg-[#d8e6f7] dark:hover:bg-[#1d3456]'
-                    }`}
-                  >
-                    <Type className="w-3.5 h-3.5" />
-                    <span>{pdfTextMode ? t.finishText : t.addPdfText}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleAddPdfBlankPage(pdfPageCount, paperStyle)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0ea5e9]/15 dark:bg-[#64ffda]/15 hover:opacity-90 text-[#0369a1] dark:text-[#64ffda] text-xs font-semibold cursor-pointer whitespace-nowrap"
-                  >
-                    <FilePlus className="w-3.5 h-3.5" />
-                    <span>{t.addPdfPage}</span>
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
+          )}
 
           <MaterialRenderer
             key={`${file.id}_${materialReloadTick}`}
@@ -2043,19 +1413,493 @@ export function ViewerPage() {
               setPdfPageCount(count);
             }}
             onExtractedMaterialReady={({ text, image }) => {
-              if (typeof text === 'string' && text.trim()) {
-                setExtractedMaterialText(text);
-              }
-              if (image !== undefined) {
-                setExtractedMaterialImage(image || null);
-              }
+              if (typeof text === 'string' && text.trim()) setExtractedMaterialText(text);
+              if (image !== undefined) setExtractedMaterialImage(image || null);
             }}
             onReuploadBinary={handleReuploadBinary}
           />
         </section>
+
+        {/* RIGHT PANE: Catatanku */}
+        <section
+          className={`${notesMobileClass} ${notesDesktopSpan} flex-col min-w-0`}
+        >
+          <Card padding="none" className="flex flex-col overflow-hidden min-h-[520px] lg:min-h-[72vh]">
+            {/* Catatanku Header */}
+            <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--line)] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <h2 className="font-display text-[18px] font-semibold text-[var(--ink)]">
+                  {t.notesSpace}
+                </h2>
+                <span className="text-[13px] font-medium text-[var(--green-dark)] dark:text-[#7CE0B0] truncate">
+                  {notesSavedLabel}
+                </span>
+              </div>
+
+              {/* Subtle Format menu for text notes */}
+              <div className="relative" data-viewer-menu>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormatMenuOpen((v) => !v);
+                    setPaperMenuOpen(false);
+                    setMoreMenuOpen(false);
+                  }}
+                  className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--soft)]/60 hover:bg-[var(--soft)] text-[13px] font-medium text-[var(--ink)] cursor-pointer"
+                >
+                  <span>{textTab === 'preview' ? t.editTextBtn : 'Format'}</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-[var(--muted)]" />
+                </button>
+
+                {formatMenuOpen && (
+                  <div className="absolute right-0 mt-1.5 w-52 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-soft)] p-2 space-y-2 z-30">
+                    <div className="grid grid-cols-5 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          insertMarkdownFormat('# ');
+                          setFormatMenuOpen(false);
+                        }}
+                        className="p-2 rounded-lg hover:bg-[var(--soft)] text-[var(--ink)] flex justify-center cursor-pointer"
+                        title="Heading 1"
+                        aria-label="Heading 1"
+                      >
+                        <Heading1 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          insertMarkdownFormat('## ');
+                          setFormatMenuOpen(false);
+                        }}
+                        className="p-2 rounded-lg hover:bg-[var(--soft)] text-[var(--ink)] flex justify-center cursor-pointer"
+                        title="Heading 2"
+                        aria-label="Heading 2"
+                      >
+                        <Heading2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          insertMarkdownFormat('**', '**');
+                          setFormatMenuOpen(false);
+                        }}
+                        className="p-2 rounded-lg hover:bg-[var(--soft)] text-[var(--ink)] flex justify-center cursor-pointer"
+                        title={language === 'en' ? 'Bold' : 'Tebal'}
+                        aria-label={language === 'en' ? 'Bold' : 'Tebal'}
+                      >
+                        <Bold className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          insertMarkdownFormat('- ');
+                          setFormatMenuOpen(false);
+                        }}
+                        className="p-2 rounded-lg hover:bg-[var(--soft)] text-[var(--ink)] flex justify-center cursor-pointer"
+                        title={language === 'en' ? 'Bullet List' : 'Daftar'}
+                        aria-label={language === 'en' ? 'Bullet List' : 'Daftar'}
+                      >
+                        <List className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          insertMarkdownFormat('- [ ] ');
+                          setFormatMenuOpen(false);
+                        }}
+                        className="p-2 rounded-lg hover:bg-[var(--soft)] text-[var(--ink)] flex justify-center cursor-pointer"
+                        title="Checklist"
+                        aria-label="Checklist"
+                      >
+                        <CheckSquare className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="pt-1.5 border-t border-[var(--line)]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTextTab((tab) => (tab === 'edit' ? 'preview' : 'edit'));
+                          setFormatMenuOpen(false);
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] cursor-pointer"
+                      >
+                        {textTab === 'edit' ? (
+                          <>
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>{t.previewBtn}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>{t.editTextBtn}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Lined Paper Notes Body + Optional Drawing Canvas */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+              {/* Lined Writing Area */}
+              <div
+                className={`mx-auto w-full rounded-[16px] border border-[var(--line)] overflow-hidden ${
+                  paperStyle === 'lined' ? 'note-lined-paper' : 'bg-[var(--surface)]'
+                } ${
+                  noteLayout.defaultOrientation === 'landscape'
+                    ? 'max-w-[1040px]'
+                    : 'max-w-[820px]'
+                }`}
+              >
+                {textTab === 'edit' ? (
+                  <textarea
+                    ref={textareaRef}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder={t.notesPlaceholder}
+                    className={`w-full p-4 sm:px-6 sm:py-4 bg-transparent text-[15px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none resize-y leading-[32px] font-sans ${
+                      showInkCanvasInNotes ? 'min-h-[260px]' : 'min-h-[420px] lg:min-h-[54vh]'
+                    }`}
+                  />
+                ) : (
+                  <div className="p-5 sm:p-6 min-h-[320px]">
+                    {notes.trim() ? (
+                      renderMarkdownBlocks(notes)
+                    ) : (
+                      <p className="text-[14px] text-[var(--muted)]">{t.noNotesYet}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Drawing Canvas Pages (Shown cleanly when Gambar/Stabilo active or drawings exist) */}
+              {showInkCanvasInNotes && (
+                <div className="space-y-4">
+                  {notePages.map((pg, idx) => {
+                    const pageOrientation: PageOrientation =
+                      noteLayout.pageOrientations[pg.id] || noteLayout.defaultOrientation || 'portrait';
+                    const isLandscape = pageOrientation === 'landscape';
+
+                    const sheetSizeClasses =
+                      noteLayout.noteScale === 'xlarge'
+                        ? isLandscape
+                          ? 'w-full min-w-[1080px] max-w-[1360px]'
+                          : 'w-full min-w-[920px] max-w-[1120px]'
+                        : noteLayout.noteScale === 'large'
+                          ? isLandscape
+                            ? 'w-full min-w-[860px] max-w-[1080px]'
+                            : 'w-full min-w-[760px] max-w-[920px]'
+                          : isLandscape
+                            ? 'w-full max-w-[1040px]'
+                            : 'w-full max-w-[820px]';
+
+                    return (
+                      <div key={pg.id} className="w-full overflow-x-auto pb-1">
+                        <div
+                          className={`relative mx-auto rounded-[16px] border overflow-hidden transition-all ${sheetSizeClasses} ${
+                            activePageId === pg.id
+                              ? 'border-[var(--green)] ring-2 ring-[var(--green)]/15'
+                              : 'border-[var(--line)]'
+                          } ${isLandscape ? 'min-h-[260px] sm:min-h-[380px]' : 'min-h-[360px] sm:min-h-[480px]'}`}
+                          style={{
+                            aspectRatio: isLandscape ? '297 / 210' : '210 / 297',
+                          }}
+                        >
+                          <div className="absolute top-2.5 left-3 right-3 z-10 flex items-center justify-between gap-2 pointer-events-none">
+                            <span className="px-2.5 py-1 rounded-full bg-[var(--ink)]/80 text-white text-[12px] font-medium">
+                              {t.pageLabel(
+                                idx + 1,
+                                t.paperStyles[pg.paperStyle || 'lined'],
+                                isLandscape ? t.landscape : t.portrait
+                              )}
+                            </span>
+
+                            <div className="flex items-center gap-1.5 pointer-events-auto">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleSinglePageOrientation(pg.id)}
+                                className="inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-full bg-[var(--surface)]/95 text-[var(--ink)] border border-[var(--line)] text-[12px] font-medium cursor-pointer"
+                                title={isLandscape ? t.rotateToPortrait : t.rotateToLandscape}
+                              >
+                                <RotateCw className="w-3 h-3" />
+                                <span>{isLandscape ? t.portrait : t.landscape}</span>
+                              </button>
+
+                              {notePages.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeletePage(pg.id)}
+                                  className="min-h-[32px] p-1.5 rounded-full bg-[var(--surface)]/95 text-[#DC2626] border border-[var(--line)] cursor-pointer"
+                                  title={t.deleteNotePageTitle}
+                                  aria-label={t.deleteNotePageTitle}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <InkCanvas
+                            key={pg.id}
+                            pageId={pg.id}
+                            strokes={pg.strokes}
+                            onChangeStrokes={(s) => handleUpdatePageStrokes(pg, s)}
+                            tool={tool === 'cursor' ? 'pen' : tool}
+                            color={inkColor}
+                            strokeWidth={strokeWidth}
+                            ipadMode={ipadMode}
+                            applePencilOnly={applePencilOnly}
+                            paperStyle={pg.paperStyle || paperStyle}
+                            darkInkSurface={false}
+                            onActivateCanvas={() => setActivePageId(pg.id)}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Conditional Pen/Highlighter Controls — Visible ONLY when Gambar / Stabilo / Hapus is active */}
+            {isDrawModeActive && (
+              <div className="px-4 py-2.5 border-t border-[var(--line)] bg-[var(--soft)]/60 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Pen colors */}
+                  <div className="flex items-center gap-1.5">
+                    {INK_COLORS.map((c) => {
+                      const colorLabel = language === 'en' ? c.labelEn : c.labelId;
+                      return (
+                        <button
+                          key={c.value}
+                          type="button"
+                          onClick={() => {
+                            setInkColor(c.value);
+                            if (tool === 'eraser') setTool('pen');
+                          }}
+                          className={`w-6 h-6 rounded-full border-2 transition-transform cursor-pointer ${
+                            inkColor === c.value
+                              ? 'scale-110 border-[var(--ink)] ring-2 ring-[var(--green)]/40'
+                              : 'border-[var(--surface)]'
+                          }`}
+                          style={{ backgroundColor: c.value }}
+                          aria-label={colorLabel}
+                          title={colorLabel}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  {/* Stroke widths */}
+                  <div className="inline-flex items-center gap-1 p-0.5 rounded-[10px] bg-[var(--surface)] border border-[var(--line)]">
+                    {[
+                      { w: 1.8, label: t.thickness.thin },
+                      { w: 3.2, label: t.thickness.medium },
+                      { w: 5.5, label: t.thickness.thick },
+                    ].map((sz) => (
+                      <button
+                        key={sz.w}
+                        type="button"
+                        onClick={() => setStrokeWidth(sz.w)}
+                        className={`px-2.5 py-1 rounded-[8px] text-[12px] font-semibold cursor-pointer ${
+                          Math.abs(strokeWidth - sz.w) < 0.5
+                            ? 'bg-[var(--ink)] text-[var(--surface)]'
+                            : 'text-[var(--muted)]'
+                        }`}
+                      >
+                        {sz.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Eraser + Undo + Clear */}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTool(tool === 'eraser' ? 'pen' : 'eraser')}
+                    className={`inline-flex items-center gap-1.5 min-h-[36px] px-2.5 rounded-[10px] text-[13px] font-medium cursor-pointer border ${
+                      tool === 'eraser'
+                        ? 'bg-[#DC2626] text-white border-[#DC2626]'
+                        : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--line)] hover:bg-[var(--soft)]'
+                    }`}
+                  >
+                    <Eraser className="w-3.5 h-3.5" />
+                    <span>{t.tools.eraser}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={undoHistory.length === 0}
+                    onClick={handleUndo}
+                    aria-label={t.undoAria}
+                    className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-medium text-[var(--ink)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{t.undo}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleClearActivePage}
+                    aria-label={t.clearAria}
+                    title={t.clearTitle}
+                    className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] px-2 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[#DC2626] hover:bg-[#FEE2E2]/40 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Minimal Bottom Toolbar: ONLY [Ketik | Gambar | Stabilo] + "Atur kertas" */}
+            <div className="px-4 py-3 border-t border-[var(--line)] bg-[var(--surface)] flex items-center justify-between gap-2 flex-wrap">
+              <SegmentedControl<'cursor' | 'pen' | 'highlighter'>
+                value={bottomToolValue}
+                onChange={(val) => handleSelectTool(val)}
+                size="sm"
+                ariaLabel={language === 'en' ? 'Note tools' : 'Alat catatan'}
+                options={[
+                  {
+                    value: 'cursor',
+                    label: t.tools.cursor,
+                    icon: <MousePointer2 className="w-4 h-4" />,
+                  },
+                  {
+                    value: 'pen',
+                    label: t.tools.pen,
+                    icon: <PenTool className="w-4 h-4" />,
+                  },
+                  {
+                    value: 'highlighter',
+                    label: t.tools.highlighter,
+                    icon: <Highlighter className="w-4 h-4" />,
+                  },
+                ]}
+              />
+
+              {/* Paper Settings Popover ("Atur kertas") */}
+              <div className="relative" data-viewer-menu>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setPaperMenuOpen((v) => !v);
+                    setMoreMenuOpen(false);
+                    setFormatMenuOpen(false);
+                  }}
+                  leftIcon={<SlidersHorizontal className="w-4 h-4 text-[var(--muted)]" />}
+                >
+                  {t.paperBtn}
+                </Button>
+
+                {paperMenuOpen && (
+                  <div className="absolute right-0 bottom-full mb-2 w-64 rounded-[18px] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-soft)] p-3.5 space-y-3 z-40">
+                    <div>
+                      <p className="text-[12px] font-semibold text-[var(--muted)] mb-1.5">
+                        {language === 'en' ? 'Line style' : 'Jenis garis'}
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {PAPER_STYLE_KEYS.map((styleKey) => (
+                          <button
+                            key={styleKey}
+                            type="button"
+                            onClick={() => handleChangeNotePaperStyle(styleKey)}
+                            className={`px-2.5 py-2 rounded-[10px] text-[13px] font-medium cursor-pointer ${
+                              paperStyle === styleKey
+                                ? 'bg-[var(--green-light)] text-[var(--green-dark)] font-semibold'
+                                : 'bg-[var(--soft)] text-[var(--ink)]'
+                            }`}
+                          >
+                            {t.paperStyles[styleKey]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <p className="text-[12px] font-semibold text-[var(--muted)] mb-1.5">
+                        {language === 'en' ? 'Orientation' : 'Arah kertas'}
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSetAllNoteOrientation('portrait')}
+                          className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-[10px] text-[13px] font-medium cursor-pointer ${
+                            noteLayout.defaultOrientation === 'portrait'
+                              ? 'bg-[var(--green-light)] text-[var(--green-dark)] font-semibold'
+                              : 'bg-[var(--soft)] text-[var(--ink)]'
+                          }`}
+                        >
+                          <RectangleVertical className="w-3.5 h-3.5" />
+                          <span>{t.portrait}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSetAllNoteOrientation('landscape')}
+                          className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-[10px] text-[13px] font-medium cursor-pointer ${
+                            noteLayout.defaultOrientation === 'landscape'
+                              ? 'bg-[var(--green-light)] text-[var(--green-dark)] font-semibold'
+                              : 'bg-[var(--soft)] text-[var(--ink)]'
+                          }`}
+                        >
+                          <RectangleHorizontal className="w-3.5 h-3.5" />
+                          <span>{t.landscape}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <p className="text-[12px] font-semibold text-[var(--muted)] mb-1.5 inline-flex items-center gap-1">
+                        <ZoomIn className="w-3.5 h-3.5" />
+                        <span>{language === 'en' ? 'Paper size' : 'Ukuran kertas'}</span>
+                      </p>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['standard', 'large', 'xlarge'] as const).map((szKey) => (
+                          <button
+                            key={szKey}
+                            type="button"
+                            onClick={() =>
+                              updateNoteLayout((prev) => ({ ...prev, noteScale: szKey }))
+                            }
+                            className={`py-1.5 rounded-[8px] text-[12px] font-medium cursor-pointer ${
+                              noteLayout.noteScale === szKey
+                                ? 'bg-[var(--green-light)] text-[var(--green-dark)] font-semibold'
+                                : 'bg-[var(--soft)] text-[var(--ink)]'
+                            }`}
+                          >
+                            {t.zoomLevels[szKey]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-[var(--line)]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleAddNotePage();
+                          setPaperMenuOpen(false);
+                        }}
+                        className="w-full flex items-center justify-center gap-1.5 py-2 rounded-[10px] bg-[var(--soft)] hover:bg-[var(--line)] text-[13px] font-semibold text-[var(--ink)] cursor-pointer"
+                      >
+                        <FilePlus className="w-4 h-4 text-[var(--green)]" />
+                        <span>{t.addBlankSpace}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </Card>
+        </section>
       </div>
 
-      {/* Left-Corner Half-Body Interactive Mascot + Gemini Study Buddy Chat */}
+      {/* Single Clean Floating Mascot Button (Bottom-Right) */}
       <ViewerMascotBuddy
         fileId={file.id}
         fileTitle={file.title}

@@ -8,6 +8,8 @@ import {
 } from '../lib/lofiAudioEngine';
 import { TownWeather, TownZoneId } from '../types';
 
+export type AtmospherePresetId = 'rain' | 'cafe' | 'park' | 'silent';
+
 interface AudioContextValue {
   isPlaying: boolean;
   currentTrackId: LofiTrackId;
@@ -17,6 +19,7 @@ interface AudioContextValue {
   muted: boolean;
   sfxMuted: boolean;
   ambientVolumes: Record<AmbientLayerKey, number>;
+  activeAtmosphere: AtmospherePresetId | null;
   dockExpanded: boolean;
   setDockExpanded: React.Dispatch<React.SetStateAction<boolean>>;
   togglePlay: () => void;
@@ -29,6 +32,7 @@ interface AudioContextValue {
   setAmbientVolume: (key: AmbientLayerKey, vol: number) => void;
   applyWeatherPreset: (weather: TownWeather) => void;
   applyZonePreset: (zoneId: TownZoneId) => void;
+  applyAtmospherePreset: (preset: AtmospherePresetId) => void;
 }
 
 const AudioCtx = createContext<AudioContextValue | null>(null);
@@ -41,12 +45,16 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const [muted, setMuted] = useState(false);
   const [sfxMuted, setSfxMuted] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('frogystudy_sfx_muted_v1') === 'true';
+      return (
+        localStorage.getItem('animalstudy_sfx_muted_v1') === 'true' ||
+        localStorage.getItem('frogystudy_sfx_muted_v1') === 'true'
+      );
     } catch {
       return false;
     }
   });
   const [dockExpanded, setDockExpanded] = useState(false);
+  const [activeAtmosphere, setActiveAtmosphere] = useState<AtmospherePresetId | null>('silent');
   const [ambientVolumes, setAmbientVolumes] = useState<Record<AmbientLayerKey, number>>({
     rain: 0,
     pond: 0,
@@ -70,6 +78,8 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     setIsPlaying((prev) => {
       const next = !prev;
       if (next) {
+        setMuted(false);
+        lofiAudioEngine.setMuted(false);
         lofiAudioEngine.startMusic(currentTrackId);
       } else {
         lofiAudioEngine.stopMusic();
@@ -82,6 +92,8 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     setCurrentTrackId(trackId);
     lofiAudioEngine.setTrack(trackId);
     if (autoStart) {
+      setMuted(false);
+      lofiAudioEngine.setMuted(false);
       setIsPlaying(true);
       lofiAudioEngine.startMusic(trackId);
     }
@@ -119,7 +131,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     setSfxMuted((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem('frogystudy_sfx_muted_v1', String(next));
+        localStorage.setItem('animalstudy_sfx_muted_v1', String(next));
       } catch {
         // ignore
       }
@@ -131,6 +143,9 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     const clamped = Math.max(0, Math.min(1, vol));
     setAmbientVolumes((prev) => ({ ...prev, [key]: clamped }));
     lofiAudioEngine.setAmbientVolume(key, clamped);
+    if (clamped > 0) {
+      setActiveAtmosphere((curr) => (curr === 'silent' ? null : curr));
+    }
   }, []);
 
   const applyWeatherPreset = useCallback((weather: TownWeather) => {
@@ -178,6 +193,52 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const applyAtmospherePreset = useCallback((preset: AtmospherePresetId) => {
+    setActiveAtmosphere(preset);
+
+    if (preset === 'silent') {
+      const zero: Record<AmbientLayerKey, number> = {
+        rain: 0,
+        pond: 0,
+        cafe: 0,
+        vinyl: 0,
+      };
+      setAmbientVolumes(zero);
+      (Object.keys(zero) as AmbientLayerKey[]).forEach((k) => {
+        lofiAudioEngine.setAmbientVolume(k, 0);
+      });
+      lofiAudioEngine.stopMusic();
+      setIsPlaying(false);
+      return;
+    }
+
+    const trackMap: Record<Exclude<AtmospherePresetId, 'silent'>, LofiTrackId> = {
+      rain: 'rain-library',
+      cafe: 'matcha-cafe',
+      park: 'morning-garden',
+    };
+    const ambMap: Record<Exclude<AtmospherePresetId, 'silent'>, Record<AmbientLayerKey, number>> = {
+      rain: { rain: 0.65, pond: 0.15, cafe: 0, vinyl: 0.2 },
+      cafe: { rain: 0.08, pond: 0, cafe: 0.55, vinyl: 0.25 },
+      park: { rain: 0, pond: 0.5, cafe: 0, vinyl: 0.15 },
+    };
+
+    const nextTrackId = trackMap[preset];
+    const nextAmb = ambMap[preset];
+
+    setMuted(false);
+    lofiAudioEngine.setMuted(false);
+    setCurrentTrackId(nextTrackId);
+    lofiAudioEngine.setTrack(nextTrackId);
+    lofiAudioEngine.startMusic(nextTrackId);
+    setIsPlaying(true);
+
+    setAmbientVolumes(nextAmb);
+    (Object.keys(nextAmb) as AmbientLayerKey[]).forEach((k) => {
+      lofiAudioEngine.setAmbientVolume(k, nextAmb[k]);
+    });
+  }, []);
+
   const currentTrack =
     LOFI_TRACKS.find((t) => t.id === currentTrackId) || LOFI_TRACKS[0];
 
@@ -192,6 +253,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         muted,
         sfxMuted,
         ambientVolumes,
+        activeAtmosphere,
         dockExpanded,
         setDockExpanded,
         togglePlay,
@@ -204,6 +266,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         setAmbientVolume,
         applyWeatherPreset,
         applyZonePreset,
+        applyAtmospherePreset,
       }}
     >
       {children}

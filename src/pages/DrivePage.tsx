@@ -1,7 +1,6 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Folder,
   FolderPlus,
   Trash2,
   Search,
@@ -13,48 +12,53 @@ import {
   CheckCircle2,
   Clock,
   Circle,
-  BookOpen,
   FilePlus2,
   X,
+  MoreHorizontal,
+  FolderInput,
+  Plus,
 } from 'lucide-react';
 import { formatFileSize, formatRelativeDate } from '../lib/api';
 import { APP_COPY } from '../lib/i18n';
 import { useApp } from '../context/AppContext';
 import { FileStatus, FolderItem, StudyFile } from '../types';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  PageHeader,
+  SegmentedControl,
+} from '../components/ui';
 
-const FOLDER_COLORS = ['#3E7B58', '#2B8A9E', '#FF4081', '#E59524', '#7C5CBF'];
+const FOLDER_COLORS = ['#2F9E6B', '#3B6FD6', '#EC5F8C', '#B7791F', '#7C5CBF'];
 
 function getFileVisualStyle(fileType: string) {
   switch (fileType) {
     case 'PDF':
       return {
-        strip: 'bg-[#FF4081]',
-        badgeBg: 'bg-[#FFF0F5] dark:bg-[#341E27] text-[#D81B60] dark:text-[#FF8AB3]',
+        badgeBg: 'bg-[var(--pink-light)] text-[var(--pink)]',
         label: 'PDF',
       };
     case 'MD':
     case 'TXT':
       return {
-        strip: 'bg-[#2B8A9E]',
-        badgeBg: 'bg-[#EDF6F8] dark:bg-[#1D2B2E] text-[#206B7B] dark:text-[#7CD0E2]',
+        badgeBg: 'bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[var(--green)]',
         label: fileType,
       };
     case 'DOCX':
       return {
-        strip: 'bg-[#4F66D0]',
-        badgeBg: 'bg-[#EEF1FD] dark:bg-[#1F243B] text-[#3B4FA8] dark:text-[#9CB0FF]',
+        badgeBg: 'bg-[var(--blue-light)] text-[var(--blue)]',
         label: 'DOCX',
       };
     case 'PPTX':
       return {
-        strip: 'bg-[#E59524]',
-        badgeBg: 'bg-[#FEF6E8] dark:bg-[#312718] text-[#B46E0D] dark:text-[#F6C06B]',
+        badgeBg: 'bg-[var(--yellow-light)] text-[var(--yellow)]',
         label: 'PPTX',
       };
     default:
       return {
-        strip: 'bg-[#7C5CBF]',
-        badgeBg: 'bg-[#F3EFFC] dark:bg-[#29223B] text-[#5F419B] dark:text-[#B9A4EB]',
+        badgeBg: 'bg-[var(--soft)] text-[var(--ink)]',
         label: fileType,
       };
   }
@@ -77,6 +81,8 @@ export function DrivePage() {
   } = useApp();
 
   const t = APP_COPY[language].drive;
+  const navT = APP_COPY[language].nav;
+  const isEn = language === 'en';
   const [searchParams, setSearchParams] = useSearchParams();
   const activeFolderId = searchParams.get('folder') || 'all';
   const navigate = useNavigate();
@@ -84,11 +90,12 @@ export function DrivePage() {
   const [statusFilter, setStatusFilter] = useState<'ALL' | FileStatus>('ALL');
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [openMenuFileId, setOpenMenuFileId] = useState<string | null>(null);
 
   // New folder inline form
   const [addingFolder, setAddingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
-  const [newFolderColor, setNewFolderColor] = useState('#3E7B58');
+  const [newFolderColor, setNewFolderColor] = useState('#2F9E6B');
 
   // Quick note creator inline form
   const [creatingNote, setCreatingNote] = useState(false);
@@ -101,6 +108,20 @@ export function DrivePage() {
   const [uploading, setUploading] = useState(false);
   const [busyFileId, setBusyFileId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenuFileId) return;
+    const closeMenu = () => setOpenMenuFileId(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuFileId(null);
+    };
+    document.addEventListener('click', closeMenu);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('click', closeMenu);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [openMenuFileId]);
 
   const files = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -216,623 +237,579 @@ export function DrivePage() {
     }
   };
 
-  return (
-    <div className="space-y-6">
-      {/* Section 1: Visual Horizontal Folder Shelf (Easy One-Click Navigation) */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              {t.title}
-            </h1>
-            <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1]">
-              {t.subtitle}
-            </p>
-          </div>
+  const renderStatusBadge = (file: StudyFile) => {
+    if (file.status === 'COMPLETED') {
+      return (
+        <Badge variant="green" dot>
+          {t.statusDone}
+        </Badge>
+      );
+    }
+    if (file.status === 'IN_PROGRESS') {
+      return (
+        <Badge variant="yellow" dot>
+          {t.statusProgress}
+        </Badge>
+      );
+    }
+    return (
+      <Badge variant="neutral" dot>
+        {t.statusNew}
+      </Badge>
+    );
+  };
 
+  return (
+    <div
+      className="space-y-6"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragActive(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragActive(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragActive(false);
+        handleDirectUpload(e.dataTransfer.files);
+      }}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept=".pdf,.doc,.docx,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.txt,.md"
+        className="hidden"
+        onChange={(e) => handleDirectUpload(e.target.files)}
+      />
+
+      {/* Header + Secondary "+ Mata Kuliah" + Primary "Unggah Materi" */}
+      <PageHeader
+        title={t.title}
+        subtitle={t.subtitle}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => setAddingFolder((v) => !v)}
+              leftIcon={<Plus className="w-4 h-4" />}
+            >
+              {isEn ? 'Subject' : 'Mata Kuliah'}
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              leftIcon={<UploadCloud className="w-4 h-4" />}
+            >
+              {uploading ? t.uploading : t.chooseFile}
+            </Button>
+          </div>
+        }
+      />
+
+      {/* Large Search Box */}
+      <div className="relative">
+        <Search className="w-5 h-5 text-[var(--muted)] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={t.searchPlaceholder}
+          aria-label={t.searchPlaceholder}
+          className="w-full min-h-[50px] pl-12 pr-10 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] text-[15px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--green)] shadow-[var(--shadow-card)]"
+        />
+        {search && (
           <button
             type="button"
-            onClick={() => setAddingFolder((v) => !v)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] hover:border-[#64ffda] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] transition-colors cursor-pointer whitespace-nowrap"
+            onClick={() => setSearch('')}
+            aria-label={isEn ? 'Clear search' : 'Hapus pencarian'}
+            className="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] flex items-center justify-center cursor-pointer"
           >
-            <FolderPlus className="w-4 h-4 text-[#0284c7] dark:text-[#64ffda]" />
-            <span>{addingFolder ? t.closeFolderForm : t.addFolderBtn}</span>
+            <X className="w-4 h-4" />
           </button>
-        </div>
-
-        {/* Inline Add Folder Card */}
-        {addingFolder && (
-          <form
-            onSubmit={handleCreateFolder}
-            className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 flex flex-col sm:flex-row sm:items-center gap-3"
-          >
-            <input
-              type="text"
-              autoFocus
-              value={newFolderName}
-              onChange={(e) => setNewFolderName(e.target.value)}
-              placeholder={t.folderPlaceholder}
-              className="flex-1 px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
-            />
-            <div className="flex items-center gap-2">
-              {FOLDER_COLORS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setNewFolderColor(c)}
-                  className={`w-6 h-6 rounded-full cursor-pointer transition-transform ${
-                    newFolderColor === c ? 'scale-115 ring-2 ring-offset-2 ring-[#0a192f] dark:ring-[#64ffda]' : ''
-                  }`}
-                  style={{ backgroundColor: c }}
-                  aria-label={t.colorAria(c)}
-                />
-              ))}
-            </div>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-xl bg-[#0284c7] dark:bg-[#64ffda] hover:opacity-90 text-white dark:text-[#0a192f] text-xs font-bold cursor-pointer whitespace-nowrap"
-            >
-              {t.saveFolderBtn}
-            </button>
-          </form>
         )}
+      </div>
 
-        {/* Tactile Colorful Folder Tabs Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3.5">
+      {/* Subject Filter Chips */}
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
           <button
             type="button"
             onClick={() => selectFolder('all')}
-            className={`text-left rounded-2xl border p-3 sm:p-3.5 min-h-[100px] sm:min-h-[106px] flex flex-col justify-between transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-1.5 rounded-full border text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               activeFolderId === 'all'
-                ? 'border-[#0a192f] dark:border-[#64ffda] bg-white dark:bg-[#1d3456] shadow-sm'
-                : 'border-[#c5d6ec] dark:border-[#233554] bg-white/85 dark:bg-[#172a45] hover:border-[#64ffda]'
+                ? 'border-[var(--green)] bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[var(--ink)]'
+                : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
             }`}
           >
-            <div className="flex items-center justify-between w-full">
-              <span className="w-8 h-8 rounded-xl bg-[#0a192f] dark:bg-[#64ffda] text-[#e6f1ff] dark:text-[#0a192f] flex items-center justify-center">
-                <Folder className="w-4 h-4" />
-              </span>
-              <span className="font-mono text-xs font-bold tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
-                {t.filesCount(allFiles.length)}
-              </span>
-            </div>
-            <div>
-              <p className="mt-2.5 text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
-                {t.allMaterials}
-              </p>
-              <div className="mt-2 h-1 rounded-full bg-[#e2ecf8] dark:bg-[#0a192f] overflow-hidden">
-                <div className="h-full rounded-full bg-[#0a192f] dark:bg-[#64ffda] w-full opacity-35" />
-              </div>
-            </div>
+            <span>{t.allMaterials}</span>
+            <span className="tabular-nums opacity-75">{allFiles.length}</span>
           </button>
 
           {folders.map((folder) => {
             const isSelected = activeFolderId === folder.id;
-            const pct =
-              folder.fileCount > 0
-                ? Math.round((folder.completedCount / folder.fileCount) * 100)
-                : 0;
             return (
               <div
                 key={folder.id}
                 onClick={() => selectFolder(folder.id)}
                 role="button"
                 tabIndex={0}
-                onKeyDown={(e) => e.key === 'Enter' && selectFolder(folder.id)}
-                className={`group relative rounded-2xl border p-3 sm:p-3.5 min-h-[100px] sm:min-h-[106px] flex flex-col justify-between transition-all cursor-pointer overflow-hidden ${
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    selectFolder(folder.id);
+                  }
+                }}
+                className={`group inline-flex items-center gap-2 min-h-[40px] px-3.5 py-1.5 rounded-full border text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   isSelected
-                    ? 'border-[#0a192f] dark:border-[#64ffda] bg-white dark:bg-[#1d3456] shadow-sm'
-                    : 'border-[#c5d6ec] dark:border-[#233554] bg-white/85 dark:bg-[#172a45] hover:border-[#64ffda]'
+                    ? 'border-[var(--green)] bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[var(--ink)]'
+                    : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
                 }`}
               >
-                <div
-                  className="absolute inset-x-0 top-0 h-1"
-                  style={{ backgroundColor: folder.color || '#64ffda' }}
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: folder.color || 'var(--green)' }}
                 />
-                <div className="flex items-center justify-between pt-0.5">
-                  <span
-                    className="w-8 h-8 rounded-xl flex items-center justify-center text-white"
-                    style={{ backgroundColor: folder.color || '#64ffda' }}
-                  >
-                    <Folder className="w-4 h-4" />
-                  </span>
-                  <div className="flex items-center gap-0.5">
-                    <span className="font-mono text-xs font-semibold tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
-                      {folder.fileCount}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => handleDeleteFolder(folder, e)}
-                      className="opacity-75 sm:opacity-45 group-hover:opacity-100 hover:opacity-100 min-w-[30px] min-h-[30px] flex items-center justify-center rounded-md text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#DC2626] transition-opacity cursor-pointer"
-                      aria-label={t.deleteFolderAria(folder.name)}
-                      title={t.deleteFolderAria(folder.name)}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-                <p className="mt-2.5 text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
-                  {folder.name}
-                </p>
-                <div className="mt-2 h-1 rounded-full bg-[#e2ecf8] dark:bg-[#0a192f] overflow-hidden">
-                  <div
-                    className="h-full rounded-full"
-                    style={{ width: `${pct}%`, backgroundColor: folder.color || '#64ffda' }}
-                  />
-                </div>
+                <span className="max-w-[140px] truncate">{folder.name}</span>
+                <span className="tabular-nums opacity-70">{folder.fileCount}</span>
+                <button
+                  type="button"
+                  onClick={(e) => handleDeleteFolder(folder, e)}
+                  className="opacity-60 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 p-1 rounded-full text-[var(--muted)] hover:text-[#DC2626] transition-opacity cursor-pointer"
+                  aria-label={t.deleteFolderAria(folder.name)}
+                  title={t.deleteFolderAria(folder.name)}
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
               </div>
             );
           })}
         </div>
-      </section>
 
-      {/* Section 2: Dual Action Workbench (Drag & Drop Upload + Quick Markdown Note Creator) */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* Inline Add Folder Form */}
+        {addingFolder && (
+          <Card padding="sm">
+            <form
+              onSubmit={handleCreateFolder}
+              className="flex flex-col sm:flex-row sm:items-center gap-3"
+            >
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                <FolderPlus className="w-4 h-4 text-[var(--green)] shrink-0" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                  placeholder={t.folderPlaceholder}
+                  className="flex-1 min-w-0 px-3.5 py-2.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                {FOLDER_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setNewFolderColor(c)}
+                    className={`w-6 h-6 rounded-full cursor-pointer transition-transform ${
+                      newFolderColor === c
+                        ? 'scale-110 ring-2 ring-offset-2 ring-[var(--ink)]'
+                        : ''
+                    }`}
+                    style={{ backgroundColor: c }}
+                    aria-label={t.colorAria(c)}
+                  />
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button type="submit" variant="primary" size="sm">
+                  {t.saveFolderBtn}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setAddingFolder(false)}
+                >
+                  {isEn ? 'Cancel' : 'Batal'}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        )}
+      </div>
+
+      {/* Clear Drop Zone & Quick Note Action */}
+      <div
+        className={`rounded-[20px] border-2 border-dashed p-5 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+          dragActive
+            ? 'border-[var(--green)] bg-[var(--green-light)]/70'
+            : 'border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)]/60'
+        }`}
+      >
         <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragActive(true);
-          }}
-          onDragLeave={() => setDragActive(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragActive(false);
-            handleDirectUpload(e.dataTransfer.files);
-          }}
           onClick={() => fileInputRef.current?.click()}
-          className={`lg:col-span-8 rounded-2xl border-2 border-dashed p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer transition-colors ${
-            dragActive
-              ? 'border-[#FF4081] bg-[#FFF0F5] dark:bg-[#2b172c]'
-              : 'border-[#93b3db] dark:border-[#233554] bg-white dark:bg-[#172a45] hover:border-[#64ffda]'
-          }`}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              fileInputRef.current?.click();
+            }
+          }}
+          className="flex items-center gap-3.5 min-w-0 flex-1 cursor-pointer"
         >
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept=".pdf,.doc,.docx,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.txt,.md"
-            className="hidden"
-            onChange={(e) => handleDirectUpload(e.target.files)}
-          />
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-[#0284c7] dark:bg-[#64ffda] text-white dark:text-[#0a192f] flex items-center justify-center shrink-0">
-              <UploadCloud className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                {uploading ? t.uploading : t.dropTitle}
-              </p>
-              <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5">
-                {t.dropSub}
-              </p>
-            </div>
-          </div>
-
-          <span className="px-4 py-2 rounded-xl bg-[#FF4081] text-white text-xs font-semibold whitespace-nowrap self-start sm:self-center">
-            {t.chooseFile}
+          <span className="w-12 h-12 rounded-[14px] bg-[var(--blue-light)] text-[var(--blue)] flex items-center justify-center shrink-0">
+            <UploadCloud className="w-6 h-6" />
           </span>
+          <div className="min-w-0">
+            <p className="text-[15px] font-semibold text-[var(--ink)]">{t.dropTitle}</p>
+            <p className="text-[13px] text-[var(--muted)] truncate">{t.dropSub}</p>
+          </div>
         </div>
 
-        {/* Quick Note Trigger Card */}
-        <div className="lg:col-span-4 rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 flex flex-col justify-between">
-          <div>
-            <p className="font-display text-base font-bold text-[#0369a1] dark:text-[#64ffda]">
-              {t.quickNoteTitle}
-            </p>
-            <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-0.5">
-              {t.quickNoteSub}
-            </p>
-          </div>
-          <button
-            type="button"
+        <div className="flex items-center gap-2 shrink-0">
+          <Button
+            variant="secondary"
+            size="md"
             onClick={() => setCreatingNote((v) => !v)}
-            className="mt-3 w-full py-2 px-4 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            leftIcon={<FilePlus2 className="w-4 h-4 text-[var(--green)]" />}
           >
-            <FilePlus2 className="w-4 h-4" />
-            <span>{creatingNote ? t.closeQuickEditor : t.newNoteBtn}</span>
-          </button>
-        </div>
-      </section>
-
-      {/* Inline Quick Note Creator */}
-      {creatingNote && (
-        <form
-          onSubmit={handleCreateQuickNote}
-          className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 space-y-3"
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              {t.newNoteModalTitle}
-            </h2>
-            <button
-              type="button"
-              onClick={() => setCreatingNote(false)}
-              className="p-1 rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <input
-            type="text"
-            required
-            autoFocus
-            value={noteTitle}
-            onChange={(e) => setNoteTitle(e.target.value)}
-            placeholder={t.noteTitlePlaceholder}
-            className="w-full px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
-          />
-          <textarea
-            rows={3}
-            value={noteContent}
-            onChange={(e) => setNoteContent(e.target.value)}
-            placeholder={t.noteContentPlaceholder}
-            className="w-full px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
-          />
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={savingNote}
-              className="px-4 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold cursor-pointer"
-            >
-              {savingNote ? t.saving : t.saveAndOpen}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Section 3: Search, Filter Bar & Grid/List Toggle */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-[#4a6285] dark:text-[#a8b2d1] absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t.searchPlaceholder}
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240] overflow-x-auto no-scrollbar max-w-full">
-            {(['ALL', 'UNREAD', 'IN_PROGRESS', 'COMPLETED'] as const).map((key) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setStatusFilter(key)}
-                className={`min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  statusFilter === key
-                    ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
-                    : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
-                }`}
-              >
-                {t.filters[key]}
-              </button>
-            ))}
-          </div>
-
-          <div className="inline-flex items-center p-1 rounded-xl bg-[#d8e6f7] dark:bg-[#112240] shrink-0">
-            <button
-              type="button"
-              onClick={() => setViewMode('grid')}
-              className={`min-w-[34px] min-h-[34px] flex items-center justify-center p-1.5 rounded-lg transition-colors cursor-pointer ${
-                viewMode === 'grid'
-                  ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
-                  : 'text-[#324a6d] dark:text-[#a8b2d1]'
-              }`}
-              aria-label={t.gridAria}
-            >
-              <LayoutGrid className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              className={`min-w-[34px] min-h-[34px] flex items-center justify-center p-1.5 rounded-lg transition-colors cursor-pointer ${
-                viewMode === 'list'
-                  ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] shadow-xs'
-                  : 'text-[#324a6d] dark:text-[#a8b2d1]'
-              }`}
-              aria-label={t.listAria}
-            >
-              <List className="w-4 h-4" />
-            </button>
-          </div>
+            {creatingNote ? t.closeQuickEditor : t.newNoteBtn}
+          </Button>
         </div>
       </div>
 
-      {/* Section 4: Colorful File Collection */}
+      {/* Inline Quick Note Creator */}
+      {creatingNote && (
+        <Card padding="md">
+          <form onSubmit={handleCreateQuickNote} className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-[17px] font-semibold text-[var(--ink)]">
+                {t.newNoteModalTitle}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setCreatingNote(false)}
+                aria-label={isEn ? 'Close' : 'Tutup'}
+                className="w-8 h-8 rounded-[10px] text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={noteTitle}
+              onChange={(e) => setNoteTitle(e.target.value)}
+              placeholder={t.noteTitlePlaceholder}
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+            />
+            <textarea
+              rows={3}
+              value={noteContent}
+              onChange={(e) => setNoteContent(e.target.value)}
+              placeholder={t.noteContentPlaceholder}
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+            />
+            <div className="flex justify-end">
+              <Button type="submit" variant="primary" size="md" disabled={savingNote}>
+                {savingNote ? t.saving : t.saveAndOpen}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {/* Status Filter & Grid/List View Toggle */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="overflow-x-auto no-scrollbar">
+          <SegmentedControl
+            size="sm"
+            value={statusFilter}
+            onChange={(val) => setStatusFilter(val)}
+            ariaLabel={isEn ? 'Filter by status' : 'Saring status belajar'}
+            options={[
+              { value: 'ALL', label: t.filters.ALL },
+              { value: 'UNREAD', label: t.filters.UNREAD },
+              { value: 'IN_PROGRESS', label: t.filters.IN_PROGRESS },
+              { value: 'COMPLETED', label: t.filters.COMPLETED },
+            ]}
+          />
+        </div>
+
+        <div className="inline-flex items-center p-1 rounded-[12px] bg-[var(--soft)] border border-[var(--line)] self-end sm:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => setViewMode('grid')}
+            className={`w-9 h-9 flex items-center justify-center rounded-[9px] transition-colors cursor-pointer ${
+              viewMode === 'grid'
+                ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-card)]'
+                : 'text-[var(--muted)] hover:text-[var(--ink)]'
+            }`}
+            aria-label={t.gridAria}
+          >
+            <LayoutGrid className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            className={`w-9 h-9 flex items-center justify-center rounded-[9px] transition-colors cursor-pointer ${
+              viewMode === 'list'
+                ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-card)]'
+                : 'text-[var(--muted)] hover:text-[var(--ink)]'
+            }`}
+            aria-label={t.listAria}
+          >
+            <List className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* File Collection */}
       {loadingUser ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 animate-pulse">
           {[1, 2, 3, 4, 5, 6].map((n) => (
-            <div key={n} className="h-52 rounded-2xl bg-[#d8e6f7] dark:bg-[#172a45]" />
+            <div key={n} className="h-36 rounded-[20px] bg-[var(--soft)]" />
           ))}
         </div>
       ) : files.length === 0 ? (
-        <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-12 text-center">
-          <FileText className="w-10 h-10 text-[#64ffda] mx-auto" />
-          <h3 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-3">
-            {t.emptyTitle}
-          </h3>
-          <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1 max-w-sm mx-auto">
-            {t.emptySub}
-          </p>
-        </div>
+        <EmptyState
+          title={t.emptyTitle}
+          description={t.emptySub}
+          action={
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => fileInputRef.current?.click()}
+              leftIcon={<UploadCloud className="w-4 h-4" />}
+            >
+              {t.chooseFile}
+            </Button>
+          }
+        />
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {files.map((file) => {
             const isCompleted = file.status === 'COMPLETED';
             const style = getFileVisualStyle(file.fileType);
+            const menuOpen = openMenuFileId === file.id;
             return (
-              <article
+              <Card
                 key={file.id}
-                className="relative overflow-hidden rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-5 flex flex-col justify-between hover:border-[#64ffda] transition-colors"
+                padding="md"
+                hoverable
+                className="relative flex flex-col justify-between gap-4"
               >
-                {/* Colorful top edge indicator */}
-                <div className={`absolute inset-x-0 top-0 h-1 ${style.strip}`} />
-
-                <div>
-                  <div className="flex items-start justify-between gap-3 pt-1">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div
-                        className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 font-mono text-xs font-bold ${style.badgeBg}`}
-                      >
-                        {file.fileType === 'IMAGE' ? (
-                          <ImageIcon className="w-5 h-5" />
-                        ) : (
-                          style.label.slice(0, 4)
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <Link
-                          to={`/viewer/${file.id}`}
-                          className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff] hover:text-[#FF4081] transition-colors line-clamp-2"
-                        >
-                          {file.title}
-                        </Link>
-                        <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] mt-1 font-mono tabular-nums">
-                          {formatFileSize(file.fileSize)} · {formatRelativeDate(file.updatedAt, language)}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteFile(file)}
-                      disabled={busyFileId === file.id}
-                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#DC2626] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] transition-colors shrink-0 cursor-pointer"
-                      aria-label={t.deleteAria(file.title)}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  {/* Quick inline folder organizer + status */}
-                  <div className="mt-4 flex items-center justify-between gap-2 text-xs">
-                    <select
-                      value={file.folderId || ''}
-                      onChange={(e) => handleMoveFolder(file.id, e.target.value)}
-                      aria-label={t.folderSelectAria(file.title)}
-                      className="max-w-[165px] min-h-[36px] px-2.5 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs font-medium text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda] truncate cursor-pointer"
-                    >
-                      <option value="">{t.noFolder}</option>
-                      {folders.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name}
-                        </option>
-                      ))}
-                    </select>
-
-                    <span className="inline-flex items-center gap-1 font-medium shrink-0">
-                      {isCompleted ? (
-                        <>
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#15803d] dark:text-[#64ffda]" />
-                          <span className="text-[#15803d] dark:text-[#64ffda]">{t.statusDone}</span>
-                        </>
-                      ) : file.status === 'IN_PROGRESS' ? (
-                        <>
-                          <Clock className="w-3.5 h-3.5 text-[#E59524]" />
-                          <span className="text-[#B46E0D] dark:text-[#F6C06B]">{t.statusProgress}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Circle className="w-3.5 h-3.5 text-[#4a6285] dark:text-[#a8b2d1]" />
-                          <span className="text-[#324a6d] dark:text-[#a8b2d1]">{t.statusNew}</span>
-                        </>
-                      )}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="mt-4 pt-3.5 border-t border-[#e2ecf8] dark:border-[#233554] flex items-center justify-between gap-2">
+                <div className="flex items-start justify-between gap-3">
                   <Link
                     to={`/viewer/${file.id}`}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] hover:text-[#0284c7] dark:hover:text-[#64ffda] transition-colors whitespace-nowrap"
+                    className="flex items-start gap-3 min-w-0 flex-1 group"
                   >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>{t.open}</span>
+                    <div
+                      className={`w-11 h-11 rounded-[12px] flex items-center justify-center shrink-0 text-[12px] font-bold ${style.badgeBg}`}
+                    >
+                      {file.fileType === 'IMAGE' ? (
+                        <ImageIcon className="w-5 h-5" />
+                      ) : (
+                        style.label.slice(0, 4)
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-display text-[16px] font-semibold text-[var(--ink)] group-hover:text-[var(--green)] transition-colors line-clamp-2">
+                        {file.title}
+                      </p>
+                      <p className="text-[13px] text-[var(--muted)] mt-1 tabular-nums truncate">
+                        {file.folderName || t.noFolder} · {formatFileSize(file.fileSize)}
+                      </p>
+                    </div>
                   </Link>
 
-                  <button
-                    type="button"
-                    disabled={busyFileId === file.id}
-                    onClick={() => handleToggleComplete(file)}
-                    className={`flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      isCompleted
-                        ? 'bg-[#ecfdf5] dark:bg-[#0f3834] text-[#15803d] dark:text-[#64ffda]'
-                        : 'bg-[#FF4081] hover:bg-[#E73370] text-white'
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{isCompleted ? t.completedBadge : t.completeReward}</span>
-                  </button>
+                  <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => setOpenMenuFileId(menuOpen ? null : file.id)}
+                      className="w-9 h-9 flex items-center justify-center rounded-[10px] text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
+                      aria-label={navT.moreActions}
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
+
+                    {menuOpen && (
+                      <div className="absolute right-0 top-full mt-1 w-56 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-2 shadow-[var(--shadow-soft)] z-30 space-y-1.5">
+                        <button
+                          type="button"
+                          disabled={busyFileId === file.id}
+                          onClick={() => {
+                            setOpenMenuFileId(null);
+                            handleToggleComplete(file);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-2 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4 text-[var(--green)]" />
+                          <span>{isCompleted ? navT.uncompleteAction : navT.completeAction}</span>
+                        </button>
+
+                        <div className="px-3 py-2 space-y-1.5 border-t border-[var(--line)]">
+                          <label className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--muted)]">
+                            <FolderInput className="w-3.5 h-3.5" />
+                            <span>{navT.moveFolder}</span>
+                          </label>
+                          <select
+                            value={file.folderId || ''}
+                            onChange={(e) => {
+                              handleMoveFolder(file.id, e.target.value);
+                              setOpenMenuFileId(null);
+                            }}
+                            aria-label={t.folderSelectAria(file.title)}
+                            className="w-full px-2.5 py-2 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)]"
+                          >
+                            <option value="">{t.noFolder}</option>
+                            {folders.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {f.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={busyFileId === file.id}
+                          onClick={() => {
+                            setOpenMenuFileId(null);
+                            handleDeleteFile(file);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-2 rounded-[10px] text-[13px] font-semibold text-[#DC2626] hover:bg-[#DC2626]/10 cursor-pointer border-t border-[var(--line)]"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          <span>{t.deleteAria(file.title).split(' ')[0]}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </article>
+
+                <div className="pt-3 border-t border-[var(--line)] flex items-center justify-between gap-2 text-[13px]">
+                  {renderStatusBadge(file)}
+                  <span className="text-[12px] text-[var(--muted)] tabular-nums">
+                    {formatRelativeDate(file.updatedAt, language)}
+                  </span>
+                </div>
+              </Card>
             );
           })}
         </div>
       ) : (
-        <>
-          {/* Mobile Compact List Cards (<md) — avoids cramped horizontal table scrolling */}
-          <div className="md:hidden space-y-2.5">
-            {files.map((file) => {
-              const isCompleted = file.status === 'COMPLETED';
-              const style = getFileVisualStyle(file.fileType);
-              return (
-                <div
-                  key={file.id}
-                  className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-3.5 space-y-3"
+        <Card padding="none" className="divide-y divide-[var(--line)] overflow-visible">
+          {files.map((file) => {
+            const isCompleted = file.status === 'COMPLETED';
+            const style = getFileVisualStyle(file.fileType);
+            const menuOpen = openMenuFileId === file.id;
+            return (
+              <div
+                key={file.id}
+                className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--soft)]/60 transition-colors"
+              >
+                <Link
+                  to={`/viewer/${file.id}`}
+                  className="flex items-center gap-3.5 min-w-0 flex-1 group"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <span className={`px-2 py-1 rounded-md font-mono text-[10px] font-bold shrink-0 ${style.badgeBg}`}>
-                        {file.fileType}
-                      </span>
-                      <div className="min-w-0">
-                        <Link
-                          to={`/viewer/${file.id}`}
-                          className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] block truncate"
-                        >
-                          {file.title}
-                        </Link>
-                        <p className="text-[11px] font-mono text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
-                          {formatFileSize(file.fileSize)} · {isCompleted ? t.statusDone : file.status === 'IN_PROGRESS' ? t.statusProgress : t.statusNew}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={busyFileId === file.id}
-                      onClick={() => handleDeleteFile(file)}
-                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#DC2626] shrink-0"
-                      aria-label={t.deleteAria(file.title)}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                  <span
+                    className={`w-10 h-10 rounded-[12px] flex items-center justify-center text-[11px] font-bold shrink-0 ${style.badgeBg}`}
+                  >
+                    {file.fileType.slice(0, 4)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[15px] font-semibold text-[var(--ink)] group-hover:text-[var(--green)] truncate">
+                      {file.title}
+                    </p>
+                    <p className="text-[13px] text-[var(--muted)] truncate tabular-nums">
+                      {file.folderName || t.noFolder} · {formatFileSize(file.fileSize)} ·{' '}
+                      {formatRelativeDate(file.updatedAt, language)}
+                    </p>
                   </div>
+                </Link>
 
-                  <div className="flex items-center gap-2">
-                    <Link
-                      to={`/viewer/${file.id}`}
-                      className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff]"
-                    >
-                      <BookOpen className="w-3.5 h-3.5" />
-                      <span>{t.open}</span>
-                    </Link>
+                <div className="hidden sm:block shrink-0">{renderStatusBadge(file)}</div>
+
+                <div
+                  className="flex items-center gap-1 shrink-0"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    disabled={busyFileId === file.id}
+                    onClick={() => handleToggleComplete(file)}
+                    title={isCompleted ? navT.uncompleteAction : navT.completeAction}
+                    aria-label={isCompleted ? navT.uncompleteAction : navT.completeAction}
+                    className={`w-9 h-9 flex items-center justify-center rounded-[10px] transition-colors cursor-pointer ${
+                      isCompleted
+                        ? 'text-[var(--green)] bg-[var(--green-light)]'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)]'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                  </button>
+
+                  <div className="relative">
                     <button
                       type="button"
-                      disabled={busyFileId === file.id}
-                      onClick={() => handleToggleComplete(file)}
-                      className={`flex-1 min-h-[38px] px-3 rounded-xl text-xs font-semibold cursor-pointer ${
-                        isCompleted
-                          ? 'bg-[#ecfdf5] dark:bg-[#0f3834] text-[#15803d] dark:text-[#64ffda]'
-                          : 'bg-[#FF4081] text-white'
-                      }`}
+                      onClick={() => setOpenMenuFileId(menuOpen ? null : file.id)}
+                      className="w-9 h-9 flex items-center justify-center rounded-[10px] text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
+                      aria-label={navT.moreActions}
                     >
-                      {isCompleted ? t.completedBadge : t.completeShortBadge}
+                      <MoreHorizontal className="w-4 h-4" />
                     </button>
+
+                    {menuOpen && (
+                      <div className="absolute right-0 top-full mt-1 w-56 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-2 shadow-[var(--shadow-soft)] z-30 space-y-1.5">
+                        <div className="px-3 py-1.5 space-y-1">
+                          <label className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--muted)]">
+                            <FolderInput className="w-3.5 h-3.5" />
+                            <span>{navT.moveFolder}</span>
+                          </label>
+                          <select
+                            value={file.folderId || ''}
+                            onChange={(e) => {
+                              handleMoveFolder(file.id, e.target.value);
+                              setOpenMenuFileId(null);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)]"
+                          >
+                            <option value="">{t.noFolder}</option>
+                            {folders.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {f.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={busyFileId === file.id}
+                          onClick={() => {
+                            setOpenMenuFileId(null);
+                            handleDeleteFile(file);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-2 rounded-[10px] text-[13px] font-semibold text-[#DC2626] hover:bg-[#DC2626]/10 cursor-pointer border-t border-[var(--line)]"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          <span>{t.deleteAria(file.title).split(' ')[0]}</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
-              );
-            })}
-          </div>
-
-          <div className="hidden md:block rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-[#e2ecf8] dark:border-[#233554] text-xs text-[#324a6d] dark:text-[#a8b2d1]">
-                <th className="py-3 px-4 font-semibold">{t.table.title}</th>
-                <th className="py-3 px-4 font-semibold">{t.table.folder}</th>
-                <th className="py-3 px-4 font-semibold">{t.table.status}</th>
-                <th className="py-3 px-4 font-semibold text-right">{t.table.size}</th>
-                <th className="py-3 px-4 font-semibold text-right">{t.table.actions}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#e2ecf8] dark:divide-[#233554] text-sm">
-              {files.map((file) => {
-                const isCompleted = file.status === 'COMPLETED';
-                const style = getFileVisualStyle(file.fileType);
-                return (
-                  <tr
-                    key={file.id}
-                    className="hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] transition-colors"
-                  >
-                    <td className="py-3 px-4">
-                      <div className="flex items-center gap-2.5">
-                        <span className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-bold ${style.badgeBg}`}>
-                          {file.fileType}
-                        </span>
-                        <Link
-                          to={`/viewer/${file.id}`}
-                          className="font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:text-[#FF4081]"
-                        >
-                          {file.title}
-                        </Link>
-                      </div>
-                    </td>
-                    <td className="py-3 px-4">
-                      <select
-                        value={file.folderId || ''}
-                        onChange={(e) => handleMoveFolder(file.id, e.target.value)}
-                        className="px-2 py-1 rounded-lg border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff]"
-                      >
-                        <option value="">{t.noFolder}</option>
-                        {folders.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.name}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="py-3 px-4 text-xs">
-                      {isCompleted ? (
-                        <span className="text-[#15803d] dark:text-[#64ffda] font-semibold">{t.statusDone}</span>
-                      ) : file.status === 'IN_PROGRESS' ? (
-                        <span className="text-[#B46E0D] dark:text-[#F6C06B] font-semibold">{t.statusProgress}</span>
-                      ) : (
-                        <span className="text-[#324a6d] dark:text-[#a8b2d1]">{t.statusNew}</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
-                      {formatFileSize(file.fileSize)}
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="inline-flex items-center gap-2">
-                        <Link
-                          to={`/viewer/${file.id}`}
-                          className="text-xs font-semibold text-[#0284c7] dark:text-[#64ffda] hover:underline"
-                        >
-                          {t.open}
-                        </Link>
-                        <button
-                          type="button"
-                          disabled={busyFileId === file.id}
-                          onClick={() => handleToggleComplete(file)}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                            isCompleted
-                              ? 'bg-[#ecfdf5] dark:bg-[#0f3834] text-[#15803d] dark:text-[#64ffda]'
-                              : 'bg-[#FF4081] text-white'
-                          }`}
-                        >
-                          {isCompleted ? t.doneShort : t.completeShort}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyFileId === file.id}
-                          onClick={() => handleDeleteFile(file)}
-                          className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#DC2626] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
-                          aria-label={t.deleteAria(file.title)}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        </>
+              </div>
+            );
+          })}
+        </Card>
       )}
     </div>
   );

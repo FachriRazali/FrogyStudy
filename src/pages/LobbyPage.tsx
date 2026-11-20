@@ -1,14 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Sun,
-  Sunset,
-  Moon,
   CloudRain,
+  Coffee,
+  TreePine,
+  VolumeX,
   Play,
   Pause,
   RotateCcw,
-  Timer,
   BookOpen,
   Heart,
   Sparkles,
@@ -18,14 +17,75 @@ import {
   MapPin,
   LogOut,
   Volume2,
+  SkipForward,
+  SlidersHorizontal,
+  ArrowRight,
+  X,
+  Sun,
+  Sunset,
+  Moon,
+  Coins,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { useLofiAudio } from '../context/AudioContext';
+import { AtmospherePresetId, useLofiAudio } from '../context/AudioContext';
 import { FocusTownCanvas, TOWN_ZONES, localizeTownZone } from '../components/FocusTownCanvas';
 import { LofiMixerContent } from '../components/LofiPlayerDock';
 import { FrogyMascot } from '../components/FrogyMascot';
+import { Button, Card, PageHeader, SegmentedControl, Badge } from '../components/ui';
 import { TownPresenceEntry, TownWeather, TownZoneId } from '../types';
 import { APP_COPY } from '../lib/i18n';
+
+const ATMOSPHERE_CARDS: Array<{
+  id: AtmospherePresetId;
+  labelId: string;
+  labelEn: string;
+  descId: string;
+  descEn: string;
+  icon: React.ComponentType<{ className?: string }>;
+  iconBg: string;
+  iconColor: string;
+}> = [
+  {
+    id: 'rain',
+    labelId: 'Hujan',
+    labelEn: 'Rain',
+    descId: 'Rintik tenang',
+    descEn: 'Soft rainfall',
+    icon: CloudRain,
+    iconBg: 'bg-[var(--blue-light)]',
+    iconColor: 'text-[var(--blue)]',
+  },
+  {
+    id: 'cafe',
+    labelId: 'Kafe',
+    labelEn: 'Café',
+    descId: 'Suasana kedai',
+    descEn: 'Warm café',
+    icon: Coffee,
+    iconBg: 'bg-[var(--yellow-light)]',
+    iconColor: 'text-[var(--yellow)]',
+  },
+  {
+    id: 'park',
+    labelId: 'Taman',
+    labelEn: 'Garden',
+    descId: 'Alam & sejuk',
+    descEn: 'Calm nature',
+    icon: TreePine,
+    iconBg: 'bg-[var(--green-light)]',
+    iconColor: 'text-[var(--green)]',
+  },
+  {
+    id: 'silent',
+    labelId: 'Hening',
+    labelEn: 'Silent',
+    descId: 'Tanpa suara',
+    descEn: 'Quiet mode',
+    icon: VolumeX,
+    iconBg: 'bg-[var(--soft)]',
+    iconColor: 'text-[var(--muted)]',
+  },
+];
 
 const WEATHER_ICONS: Array<{
   id: TownWeather;
@@ -53,10 +113,24 @@ export function LobbyPage() {
     cheerTownBuddy,
     showToast,
   } = useApp();
+
   const t = APP_COPY[language].lobby;
   const navT = APP_COPY[language].nav;
+  const isEn = language === 'en';
 
-  const { applyWeatherPreset, applyZonePreset } = useLofiAudio();
+  const {
+    isPlaying,
+    currentTrack,
+    muted,
+    activeAtmosphere,
+    togglePlay,
+    nextTrack,
+    toggleMute,
+    applyAtmospherePreset,
+    applyWeatherPreset,
+    applyZonePreset,
+  } = useLofiAudio();
+
   const navigate = useNavigate();
 
   const [weather, setWeather] = useState<TownWeather>('night');
@@ -70,11 +144,11 @@ export function LobbyPage() {
   const [syncAudioWithScene, setSyncAudioWithScene] = useState<boolean>(true);
   const [selectedBuddy, setSelectedBuddy] = useState<TownPresenceEntry | null>(null);
   const [claimingFocus, setClaimingFocus] = useState<boolean>(false);
-  const [mobileLobbyTab, setMobileLobbyTab] = useState<'town' | 'desk'>('town');
+  const [mixerModalOpen, setMixerModalOpen] = useState<boolean>(false);
+  const townSectionRef = useRef<HTMLElement | null>(null);
 
   const hydratedInitialRef = useRef(false);
 
-  // Pick first unfinished file by default once files load
   useEffect(() => {
     if (!activeFileId && files.length > 0) {
       const next = files.find((f) => f.status !== 'COMPLETED') || files[0];
@@ -82,7 +156,6 @@ export function LobbyPage() {
     }
   }, [files, activeFileId]);
 
-  // Hydrate own existing FocusTown seat if already checked in
   useEffect(() => {
     if (hydratedInitialRef.current || !user) return;
     const mine = townPresence.find((p) => p.isCurrentUser || p.id === user.id);
@@ -95,7 +168,6 @@ export function LobbyPage() {
     }
   }, [townPresence, user]);
 
-  // Auto check-in on first Lobby entry once user is ready
   useEffect(() => {
     if (!user) return;
     const selectedFile = files.find((f) => f.id === activeFileId) || null;
@@ -118,7 +190,6 @@ export function LobbyPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, user?.equippedMascot, selectedZone, selectedSeat, timerRunning]);
 
-  // Countdown tick
   useEffect(() => {
     if (!timerRunning) return;
     const id = window.setInterval(() => {
@@ -152,8 +223,21 @@ export function LobbyPage() {
   const peers = townPresence.filter((p) => !p.isCurrentUser);
   const myPresence = townPresence.find((p) => p.isCurrentUser);
 
+  const totalSeconds = focusMinutes * 60;
+  const progressFraction = totalSeconds > 0 ? Math.max(0, Math.min(1, secondsLeft / totalSeconds)) : 0;
   const minsDisplay = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const secsDisplay = String(secondsLeft % 60).padStart(2, '0');
+
+  const ringRadius = 104;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - progressFraction);
+
+  const timerStatusLabel = useMemo(() => {
+    if (secondsLeft === 0) return isEn ? 'Session complete!' : 'Sesi selesai!';
+    if (timerRunning) return isEn ? 'Focusing now' : 'Sedang fokus';
+    if (secondsLeft < totalSeconds) return isEn ? 'Paused' : 'Dijeda';
+    return isEn ? 'Ready to focus' : 'Siap fokus';
+  }, [secondsLeft, timerRunning, totalSeconds, isEn]);
 
   const handleSelectSeat = (zoneId: TownZoneId, seatIdx: number) => {
     setSelectedZone(zoneId);
@@ -197,14 +281,14 @@ export function LobbyPage() {
   useEffect(() => {
     if (timerRunning && secondsLeft === 0) {
       setTimerRunning(false);
-      void logFocusMinutes(focusMinutes, selectedFile?.folderName || 'Focus Town');
+      void logFocusMinutes(focusMinutes, selectedFile?.folderName || 'Ruang Fokus');
     }
   }, [timerRunning, secondsLeft, focusMinutes, selectedFile?.folderName, logFocusMinutes]);
 
   const handleCompleteFocusSprint = async () => {
     setClaimingFocus(true);
     try {
-      await logFocusMinutes(focusMinutes, selectedFile?.folderName || 'Focus Town');
+      await logFocusMinutes(focusMinutes, selectedFile?.folderName || 'Ruang Fokus');
       await triggerMission('focus_sprint');
       setTimerRunning(false);
       setSecondsLeft(focusMinutes * 60);
@@ -223,500 +307,703 @@ export function LobbyPage() {
 
   if (!user) {
     return (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 animate-pulse">
-        <div className="lg:col-span-8 h-[460px] rounded-3xl bg-[#d6e4f7] dark:bg-[#172a45]" />
-        <div className="lg:col-span-4 h-[460px] rounded-3xl bg-[#d6e4f7] dark:bg-[#172a45]" />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-pulse">
+        <div className="lg:col-span-7 h-[460px] rounded-[20px] bg-[var(--soft)]" />
+        <div className="lg:col-span-5 h-[460px] rounded-[20px] bg-[var(--soft)]" />
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      {/* Header Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#0f766e] dark:text-[#64ffda]">
-            <MapPin className="w-3.5 h-3.5" />
-            <span>
-              {t.eyebrow(Math.max(1, townPresence.length))}
+      {/* Page Header + Active Material Bar */}
+      <div>
+        <PageHeader
+          title={t.heading}
+          subtitle={
+            isEn
+              ? 'Pick a calm atmosphere, set your timer, and focus without distractions.'
+              : 'Pilih suasana yang nyaman, atur waktu, dan mulai belajar tanpa gangguan.'
+          }
+          action={
+            <Link to="/rooms">
+              <Button variant="secondary" size="md" leftIcon={<Users className="w-4 h-4" />}>
+                {navT.rooms}
+              </Button>
+            </Link>
+          }
+          className="!mb-4"
+        />
+
+        {/* Active Study Material Strip */}
+        <div className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <span className="w-8 h-8 rounded-[10px] bg-[var(--green-light)] text-[var(--green)] flex items-center justify-center shrink-0">
+              <BookOpen className="w-4 h-4" />
             </span>
-          </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-1">
-            {t.heading}
-          </h1>
-          <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-0.5">
-            {t.subheading}
-          </p>
-        </div>
-
-        {/* Atmosphere Switcher + Audio Sync */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <div className="grid grid-cols-4 sm:inline-flex items-center p-1 rounded-xl bg-[#d6e4f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554]">
-            {WEATHER_ICONS.map(({ id, icon: Icon }) => {
-              const active = weather === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => handleSelectWeather(id)}
-                  className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
-                      : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t.weathers[id]}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setSyncAudioWithScene((v) => !v)}
-            className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              syncAudioWithScene
-                ? 'border-[#0f766e]/40 dark:border-[#64ffda]/40 bg-white dark:bg-[#172a45] text-[#0f766e] dark:text-[#64ffda]'
-                : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#4a6285] dark:text-[#a8b2d1]'
-            }`}
-            title={t.autoAudioTitle}
-          >
-            <Volume2 className="w-3.5 h-3.5" />
-            <span>{t.autoAudio}</span>
-          </button>
-
-          <Link
-            to="/rooms"
-            className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>{navT.rooms}</span>
-          </Link>
-        </div>
-      </div>
-
-      {/* Mobile & Tablet (<lg) Quick Tab Switcher */}
-      <div className="lg:hidden grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#d6e4f7] dark:bg-[#112240] border border-[#c5d6ec] dark:border-[#233554]">
-        <button
-          type="button"
-          onClick={() => setMobileLobbyTab('town')}
-          className={`min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-            mobileLobbyTab === 'town'
-              ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
-              : 'text-[#324a6d] dark:text-[#a8b2d1]'
-          }`}
-        >
-          <MapPin className="w-3.5 h-3.5" />
-          <span>{t.tabTown(townPresence.length)}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMobileLobbyTab('desk')}
-          className={`min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-            mobileLobbyTab === 'desk'
-              ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
-              : 'text-[#324a6d] dark:text-[#a8b2d1]'
-          }`}
-        >
-          <Timer className="w-3.5 h-3.5" />
-          <span>{t.tabDesk}</span>
-        </button>
-      </div>
-
-      {/* Main 12-Col Bento Lobby Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left 8 Cols: Interactive Town Map + Zone Selector + Active Residents */}
-        <div className={`${mobileLobbyTab === 'town' ? 'block' : 'hidden lg:block'} lg:col-span-8 space-y-5`}>
-          <FocusTownCanvas
-            weather={weather}
-            selectedZone={selectedZone}
-            selectedSeat={selectedSeat}
-            myName={user.name}
-            myHat={user.equippedHat}
-            myGlasses={user.equippedGlasses}
-            myMascot={user.equippedMascot}
-            myMood={timerRunning ? 'studying' : 'happy'}
-            myStatusText={statusText}
-            myFocusing={timerRunning}
-            presences={townPresence}
-            onSelectSeat={handleSelectSeat}
-            onSelectBuddy={(buddy) => setSelectedBuddy(buddy)}
-          />
-
-          {/* Quick Zone & Seat Selector Row */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-            {localizedZones.map((zone) => {
-              const Icon = zone.icon;
-              const active = zone.id === selectedZone;
-              const count = townPresence.filter((p) => p.zoneId === zone.id).length;
-              return (
-                <button
-                  key={zone.id}
-                  type="button"
-                  onClick={() => handleSelectSeat(zone.id, 0)}
-                  className={`text-left rounded-2xl border p-3 transition-all cursor-pointer ${
-                    active
-                      ? 'border-[#64ffda] bg-white dark:bg-[#1d3456] shadow-sm'
-                      : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] hover:border-[#38bdf8]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0"
-                      style={{ backgroundColor: zone.accent }}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="font-mono text-[11px] font-semibold tabular-nums text-[#4a6285] dark:text-[#a8b2d1]">
-                      {t.seated(count)}
-                    </span>
-                  </div>
-                  <p className="mt-2 font-display text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
-                    {zone.shortName}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Active Buddy Inspection Popover Card */}
-          {selectedBuddy && (
-            <div className="rounded-2xl border border-[#FF4081]/45 bg-[#fff0f6] dark:bg-[#1d2e4d] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <FrogyMascot
-                  mood={selectedBuddy.isFocusing ? 'studying' : selectedBuddy.mood}
-                  equippedMascot={selectedBuddy.equippedMascot}
-                  equippedHat={selectedBuddy.equippedHat}
-                  equippedGlasses={selectedBuddy.equippedGlasses}
-                  equippedBackground={selectedBuddy.equippedBackground}
-                  size="sm"
-                />
-                <div className="min-w-0">
-                  <p className="font-display text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                    {selectedBuddy.name}
-                  </p>
-                  <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] truncate">
-                    {localizedZones.find((z) => z.id === selectedBuddy.zoneId)?.name} ·{' '}
-                    {selectedBuddy.statusText || t.statusQuiet}
-                  </p>
-                  {selectedBuddy.activeFileTitle && (
-                    <p className="text-[11px] font-medium text-[#0284c7] dark:text-[#38bdf8] mt-0.5 truncate">
-                      {t.materialLabel} {selectedBuddy.activeFileTitle}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => cheerTownBuddy(selectedBuddy.id)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
-                >
-                  <Heart className="w-3.5 h-3.5 fill-current" />
-                  <span>{t.sendCheer(selectedBuddy.cheerCount)}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedBuddy(null)}
-                  className="px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#324a6d] dark:text-[#a8b2d1] cursor-pointer"
-                >
-                  {t.close}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Active Study Buddies Directory */}
-          <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-              <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda]" />
-                <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                  {t.residentsTitle(townPresence.length)}
-                </h2>
-              </div>
-
-              {!isFirebaseMode && (
-                <button
-                  type="button"
-                  onClick={() => setAuthModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0f766e] dark:text-[#64ffda] hover:underline cursor-pointer self-start sm:self-center"
-                >
-                  <Cloud className="w-3.5 h-3.5" />
-                  <span>{t.signInRealtime}</span>
-                </button>
-              )}
-            </div>
-
-            {townPresence.length === 0 ? (
-              <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
-                {t.emptyTown}
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {townPresence.map((entry) => {
-                  const zone = localizedZones.find((z) => z.id === entry.zoneId) || localizedZones[0];
-                  return (
-                    <div
-                      key={entry.id}
-                      className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 ${
-                        entry.isCurrentUser
-                          ? 'border-[#64ffda]/45 bg-[#edf4fc] dark:bg-[#0a192f]'
-                          : 'border-[#dbe7f7] dark:border-[#233554] bg-[#f7fbff] dark:bg-[#0f213a]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <FrogyMascot
-                          mood={entry.isFocusing ? 'studying' : entry.mood}
-                          equippedMascot={entry.equippedMascot}
-                          equippedHat={entry.equippedHat}
-                          equippedGlasses={entry.equippedGlasses}
-                          equippedBackground={null}
-                          size="xs"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
-                            {entry.name} {entry.isCurrentUser ? t.youSuffix : ''}
-                          </p>
-                          <p className="text-[11px] text-[#4a6285] dark:text-[#a8b2d1] truncate">
-                            {zone.shortName} · {entry.statusText || t.modeFocus}
-                          </p>
-                          {entry.activeFileTitle && (
-                            <p className="text-[11px] text-[#0284c7] dark:text-[#38bdf8] truncate">
-                              {entry.activeFileTitle}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      {!entry.isCurrentUser ? (
-                        <button
-                          type="button"
-                          onClick={() => cheerTownBuddy(entry.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FF4081]/14 hover:bg-[#FF4081] text-[#D81B60] hover:text-white dark:text-[#FF8AB3] text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          <Heart className="w-3 h-3 fill-current" />
-                          <span>{entry.cheerCount}</span>
-                        </button>
-                      ) : (
-                        <span className="font-mono text-[11px] font-semibold text-[#FF4081] whitespace-nowrap shrink-0">
-                          {entry.cheerCount > 0 ? t.cheersCount(entry.cheerCount) : t.atSeat}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {peers.length === 0 && (
-              <p className="mt-3 text-[11px] text-[#4a6285] dark:text-[#a8b2d1]">
-                {isFirebaseMode ? t.soloHintAuth : t.soloHintGuest}
-              </p>
-            )}
-          </section>
-        </div>
-
-        {/* Right 4 Cols: Desk Check-in & Focus Timer + Lofi Mixer */}
-        <aside className={`${mobileLobbyTab === 'desk' ? 'block' : 'hidden lg:block'} lg:col-span-4 space-y-5`}>
-          {/* Focus Desk Card */}
-          <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-5 space-y-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-xs font-semibold text-[#0f766e] dark:text-[#64ffda]">
-                  {activeZoneDef.name}
-                </p>
-                <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                  {t.focusDeskTitle}
-                </h2>
-                <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
-                  {activeZoneDef.description}
-                </p>
-              </div>
-              {myPresence && (
-                <button
-                  type="button"
-                  onClick={handleLeaveSeat}
-                  className="p-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#ef4444] transition-colors cursor-pointer shrink-0"
-                  title={t.leaveSeat}
-                  aria-label={t.leaveSeatAria}
-                >
-                  <LogOut className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
-            {/* Seat selector */}
-            <div>
-              <span className="block text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1.5">
-                {t.chooseSeat(activeZoneDef.shortName)}
+            <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+              <span className="text-[13px] font-medium text-[var(--muted)] shrink-0">
+                {isEn ? 'Studying:' : 'Materi aktif:'}
               </span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {activeZoneDef.seats.map((seat, idx) => (
+              <select
+                value={activeFileId}
+                onChange={(e) => setActiveFileId(e.target.value)}
+                aria-label={t.activeMaterialLabel}
+                className="min-w-0 flex-1 max-w-md bg-transparent text-[14px] font-semibold text-[var(--ink)] focus:outline-none truncate cursor-pointer"
+              >
+                <option value="">{t.noMaterialSelected}</option>
+                {files.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.title} ({f.folderName || 'Umum'})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {selectedFile ? (
+            <Button
+              variant="soft"
+              size="sm"
+              onClick={() => navigate(`/viewer/${selectedFile.id}`)}
+              rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
+              className="!min-h-[36px] self-start sm:self-center"
+            >
+              {t.openBtn}
+            </Button>
+          ) : (
+            <Link to="/drive" className="self-start sm:self-center">
+              <Button variant="soft" size="sm" className="!min-h-[36px]">
+                {isEn ? 'Browse Materials' : 'Pilih Materi'}
+              </Button>
+            </Link>
+          )}
+        </div>
+      </div>
+
+      {/* Main 12-Col Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left 7 Cols: Circular Focus Timer */}
+        <Card padding="lg" className="lg:col-span-7 flex flex-col items-center text-center">
+          {/* Circular Ring Timer */}
+          <div className="relative w-[224px] h-[224px] sm:w-[248px] sm:h-[248px] flex items-center justify-center my-2">
+            <svg
+              viewBox="0 0 240 240"
+              className="w-full h-full -rotate-90"
+              aria-hidden="true"
+            >
+              <circle
+                cx="120"
+                cy="120"
+                r={ringRadius}
+                fill="none"
+                stroke="var(--soft)"
+                strokeWidth="12"
+              />
+              <circle
+                cx="120"
+                cy="120"
+                r={ringRadius}
+                fill="none"
+                stroke="var(--green)"
+                strokeWidth="12"
+                strokeLinecap="round"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+                className="transition-[stroke-dashoffset] duration-500 ease-out"
+              />
+            </svg>
+
+            <div className="absolute inset-0 flex flex-col items-center justify-center px-4">
+              <span
+                className="text-[46px] sm:text-[54px] leading-none font-display font-semibold tabular-nums tracking-tight text-[var(--ink)]"
+                aria-live="off"
+              >
+                {minsDisplay}:{secsDisplay}
+              </span>
+              <span className="mt-2 inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--muted)]">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    timerRunning ? 'bg-[var(--green)] animate-pulse' : 'bg-[var(--line)]'
+                  }`}
+                />
+                {timerStatusLabel}
+              </span>
+            </div>
+          </div>
+
+          {/* Duration Segmented Control (active = dark) */}
+          <div className="mt-4">
+            <SegmentedControl
+              activeTone="dark"
+              value={String(focusMinutes) as '15' | '25' | '45'}
+              onChange={(val) => handleSelectPreset(Number(val))}
+              ariaLabel={isEn ? 'Focus duration' : 'Durasi fokus'}
+              options={[
+                { value: '15', label: isEn ? '15 min' : '15 menit' },
+                { value: '25', label: isEn ? '25 min' : '25 menit' },
+                { value: '45', label: isEn ? '45 min' : '45 menit' },
+              ]}
+            />
+          </div>
+
+          {/* Primary Start CTA (58px tall) */}
+          <div className="mt-6 w-full max-w-[360px] flex items-center gap-2.5">
+            <Button
+              variant="primary"
+              size="xl"
+              fullWidth
+              onClick={() => setTimerRunning((r) => !r)}
+              leftIcon={
+                timerRunning ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 fill-current" />
+              }
+            >
+              {timerRunning ? t.pauseBtn : t.startBtn}
+            </Button>
+
+            {(timerRunning || secondsLeft !== totalSeconds) && (
+              <Button
+                variant="secondary"
+                size="xl"
+                onClick={() => handleSelectPreset(focusMinutes)}
+                aria-label={t.resetTimerAria}
+                title={t.resetTimerAria}
+                className="!px-4 shrink-0"
+              >
+                <RotateCcw className="w-5 h-5" />
+              </Button>
+            )}
+          </div>
+
+          {/* Reward Caption & Optional Finish/Claim Action */}
+          <div className="mt-3.5 flex flex-col items-center gap-2.5">
+            <p className="inline-flex items-center gap-1.5 text-[13px] text-[var(--muted)]">
+              <Coins className="w-4 h-4 text-[var(--pink)]" />
+              <span>
+                {focusQuestDone
+                  ? isEn
+                    ? 'Daily focus reward claimed ✓'
+                    : 'Hadiah fokus hari ini sudah diklaim ✓'
+                  : isEn
+                    ? 'Complete a session to earn +25 coins'
+                    : 'Selesaikan sesi untuk dapat +25 koin'}
+              </span>
+            </p>
+
+            {!focusQuestDone && (secondsLeft === 0 || secondsLeft < totalSeconds) && (
+              <Button
+                variant="soft"
+                size="sm"
+                disabled={claimingFocus}
+                onClick={handleCompleteFocusSprint}
+                leftIcon={<Sparkles className="w-4 h-4 text-[var(--pink)]" />}
+              >
+                {claimingFocus ? t.claiming : t.finishFocusBtn}
+              </Button>
+            )}
+          </div>
+        </Card>
+
+        {/* Right 5 Cols: Atmosphere Selector + Mini Player + Explore Focus Town */}
+        <div className="lg:col-span-5 space-y-5">
+          {/* Atmosphere Selector + Mini Player Card */}
+          <Card padding="md" className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-[18px] font-semibold text-[var(--ink)]">
+                  {isEn ? 'Choose atmosphere' : 'Pilih suasana'}
+                </h2>
+                <p className="text-[13px] text-[var(--muted)]">
+                  {isEn
+                    ? 'One tap sets matching music & ambience.'
+                    : 'Satu klik langsung atur musik & suara alam.'}
+                </p>
+              </div>
+            </div>
+
+            {/* 2x2 Desktop / 4-col Mobile Atmosphere Grid */}
+            <div className="grid grid-cols-4 sm:grid-cols-2 gap-2.5">
+              {ATMOSPHERE_CARDS.map((item) => {
+                const Icon = item.icon;
+                const active = activeAtmosphere === item.id;
+                return (
                   <button
-                    key={seat.label}
+                    key={item.id}
                     type="button"
-                    onClick={() => handleSelectSeat(activeZoneDef.id, idx)}
-                    className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors truncate cursor-pointer ${
-                      selectedSeat === idx
-                        ? 'border-[#FF4081] bg-[#fff0f6] dark:bg-[#0a192f] text-[#D81B60] dark:text-[#FF8AB3]'
-                        : 'border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-[#324a6d] dark:text-[#a8b2d1]'
+                    onClick={() => applyAtmospherePreset(item.id)}
+                    className={`flex flex-col sm:flex-row items-center sm:items-center gap-2 sm:gap-3 p-2.5 sm:p-3 rounded-[16px] border text-center sm:text-left transition-all duration-150 cursor-pointer ${
+                      active
+                        ? 'border-[var(--green)] bg-[var(--green-light)]/60 ring-1 ring-[var(--green)]'
+                        : 'border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)]'
                     }`}
                   >
-                    {seat.label}
+                    <span
+                      className={`w-10 h-10 rounded-[12px] flex items-center justify-center shrink-0 ${item.iconBg} ${item.iconColor}`}
+                    >
+                      <Icon className="w-5 h-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[13px] sm:text-[14px] font-semibold text-[var(--ink)] truncate">
+                        {isEn ? item.labelEn : item.labelId}
+                      </p>
+                      <p className="hidden sm:block text-[12px] text-[var(--muted)] truncate">
+                        {isEn ? item.descEn : item.descId}
+                      </p>
+                    </div>
                   </button>
-                ))}
-              </div>
+                );
+              })}
             </div>
 
-            {/* Intention & Study Material Link */}
-            <form onSubmit={handleSaveStatus} className="space-y-3">
-              <div>
-                <label className="block text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1">
-                  {t.statusLabel}
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    maxLength={120}
-                    value={statusText}
-                    onChange={(e) => setStatusText(e.target.value)}
-                    placeholder={t.statusPlaceholder}
-                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff] placeholder:text-[#64748b] focus:outline-none focus:border-[#64ffda]"
-                  />
-                  <button
-                    type="submit"
-                    className="px-3 py-2 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    {t.applyBtn}
-                  </button>
+            {/* Compact Mini Music Player */}
+            <div className="pt-3.5 border-t border-[var(--line)] flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  aria-label={
+                    isPlaying
+                      ? isEn
+                        ? 'Pause music'
+                        : 'Jeda musik'
+                      : isEn
+                        ? 'Play music'
+                        : 'Putar musik'
+                  }
+                  className={`w-10 h-10 rounded-[12px] flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                    isPlaying
+                      ? 'bg-[var(--green)] text-white'
+                      : 'bg-[var(--soft)] text-[var(--ink)] hover:bg-[var(--line)]'
+                  }`}
+                >
+                  {isPlaying ? (
+                    <Pause className="w-4 h-4" />
+                  ) : (
+                    <Play className="w-4 h-4 ml-0.5" />
+                  )}
+                </button>
+                <div className="min-w-0">
+                  <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
+                    {currentTrack.title}
+                  </p>
+                  <p className="text-[12px] text-[var(--muted)] truncate">
+                    {isPlaying
+                      ? isEn
+                        ? 'Playing now'
+                        : 'Sedang diputar'
+                      : isEn
+                        ? 'Music paused'
+                        : 'Musik dijeda'}
+                  </p>
                 </div>
               </div>
 
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={nextTrack}
+                  aria-label={isEn ? 'Next track' : 'Lagu berikutnya'}
+                  className="w-9 h-9 rounded-[10px] border border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] flex items-center justify-center cursor-pointer"
+                >
+                  <SkipForward className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-label={muted ? 'Nyalakan suara' : 'Bisukan suara'}
+                  className="w-9 h-9 rounded-[10px] border border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] flex items-center justify-center cursor-pointer"
+                >
+                  {muted ? (
+                    <VolumeX className="w-4 h-4 text-[#DC2626]" />
+                  ) : (
+                    <Volume2 className="w-4 h-4" />
+                  )}
+                </button>
+                <Button
+                  variant="soft"
+                  size="sm"
+                  onClick={() => setMixerModalOpen(true)}
+                  leftIcon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                  className="!min-h-[36px] !px-3"
+                >
+                  {isEn ? 'Sound' : 'Atur suara'}
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          {/* Quick Jump Card: Focus Town */}
+          <Card
+            padding="md"
+            hoverable
+            onClick={() =>
+              townSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }
+            className="flex items-center justify-between gap-4 cursor-pointer"
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                townSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
+            }}
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-[14px] bg-[var(--green-light)] border border-[var(--line)] flex items-center justify-center shrink-0">
+                <MapPin className="w-5 h-5 text-[var(--green)]" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-display text-[16px] font-semibold text-[var(--ink)]">
+                    {isEn ? 'Explore Focus Town' : 'Jelajahi Kota Fokus'}
+                  </h3>
+                  <Badge variant="green">
+                    {townPresence.length} {isEn ? 'online' : 'belajar'}
+                  </Badge>
+                </div>
+                <p className="text-[13px] text-[var(--muted)] truncate mt-0.5">
+                  {activeZoneDef.name} · {activeZoneDef.seats[selectedSeat]?.label || ''}
+                </p>
+              </div>
+            </div>
+
+            <span className="w-9 h-9 rounded-full bg-[var(--soft)] flex items-center justify-center text-[var(--ink)] shrink-0">
+              <ArrowRight className="w-4 h-4" />
+            </span>
+          </Card>
+        </div>
+      </div>
+
+      {/* Sound Mixer Modal ("Atur suara") */}
+      {mixerModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setMixerModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-soft)]"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={isEn ? 'Sound settings' : 'Atur suara'}
+          >
+            <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-[var(--line)]">
               <div>
-                <label className="block text-[11px] font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1">
-                  {t.activeMaterialLabel}
-                </label>
-                <div className="flex gap-2">
-                  <select
-                    value={activeFileId}
-                    onChange={(e) => setActiveFileId(e.target.value)}
-                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-xs text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda] truncate cursor-pointer"
+                <h2 className="font-display text-[18px] font-semibold text-[var(--ink)]">
+                  {isEn ? 'Sound Settings' : 'Atur Suara'}
+                </h2>
+                <p className="text-[13px] text-[var(--muted)]">{t.lofiSub}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMixerModalOpen(false)}
+                aria-label={t.close}
+                className="w-9 h-9 rounded-[12px] text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <LofiMixerContent />
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Focus Town Stage (Directly visible on Ruang Fokus) */}
+      <section
+        id="kota-fokus"
+        ref={townSectionRef}
+        className="scroll-mt-20 rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-6 shadow-[var(--shadow-card)] space-y-5"
+      >
+        {/* Section Header + Weather & Auto-Audio */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--line)]">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="font-display text-[20px] font-semibold text-[var(--ink)]">
+                {isEn ? 'Focus Town' : 'Kota Fokus'}
+              </h2>
+              <Badge variant="green">
+                {townPresence.length} {isEn ? 'online' : 'belajar'}
+              </Badge>
+            </div>
+            <p className="text-[13px] text-[var(--muted)] mt-0.5">
+              {t.eyebrow(Math.max(1, townPresence.length))} · {activeZoneDef.name}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center p-1 rounded-[12px] bg-[var(--soft)] border border-[var(--line)]">
+              {WEATHER_ICONS.map(({ id, icon: Icon }) => {
+                const active = weather === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => handleSelectWeather(id)}
+                    className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] text-[12px] font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[var(--surface)] text-[var(--green-dark)] dark:text-[var(--ink)] shadow-xs'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
                   >
-                    <option value="">{t.noMaterialSelected}</option>
-                    {files.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        [{f.fileType}] {f.title}
-                      </option>
-                    ))}
-                  </select>
-                  {selectedFile && (
+                    <Icon className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{t.weathers[id]}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSyncAudioWithScene((v) => !v)}
+              className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-[12px] border text-[12px] font-semibold cursor-pointer transition-colors ${
+                syncAudioWithScene
+                  ? 'border-[var(--green)] bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[var(--ink)]'
+                  : 'border-[var(--line)] bg-[var(--soft)] text-[var(--muted)]'
+              }`}
+              title={t.autoAudioTitle}
+            >
+              <Volume2 className="w-4 h-4" />
+              <span>{t.autoAudio}</span>
+            </button>
+          </div>
+        </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Left Map & Buddies */}
+              <div className="lg:col-span-8 space-y-4">
+                <FocusTownCanvas
+                  weather={weather}
+                  selectedZone={selectedZone}
+                  selectedSeat={selectedSeat}
+                  myName={user.name}
+                  myHat={user.equippedHat}
+                  myGlasses={user.equippedGlasses}
+                  myMascot={user.equippedMascot}
+                  myMood={timerRunning ? 'studying' : 'happy'}
+                  myStatusText={statusText}
+                  myFocusing={timerRunning}
+                  presences={townPresence}
+                  onSelectSeat={handleSelectSeat}
+                  onSelectBuddy={(buddy) => setSelectedBuddy(buddy)}
+                />
+
+                {/* Zone Pills */}
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                  {localizedZones.map((zone) => {
+                    const Icon = zone.icon;
+                    const active = zone.id === selectedZone;
+                    const count = townPresence.filter((p) => p.zoneId === zone.id).length;
+                    return (
+                      <button
+                        key={zone.id}
+                        type="button"
+                        onClick={() => handleSelectSeat(zone.id, 0)}
+                        className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-[12px] border text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          active
+                            ? 'border-[var(--green)] bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[var(--ink)]'
+                            : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: zone.accent }}
+                        />
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{zone.shortName}</span>
+                        <span className="text-[12px] opacity-75 tabular-nums">({count})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Selected Buddy Cheer Card */}
+                {selectedBuddy && (
+                  <Card tone="pink" padding="sm" className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <FrogyMascot
+                        mood={selectedBuddy.isFocusing ? 'studying' : selectedBuddy.mood}
+                        equippedMascot={selectedBuddy.equippedMascot}
+                        equippedHat={selectedBuddy.equippedHat}
+                        equippedGlasses={selectedBuddy.equippedGlasses}
+                        equippedBackground={selectedBuddy.equippedBackground}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-display text-[15px] font-semibold text-[var(--ink)]">
+                          {selectedBuddy.name}
+                        </p>
+                        <p className="text-[13px] text-[var(--muted)] truncate">
+                          {localizedZones.find((z) => z.id === selectedBuddy.zoneId)?.name} ·{' '}
+                          {selectedBuddy.statusText || t.statusQuiet}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => cheerTownBuddy(selectedBuddy.id)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[12px] bg-[var(--pink)] text-white text-[13px] font-semibold cursor-pointer"
+                      >
+                        <Heart className="w-3.5 h-3.5 fill-current" />
+                        <span>{t.sendCheer(selectedBuddy.cheerCount)}</span>
+                      </button>
+                      <Button variant="secondary" size="sm" onClick={() => setSelectedBuddy(null)}>
+                        {t.close}
+                      </Button>
+                    </div>
+                  </Card>
+                )}
+
+                {/* Active Study Buddies Directory */}
+                <Card padding="md">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-2">
+                      <Users className="w-4 h-4 text-[var(--green)]" />
+                      <h3 className="font-display text-[16px] font-semibold text-[var(--ink)]">
+                        {t.residentsTitle(townPresence.length)}
+                      </h3>
+                    </div>
+
+                    {!isFirebaseMode && (
+                      <button
+                        type="button"
+                        onClick={() => setAuthModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--green-dark)] hover:underline cursor-pointer self-start"
+                      >
+                        <Cloud className="w-3.5 h-3.5" />
+                        <span>{t.signInRealtime}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {townPresence.length === 0 ? (
+                    <p className="text-[13px] text-[var(--muted)]">{t.emptyTown}</p>
+                  ) : (
+                    <div className="divide-y divide-[var(--line)]">
+                      {townPresence.map((entry) => {
+                        const zone =
+                          localizedZones.find((z) => z.id === entry.zoneId) || localizedZones[0];
+                        return (
+                          <div
+                            key={entry.id}
+                            className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <FrogyMascot
+                                mood={entry.isFocusing ? 'studying' : entry.mood}
+                                equippedMascot={entry.equippedMascot}
+                                equippedHat={entry.equippedHat}
+                                equippedGlasses={entry.equippedGlasses}
+                                equippedBackground={null}
+                                size="xs"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-[13px] font-semibold text-[var(--ink)] truncate">
+                                  {entry.name} {entry.isCurrentUser ? t.youSuffix : ''}
+                                </p>
+                                <p className="text-[12px] text-[var(--muted)] truncate">
+                                  {zone.shortName} · {entry.statusText || t.modeFocus}
+                                </p>
+                              </div>
+                            </div>
+
+                            {!entry.isCurrentUser ? (
+                              <button
+                                type="button"
+                                onClick={() => cheerTownBuddy(entry.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[10px] border border-[var(--line)] hover:border-[var(--pink)] text-[var(--pink)] text-[12px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
+                              >
+                                <Heart className="w-3 h-3 fill-current" />
+                                <span>{entry.cheerCount}</span>
+                              </button>
+                            ) : (
+                              <span className="text-[12px] font-semibold text-[var(--green-dark)] whitespace-nowrap shrink-0 tabular-nums">
+                                {entry.cheerCount > 0 ? t.cheersCount(entry.cheerCount) : t.atSeat}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {peers.length === 0 && (
+                    <p className="mt-3 text-[12px] text-[var(--muted)]">
+                      {isFirebaseMode ? t.soloHintAuth : t.soloHintGuest}
+                    </p>
+                  )}
+                </Card>
+              </div>
+
+              {/* Right Desk Seat & Status Form */}
+              <Card padding="md" className="lg:col-span-4 space-y-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-[16px] font-semibold text-[var(--ink)]">
+                      {activeZoneDef.name}
+                    </h3>
+                    <p className="text-[12px] text-[var(--muted)] mt-0.5">
+                      {activeZoneDef.description}
+                    </p>
+                  </div>
+                  {myPresence && (
                     <button
                       type="button"
-                      onClick={() => navigate(`/viewer/${selectedFile.id}`)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0284c7] dark:bg-[#38bdf8] text-white dark:text-[#0a192f] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                      onClick={handleLeaveSeat}
+                      className="p-2 rounded-[10px] border border-[var(--line)] text-[var(--muted)] hover:text-[#DC2626] cursor-pointer shrink-0"
+                      title={t.leaveSeat}
+                      aria-label={t.leaveSeatAria}
                     >
-                      <BookOpen className="w-3.5 h-3.5" />
-                      <span>{t.openBtn}</span>
+                      <LogOut className="w-4 h-4" />
                     </button>
                   )}
                 </div>
-              </div>
-            </form>
 
-            {/* Pomodoro Timer */}
-            <div className="pt-3 border-t border-[#dbe7f7] dark:border-[#233554]">
-              <div className="flex items-center justify-between gap-2 mb-2.5">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0284c7] dark:text-[#38bdf8]">
-                  <Timer className="w-4 h-4" />
-                  <span>{t.pomodoroTitle}</span>
-                </span>
-                <div className="inline-flex items-center gap-1">
-                  {[15, 25, 45, 60].map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => handleSelectPreset(m)}
-                      className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
-                        focusMinutes === m
-                          ? 'bg-[#0284c7] dark:bg-[#64ffda] text-white dark:text-[#0a192f]'
-                          : 'text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f]'
-                      }`}
-                    >
-                      {m}m
-                    </button>
-                  ))}
+                <div>
+                  <span className="block text-[12px] font-semibold text-[var(--muted)] mb-1.5">
+                    {t.chooseSeat(activeZoneDef.shortName)}
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {activeZoneDef.seats.map((seat, idx) => (
+                      <button
+                        key={seat.label}
+                        type="button"
+                        onClick={() => handleSelectSeat(activeZoneDef.id, idx)}
+                        className={`px-2.5 py-2 rounded-[12px] text-[12px] font-semibold border transition-colors truncate cursor-pointer ${
+                          selectedSeat === idx
+                            ? 'border-[var(--green)] bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[var(--ink)]'
+                            : 'border-[var(--line)] bg-[var(--soft)] text-[var(--ink)]'
+                        }`}
+                      >
+                        {seat.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
 
-              <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#edf4fc] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554]">
-                <span className="font-mono text-3xl font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff]">
-                  {minsDisplay}:{secsDisplay}
-                </span>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setTimerRunning((r) => !r)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0284c7] dark:bg-[#38bdf8] text-white dark:text-[#0a192f] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                    <span>{timerRunning ? t.pauseBtn : t.startBtn}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectPreset(focusMinutes)}
-                    className="p-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors cursor-pointer"
-                    aria-label={t.resetTimerAria}
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={claimingFocus || focusQuestDone}
-                onClick={handleCompleteFocusSprint}
-                className={`mt-2.5 w-full py-2.5 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                  focusQuestDone
-                    ? 'bg-[#e6f7f2] dark:bg-[#0a192f] text-[#0f766e] dark:text-[#64ffda] border border-[#64ffda]/30 cursor-default'
-                    : 'bg-[#FF4081] hover:bg-[#E73370] text-white'
-                }`}
-              >
-                {focusQuestDone ? (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>{t.focusDone}</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-4 h-4" />
-                    <span>
-                      {claimingFocus ? t.claiming : t.finishFocusBtn}
-                    </span>
-                  </>
-                )}
-              </button>
+                <form onSubmit={handleSaveStatus} className="space-y-3">
+                  <div>
+                    <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
+                      {t.statusLabel}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={statusText}
+                      onChange={(e) => setStatusText(e.target.value)}
+                      placeholder={t.statusPlaceholder}
+                      className="w-full px-3 py-2.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--green)]"
+                    />
+                  </div>
+                  <Button type="submit" variant="primary" size="md" fullWidth>
+                    {t.applyBtn}
+                  </Button>
+                </form>
+              </Card>
             </div>
-          </section>
-
-          {/* Embedded Lofi Radio & Soundscapes Card */}
-          <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5">
-            <div className="mb-3">
-              <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                {t.lofiTitle}
-              </h2>
-              <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
-                {t.lofiSub}
-              </p>
-            </div>
-            <LofiMixerContent />
-          </section>
-        </aside>
-      </div>
+      </section>
     </div>
   );
 }

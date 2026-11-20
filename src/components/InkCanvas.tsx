@@ -72,10 +72,10 @@ export function getPaperBackgroundStyle(
 ): React.CSSProperties {
   if (transparent) return { backgroundColor: 'transparent' };
 
-  const baseBg = dark ? '#172a45' : '#FFFFFF';
-  const lineCol = dark ? 'rgba(100, 255, 218, 0.14)' : 'rgba(23, 42, 69, 0.16)';
-  const gridCol = dark ? 'rgba(100, 255, 218, 0.12)' : 'rgba(23, 42, 69, 0.12)';
-  const dotCol = dark ? 'rgba(100, 255, 218, 0.24)' : 'rgba(23, 42, 69, 0.22)';
+  const baseBg = dark ? '#1C2621' : '#FFFFFF';
+  const lineCol = dark ? 'rgba(74, 222, 154, 0.14)' : 'rgba(31, 42, 36, 0.12)';
+  const gridCol = dark ? 'rgba(74, 222, 154, 0.11)' : 'rgba(31, 42, 36, 0.10)';
+  const dotCol = dark ? 'rgba(74, 222, 154, 0.22)' : 'rgba(31, 42, 36, 0.20)';
 
   if (paperStyle === 'lined') {
     return {

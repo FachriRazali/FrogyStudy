@@ -228,12 +228,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
-      const saved = localStorage.getItem('frogystudy_theme_v2');
+      const saved = localStorage.getItem('animalstudy_theme_v1');
       if (saved === 'dark' || saved === 'light') return saved;
     } catch {
       // ignore
     }
-    return 'dark';
+    return 'light';
   });
 
   useEffect(() => {
@@ -241,7 +241,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (theme === 'dark') root.classList.add('dark');
     else root.classList.remove('dark');
     try {
-      localStorage.setItem('frogystudy_theme_v2', theme);
+      localStorage.setItem('animalstudy_theme_v1', theme);
     } catch {
       // ignore
     }

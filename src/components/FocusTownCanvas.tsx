@@ -486,8 +486,8 @@ export function FocusTownCanvas({
               }}
               className={`-translate-x-1/2 -translate-y-1/2 absolute z-20 inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[10px] sm:text-[11px] font-semibold border transition-all whitespace-nowrap cursor-pointer shadow-sm ${
                 isZoneSelected
-                  ? 'bg-[#0a192f] dark:bg-[#64ffda] text-[#e6f1ff] dark:text-[#0a192f] border-transparent scale-105'
-                  : 'bg-white/94 dark:bg-[#172a45]/94 text-[#0a192f] dark:text-[#e6f1ff] border-[#c5d6ec] dark:border-[#2e4a72] hover:scale-105'
+                  ? 'bg-[var(--green)] text-white border-transparent scale-105'
+                  : 'bg-[var(--surface)]/95 text-[var(--ink)] border-[var(--line)] hover:scale-105'
               }`}
             >
               <span style={{ color: isZoneSelected ? undefined : zone.accent }} className="inline-flex">
@@ -495,7 +495,7 @@ export function FocusTownCanvas({
               </span>
               <span>{zone.shortName}</span>
               {occupantsInZone > 0 && (
-                <span className="font-mono text-[9px] sm:text-[10px] opacity-80">· {occupantsInZone}</span>
+                <span className="tabular-nums text-[9px] sm:text-[10px] opacity-85">· {occupantsInZone}</span>
               )}
             </button>
 
@@ -569,10 +569,10 @@ export function FocusTownCanvas({
                 </span>
               )}
             </div>
-            <span className="mt-0.5 px-1.5 py-0.5 rounded-md bg-white/95 dark:bg-[#172a45]/95 border border-[#c5d6ec] dark:border-[#233554] text-[10px] font-semibold text-[#0a192f] dark:text-[#e6f1ff] whitespace-nowrap shadow-xs">
+            <span className="mt-0.5 px-1.5 py-0.5 rounded-md bg-[var(--surface)]/95 border border-[var(--line)] text-[10px] font-semibold text-[var(--ink)] whitespace-nowrap shadow-xs">
               {buddy.name.split(' ')[0]}
               {buddy.cheerCount > 0 && (
-                <span className="ml-1 text-[#FF4081] inline-flex items-center gap-0.5">
+                <span className="ml-1 text-[var(--pink)] inline-flex items-center gap-0.5">
                   <Heart className="w-2.5 h-2.5 inline fill-current" />
                   {buddy.cheerCount}
                 </span>
@@ -594,7 +594,7 @@ export function FocusTownCanvas({
       >
         {(myStatusText || myFocusing) && (
           <div
-            className={`mb-1 max-w-[132px] sm:max-w-[170px] px-2 py-0.5 rounded-lg bg-white/96 dark:bg-[#172a45]/96 border border-[#FF4081]/50 text-[10px] font-medium text-[#0a192f] dark:text-[#e6f1ff] truncate shadow-sm ${
+            className={`mb-1 max-w-[132px] sm:max-w-[170px] px-2 py-0.5 rounded-lg bg-[var(--surface)]/96 border border-[var(--green)]/45 text-[10px] font-medium text-[var(--ink)] truncate shadow-sm ${
               myCoord.x < 26 ? 'self-start -ml-2' : myCoord.x > 74 ? 'self-end -mr-2' : ''
             }`}
           >
@@ -611,12 +611,12 @@ export function FocusTownCanvas({
             size="sm"
           />
           {myInTown && myInTown.cheerCount > 0 && (
-            <span className="absolute -top-1 -right-1 px-1.5 py-0.5 rounded-full bg-[#FF4081] text-white font-mono text-[9px] font-bold shadow">
+            <span className="absolute -top-1 -right-1 px-1.5 py-0.5 rounded-full bg-[var(--pink)] text-white tabular-nums text-[9px] font-bold shadow">
               +{myInTown.cheerCount}
             </span>
           )}
         </div>
-        <span className="mt-0.5 px-2 py-0.5 rounded-full bg-[#FF4081] text-white text-[9px] sm:text-[10px] font-bold whitespace-nowrap shadow-sm">
+        <span className="mt-0.5 px-2 py-0.5 rounded-full bg-[var(--green)] text-white text-[9px] sm:text-[10px] font-bold whitespace-nowrap shadow-sm">
           {myName.split(' ')[0]} {language === 'en' ? '(You)' : '(Kamu)'}
         </span>
       </motion.div>

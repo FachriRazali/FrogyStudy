@@ -1,28 +1,97 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+:root {
+  --bg: #FBF8F2;
+  --surface: #FFFFFF;
+  --soft: #F4EFE5;
+  --line: #ECE5D8;
+  --ink: #1F2A24;
+  --muted: #6B746B;
+
+  --green: #2F9E6B;
+  --green-dark: #23815A;
+  --green-light: #E3F4EA;
+
+  --pink: #EC5F8C;
+  --pink-light: #FDE8EF;
+
+  --yellow: #B7791F;
+  --yellow-light: #FFF3D6;
+
+  --blue: #3B6FD6;
+  --blue-light: #E6EEFB;
+
+  --shadow-card: 0 1px 3px rgba(31, 42, 36, 0.04);
+  --shadow-soft: 0 4px 14px rgba(31, 42, 36, 0.06);
+}
+
+.dark {
+  --bg: #121815;
+  --surface: #1A221E;
+  --soft: #222B26;
+  --line: #2E3A33;
+  --ink: #F2F5F2;
+  --muted: #A3ADA4;
+
+  --green: #34B379;
+  --green-dark: #299363;
+  --green-light: #193829;
+
+  --pink: #F1759D;
+  --pink-light: #3C1E2B;
+
+  --yellow: #E1A948;
+  --yellow-light: #342A15;
+
+  --blue: #6594F0;
+  --blue-light: #1D2D4D;
+
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.25);
+  --shadow-soft: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
 @theme {
-  --font-display: "Bricolage Grotesque", system-ui, sans-serif;
-  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-display: "Poppins", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
-  --color-navy-deep: #0a192f;
-  --color-slate-surface: #172a45;
-  --color-slate-border: #233554;
-  --color-soft-white: #e6f1ff;
-  --color-mint-accent: #64ffda;
-  --color-pink-frogy: #FF4081;
+  --color-navy-deep: #121815;
+  --color-slate-surface: #1A221E;
+  --color-slate-border: #2E3A33;
+  --color-soft-white: #FBF8F2;
+  --color-mint-accent: #2F9E6B;
+  --color-pink-frogy: #EC5F8C;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
+    font-size: 16px;
+    background-color: var(--bg);
+    color: var(--ink);
     scroll-behavior: smooth;
   }
 
-  h1, h2, h3, .font-display {
+  body {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.55;
+    background-color: var(--bg);
+    color: var(--ink);
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+    font-weight: 600;
     text-wrap: balance;
+  }
+
+  /* Visible accessible keyboard focus ring */
+  :focus-visible {
+    outline: 2px solid var(--green);
+    outline-offset: 2px;
   }
 
   .tabular-nums {
@@ -30,13 +99,18 @@
   }
 }
 
-/* Calm, high-legibility study canvas (Soft Neutral light mode / Deep Navy dark mode) */
-.pond-canvas-bg {
-  background-color: #f3f7fd;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
-.dark .pond-canvas-bg {
-  background-color: #0a192f;
+/* Warm cream study canvas */
+.pond-canvas-bg {
+  background-color: var(--bg);
 }
 
 /* Custom subtle scrollbars */
@@ -50,12 +124,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(136, 146, 176, 0.35);
+  background: rgba(107, 116, 107, 0.28);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 255, 218, 0.45);
+  background: rgba(47, 158, 107, 0.55);
 }
 
 .no-scrollbar {
@@ -67,9 +141,22 @@
   display: none;
 }
 
+/* Lined note paper background */
+.note-lined-paper {
+  background-color: var(--surface);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent,
+    transparent 31px,
+    var(--line) 31px,
+    var(--line) 32px
+  );
+  background-position: 0 8px;
+}
+
 /* docx-preview authentic Word / Docs page wrapper */
 .docx-frogy-stage {
-  color: #0a192f;
+  color: var(--ink);
 }
 
 .docx-frogy-stage .docx-frogy-wrapper {
@@ -83,13 +170,9 @@
 
 .docx-frogy-stage .docx-frogy-wrapper > section.docx-frogy {
   max-width: 100% !important;
-  box-shadow: 0 2px 14px rgba(10, 25, 47, 0.18) !important;
-  border: 1px solid #cbd8eb;
-  border-radius: 10px;
+  box-shadow: var(--shadow-soft) !important;
+  border: 1px solid var(--line);
+  border-radius: 14px;
   margin-bottom: 0 !important;
   overflow: hidden;
-}
-
-.dark .docx-frogy-stage .docx-frogy-wrapper > section.docx-frogy {
-  border-color: #233554;
 }

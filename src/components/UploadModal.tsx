@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { formatFileSize } from '../lib/api';
 import { APP_COPY } from '../lib/i18n';
+import { Button } from './ui';
 
 export function UploadModal() {
   const { uploadModalOpen, setUploadModalOpen, folders, uploadStudyFile, language } = useApp();
@@ -68,28 +69,32 @@ export function UploadModal() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setUploadModalOpen(false)}
-            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
           />
           <motion.div
             initial={{ opacity: 0, scale: 0.96, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 10 }}
             transition={{ duration: 0.18 }}
-            className="relative z-10 w-full max-w-lg rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6 shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="upload-modal-title"
+            className="relative z-10 w-full max-w-lg rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-soft)]"
           >
             <div className="flex items-start justify-between gap-4 mb-5">
               <div>
-                <h2 className="font-display text-xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                <h2
+                  id="upload-modal-title"
+                  className="font-display text-[20px] font-semibold text-[var(--ink)]"
+                >
                   {t.title}
                 </h2>
-                <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1">
-                  {t.subtitle}
-                </p>
+                <p className="text-[14px] text-[var(--muted)] mt-1">{t.subtitle}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setUploadModalOpen(false)}
-                className="p-1.5 rounded-lg text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] cursor-pointer"
+                className="p-2 rounded-xl text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
                 aria-label={t.closeAria}
               >
                 <X className="w-5 h-5" />
@@ -105,10 +110,10 @@ export function UploadModal() {
                 onDragLeave={() => setDragActive(false)}
                 onDrop={handleDrop}
                 onClick={() => inputRef.current?.click()}
-                className={`rounded-2xl border-2 border-dashed p-6 text-center cursor-pointer transition-colors ${
+                className={`rounded-[18px] border-2 border-dashed p-6 text-center cursor-pointer transition-colors ${
                   dragActive
-                    ? 'border-[#FF4081] bg-[#FF4081]/8'
-                    : 'border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda] bg-[#edf4fc] dark:bg-[#0a192f]'
+                    ? 'border-[var(--green)] bg-[var(--green-light)]/60'
+                    : 'border-[var(--line)] hover:border-[var(--green)] bg-[var(--soft)]/60'
                 }`}
               >
                 <input
@@ -123,34 +128,32 @@ export function UploadModal() {
 
                 {selectedFile ? (
                   <div className="flex items-center justify-center gap-3 text-left">
-                    <div className="w-10 h-10 rounded-xl bg-[#0ea5e9]/15 dark:bg-[#64ffda]/15 text-[#0369a1] dark:text-[#64ffda] flex items-center justify-center shrink-0">
+                    <div className="w-11 h-11 rounded-[14px] bg-[var(--blue-light)] text-[var(--blue)] flex items-center justify-center shrink-0">
                       <FileText className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] truncate max-w-[280px]">
+                      <p className="text-[14px] font-semibold text-[var(--ink)] truncate max-w-[260px]">
                         {selectedFile.name}
                       </p>
-                      <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1] font-mono tabular-nums">
+                      <p className="text-[13px] text-[var(--muted)] tabular-nums">
                         {formatFileSize(selectedFile.size)} · {t.clickToChange}
                       </p>
                     </div>
-                    <Check className="w-5 h-5 text-[#10b981] dark:text-[#64ffda] shrink-0" />
+                    <Check className="w-5 h-5 text-[var(--green)] shrink-0" />
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    <UploadCloud className="w-8 h-8 mx-auto text-[#0284c7] dark:text-[#64ffda]" />
-                    <p className="text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff]">
-                      {t.dropPrompt}
-                    </p>
-                    <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1]">
-                      {t.formats}
-                    </p>
+                    <div className="w-12 h-12 mx-auto rounded-[14px] bg-[var(--blue-light)] text-[var(--blue)] flex items-center justify-center">
+                      <UploadCloud className="w-6 h-6" />
+                    </div>
+                    <p className="text-[15px] font-semibold text-[var(--ink)]">{t.dropPrompt}</p>
+                    <p className="text-[13px] text-[var(--muted)]">{t.formats}</p>
                   </div>
                 )}
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
+                <label className="block text-[13px] font-medium text-[var(--muted)] mb-1.5">
                   {t.titleLabel}
                 </label>
                 <input
@@ -158,18 +161,18 @@ export function UploadModal() {
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder={t.titlePlaceholder}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/50 text-[15px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--green)]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#324a6d] dark:text-[#a8b2d1] mb-1.5">
+                <label className="block text-[13px] font-medium text-[var(--muted)] mb-1.5">
                   {t.folderLabel}
                 </label>
                 <select
                   value={folderId}
                   onChange={(e) => setFolderId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#edf4fc] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/50 text-[15px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
                 >
                   <option value="">{t.noFolder}</option>
                   {folders.map((folder) => (
@@ -181,24 +184,21 @@ export function UploadModal() {
               </div>
 
               {error && (
-                <p className="text-xs text-[#DC2626] dark:text-[#F87171] font-medium">{error}</p>
+                <p className="text-[13px] text-[#DC2626] font-medium">{error}</p>
               )}
 
               <div className="flex items-center justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setUploadModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl text-sm font-medium text-[#324a6d] dark:text-[#a8b2d1] hover:bg-[#edf4fc] dark:hover:bg-[#1d3456] transition-colors cursor-pointer"
-                >
+                <Button variant="ghost" size="md" onClick={() => setUploadModalOpen(false)}>
                   {t.cancel}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="submit"
+                  variant="primary"
+                  size="lg"
                   disabled={uploading || !selectedFile}
-                  className="px-5 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
                 >
                   {uploading ? t.uploading : t.saveToDrive}
-                </button>
+                </Button>
               </div>
             </form>
           </motion.div>

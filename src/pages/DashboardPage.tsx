@@ -1,79 +1,115 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import React, { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
-  Flame,
-  Coins,
-  CheckCircle2,
-  Circle,
-  Clock,
   ArrowRight,
-  UploadCloud,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  FileImage,
+  FileText,
+  Flame,
+  Lightbulb,
   Play,
-  Pause,
-  RotateCcw,
-  Timer,
-  Cloud,
-  Compass,
-  Shield,
-  GraduationCap,
-  HelpCircle,
+  Presentation,
   Sparkles,
+  Target,
+  UploadCloud,
 } from 'lucide-react';
-import { motion } from 'motion/react';
 import { formatRelativeDate } from '../lib/api';
-import { APP_COPY, AppLanguage } from '../lib/i18n';
 import { useApp } from '../context/AppContext';
-import { FrogyMood, StudyFile } from '../types';
+import { StudyFile } from '../types';
 import { FrogyMascot } from '../components/FrogyMascot';
 import { OnboardingTour } from '../components/OnboardingTour';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  PageHeader,
+  ProgressBar,
+} from '../components/ui';
 
-function getTypeAccent(fileType: string) {
+function getGreeting(name: string, language: 'id' | 'en'): string {
+  const hour = new Date().getHours();
+  const firstName = name.split(' ')[0] || (language === 'en' ? 'Friend' : 'Teman');
+  if (language === 'en') {
+    if (hour < 12) return `Good morning, ${firstName} 👋`;
+    if (hour < 18) return `Good afternoon, ${firstName} 👋`;
+    return `Good evening, ${firstName} 👋`;
+  }
+  if (hour < 11) return `Selamat pagi, ${firstName} 👋`;
+  if (hour < 15) return `Selamat siang, ${firstName} 👋`;
+  if (hour < 19) return `Selamat sore, ${firstName} 👋`;
+  return `Selamat malam, ${firstName} 👋`;
+}
+
+function getFileIconMeta(fileType: string) {
   switch (fileType) {
     case 'PDF':
-      return 'bg-[#FF4081]/12 text-[#D81B60] dark:bg-[#FF4081]/20 dark:text-[#FF8AB3]';
-    case 'MD':
-    case 'TXT':
-      return 'bg-[#0284c7]/12 text-[#0369a1] dark:bg-[#38bdf8]/18 dark:text-[#7dd3fc]';
-    case 'DOCX':
-      return 'bg-[#4F66D0]/12 text-[#3B4FA8] dark:bg-[#60a5fa]/18 dark:text-[#93c5fd]';
+      return {
+        icon: FileText,
+        boxClass: 'bg-[var(--pink-light)] text-[#A82D57] dark:text-[#FF95B8]',
+      };
     case 'PPTX':
-      return 'bg-[#d97706]/14 text-[#b45309] dark:bg-[#fbbf24]/18 dark:text-[#fcd34d]';
+      return {
+        icon: Presentation,
+        boxClass: 'bg-[var(--yellow-light)] text-[#8A580F] dark:text-[#F6C873]',
+      };
+    case 'IMAGE':
+      return {
+        icon: FileImage,
+        boxClass: 'bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#7CE0B0]',
+      };
     default:
-      return 'bg-[#7C5CBF]/12 text-[#5F419B] dark:bg-[#a78bfa]/18 dark:text-[#ddd6fe]';
+      return {
+        icon: BookOpen,
+        boxClass: 'bg-[var(--blue-light)] text-[#254F9F] dark:text-[#9BC0FF]',
+      };
   }
 }
 
-function StatusLabel({ status, language }: { status: StudyFile['status']; language: AppLanguage }) {
-  const t = APP_COPY[language].dashboard;
+function getStatusBadge(status: StudyFile['status'], language: 'id' | 'en') {
   if (status === 'COMPLETED') {
     return (
-      <span className="inline-flex items-center gap-1 font-medium text-[#0f766e] dark:text-[#64ffda]">
-        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-        <span>{t.statusCompleted}</span>
-      </span>
+      <Badge variant="green">
+        <CheckCircle2 className="w-3.5 h-3.5" />
+        <span>{language === 'en' ? 'Completed' : 'Selesai'}</span>
+      </Badge>
     );
   }
   if (status === 'IN_PROGRESS') {
     return (
-      <span className="inline-flex items-center gap-1 font-medium text-[#b45309] dark:text-[#fbbf24]">
-        <Clock className="w-3.5 h-3.5 shrink-0" />
-        <span>{t.statusInProgress}</span>
-      </span>
+      <Badge variant="yellow">
+        <Clock className="w-3.5 h-3.5" />
+        <span>{language === 'en' ? 'Reading' : 'Sedang dibaca'}</span>
+      </Badge>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 font-medium text-[#4a6285] dark:text-[#a8b2d1]">
-      <Circle className="w-3.5 h-3.5 shrink-0" />
-      <span>{t.statusUnread}</span>
-    </span>
+    <Badge variant="neutral">
+      <span>{language === 'en' ? 'Unread' : 'Belum dibaca'}</span>
+    </Badge>
   );
 }
+
+const FROGY_TIPS_ID = [
+  'Baca 15 menit dulu tanpa target berat — yang penting mulai membuka materinya.',
+  'Tulis rangkuman singkat pakai bahasamu sendiri di sebelah kanan materi agar 2x lebih cepat ingat.',
+  'Gunakan Ruang Fokus dan pilih suasana Hujan atau Kafe kalau sedang susah konsentrasi.',
+  'Uji ingatanmu setelah membaca lewat Kartu Hafalan atau Kuis 5 Soal di menu Latihan.',
+];
+
+const FROGY_TIPS_EN = [
+  'Read for just 15 minutes without pressure — getting started is the hardest step.',
+  'Summarize key ideas in your own words in the notes panel so you remember twice as much.',
+  'Try Focus Room with Gentle Rain or Café ambiance whenever distractions creep in.',
+  'Check what you learned right away using Flashcards or a quick 5-question quiz in Practice.',
+];
 
 export function DashboardPage() {
   const {
     user,
     quests,
-    folders,
     files,
     loadingUser,
     isFirebaseMode,
@@ -81,547 +117,460 @@ export function DashboardPage() {
     setAuthModalOpen,
     setUploadModalOpen,
     setMissionDrawerOpen,
-    showToast,
-    toggleFileComplete,
-    triggerMission,
-    logFocusMinutes,
   } = useApp();
 
-  const t = APP_COPY[language].dashboard;
-
-  const [completingId, setCompletingId] = useState<string | null>(null);
-  const [tipIndex, setTipIndex] = useState<number | null>(null);
-  const [selectedFolderId, setSelectedFolderId] = useState<string>('ALL');
-  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const [tipIndex, setTipIndex] = useState(0);
 
-  // Focus Timer state (5 / 15 / 25 min)
-  const [presetMinutes, setPresetMinutes] = useState(25);
-  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [claimingFocus, setClaimingFocus] = useState(false);
-
-  useEffect(() => {
-    if (searchParams.get('focus') === '1') {
-      setTimerRunning(true);
-    }
-  }, [searchParams]);
-
-  useEffect(() => {
-    if (!timerRunning) return;
-    const id = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setTimerRunning(false);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [timerRunning]);
-
-  const defaultFocusSubject = useMemo(() => {
-    const firstActive = files.find((f) => f.status !== 'COMPLETED') || files[0];
-    return firstActive?.folderName || t.noFolder;
-  }, [files, t.noFolder]);
-
-  useEffect(() => {
-    if (timerRunning && secondsLeft === 0) {
-      setTimerRunning(false);
-      void logFocusMinutes(presetMinutes, defaultFocusSubject);
-    }
-  }, [timerRunning, secondsLeft, presetMinutes, defaultFocusSubject, logFocusMinutes]);
-
-  const handleSelectPreset = (mins: number) => {
-    setTimerRunning(false);
-    setPresetMinutes(mins);
-    setSecondsLeft(mins * 60);
-  };
-
-  const handleCompleteFocusSprint = async () => {
-    setClaimingFocus(true);
-    try {
-      await logFocusMinutes(presetMinutes, defaultFocusSubject);
-      await triggerMission('focus_sprint');
-      setTimerRunning(false);
-      setSecondsLeft(presetMinutes * 60);
-    } catch (err: any) {
-      showToast(t.focusClaimedTitle, err.message, 'sage');
-    } finally {
-      setClaimingFocus(false);
-    }
-  };
-
-  const handleMarkCompleted = async (file: StudyFile) => {
-    if (file.status === 'COMPLETED' || completingId) return;
-    setCompletingId(file.id);
-    try {
-      await toggleFileComplete(file);
-    } catch (err: any) {
-      showToast(t.statusErrTitle, err.message, 'error');
-    } finally {
-      setCompletingId(null);
-    }
-  };
+  const tips = language === 'en' ? FROGY_TIPS_EN : FROGY_TIPS_ID;
 
   const derived = useMemo(() => {
     const mainGoalQuest = quests.find((q) => q.questKey === 'complete_file');
     const targetToday = mainGoalQuest?.targetCount ?? 2;
     const completedToday = mainGoalQuest?.currentCount ?? 0;
-    const goalPercent = Math.min(100, Math.round((completedToday / targetToday) * 100));
+    const remainingMissions = quests.filter((q) => !q.isCompleted).length;
 
-    const nextStudyFile = files.find((f) => f.status !== 'COMPLETED') || files[0] || null;
-    const todayStr = new Date().toISOString().slice(0, 10);
-
-    let frogyMood: FrogyMood = 'happy';
-    let frogyMessage: string = t.frogyMsgDefault;
-    if (goalPercent >= 100) {
-      frogyMood = 'celebrating';
-      frogyMessage = t.frogyMsgDone;
-    } else if (user && user.lastActiveDate !== todayStr && user.streakCount > 0) {
-      frogyMood = 'reminder';
-      frogyMessage = t.frogyMsgStreak(user.streakCount);
-    } else if (nextStudyFile && nextStudyFile.status === 'IN_PROGRESS') {
-      frogyMood = 'studying';
-      frogyMessage = t.frogyMsgInProgress(nextStudyFile.title);
-    }
-
-    const questsDoneCount = quests.filter((q) => q.isCompleted).length;
+    const lastMaterial =
+      files.find((f) => f.status === 'IN_PROGRESS') ||
+      files.find((f) => f.status !== 'COMPLETED') ||
+      files[0] ||
+      null;
 
     return {
-      dailyGoal: { completedToday, targetToday, percent: goalPercent },
-      nextStudyFile,
-      frogyMood,
-      frogyMessage,
-      questsDoneCount,
+      targetToday,
+      completedToday,
+      remainingMissions,
+      lastMaterial,
     };
-  }, [quests, files, user, t]);
-
-  const visibleFiles = useMemo(() => {
-    const filtered =
-      selectedFolderId === 'ALL'
-        ? files
-        : files.filter((f) => f.folderId === selectedFolderId);
-    return filtered.slice(0, 6);
-  }, [files, selectedFolderId]);
+  }, [quests, files]);
 
   if (loadingUser || !user) {
     return (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 animate-pulse">
-        <div className="lg:col-span-8 h-72 rounded-3xl bg-[#d6e4f7] dark:bg-[#172a45]" />
-        <div className="lg:col-span-4 h-72 rounded-3xl bg-[#d6e4f7] dark:bg-[#172a45]" />
-        <div className="lg:col-span-12 h-56 rounded-3xl bg-[#d6e4f7] dark:bg-[#172a45]" />
+      <div className="space-y-6 animate-pulse">
+        <div className="h-14 w-2/3 rounded-[16px] bg-[var(--soft)]" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8 space-y-5">
+            <div className="h-56 rounded-[20px] bg-[var(--soft)]" />
+            <div className="grid grid-cols-3 gap-4">
+              <div className="h-28 rounded-[20px] bg-[var(--soft)]" />
+              <div className="h-28 rounded-[20px] bg-[var(--soft)]" />
+              <div className="h-28 rounded-[20px] bg-[var(--soft)]" />
+            </div>
+          </div>
+          <div className="lg:col-span-4 space-y-5">
+            <div className="h-48 rounded-[20px] bg-[var(--soft)]" />
+            <div className="h-36 rounded-[20px] bg-[var(--soft)]" />
+          </div>
+        </div>
       </div>
     );
   }
 
-  const { dailyGoal, nextStudyFile, frogyMood, frogyMessage, questsDoneCount } = derived;
-  const focusQuestDone = quests.find((q) => q.questKey === 'focus_sprint')?.isCompleted;
-  const minsDisplay = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
-  const secsDisplay = String(secondsLeft % 60).padStart(2, '0');
+  const { targetToday, completedToday, remainingMissions, lastMaterial } = derived;
+  const recentMaterials = files.slice(0, 4);
 
-  const handlePrimaryStartStudy = () => {
-    if (nextStudyFile) {
-      navigate(`/viewer/${nextStudyFile.id}`);
-    } else {
-      setUploadModalOpen(true);
-    }
+  const getMaterialProgress = (file: StudyFile) => {
+    if (file.status === 'COMPLETED') return 100;
+    if (file.status === 'IN_PROGRESS') return 45;
+    return 10;
   };
+
+  const getMaterialPageSubtitle = (file: StudyFile) => {
+    const subject = file.folderName || (language === 'en' ? 'General' : 'Umum');
+    const totalPages =
+      file.contentText && file.contentText.trim().length > 0
+        ? Math.max(1, Math.ceil(file.contentText.trim().length / 1800))
+        : null;
+    if (totalPages && totalPages > 1) {
+      const currentPage =
+        file.status === 'COMPLETED'
+          ? totalPages
+          : file.status === 'IN_PROGRESS'
+            ? Math.max(1, Math.round(totalPages * 0.45))
+            : 1;
+      return language === 'en'
+        ? `${subject} · page ${currentPage} of ${totalPages}`
+        : `${subject} · halaman ${currentPage} dari ${totalPages}`;
+    }
+    const statusText =
+      file.status === 'COMPLETED'
+        ? language === 'en'
+          ? 'Completed'
+          : 'Sudah selesai'
+        : file.status === 'IN_PROGRESS'
+          ? language === 'en'
+            ? 'In progress'
+            : 'Sedang dibaca'
+          : language === 'en'
+            ? 'Ready to read'
+            : 'Siap dibaca';
+    return `${subject} · ${statusText}`;
+  };
+
+  const subtitleText =
+    completedToday >= targetToday
+      ? language === 'en'
+        ? 'Today’s study target is complete!'
+        : 'Target belajar hari ini sudah selesai!'
+      : language === 'en'
+        ? 'Ready for a calm study session today?'
+        : 'Siap lanjutkan belajar hari ini dengan tenang?';
 
   return (
     <div className="space-y-6">
       <OnboardingTour />
 
-      {/* Subtle single-line Cloud Save Prompt when unauthenticated */}
-      {!isFirebaseMode && (
-        <div className="rounded-2xl border border-[#b9cde8] dark:border-[#233554] bg-white dark:bg-[#172a45] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#0a192f] dark:text-[#e6f1ff]">
-            <Cloud className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda] shrink-0" />
-            <span>{t.firebaseBanner}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setAuthModalOpen(true)}
-            className="px-3.5 py-1.5 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] hover:opacity-90 text-xs font-semibold whitespace-nowrap self-start sm:self-center cursor-pointer"
+      {/* Top Greeting Header */}
+      <PageHeader
+        title={getGreeting(user.name, language)}
+        subtitle={subtitleText}
+        action={
+          <Button
+            variant="primary"
+            size="md"
+            onClick={() => setUploadModalOpen(true)}
+            leftIcon={<UploadCloud className="w-4 h-4" />}
           >
-            {t.connectGoogleBtn}
-          </button>
+            {language === 'en' ? 'Upload Material' : 'Unggah Materi'}
+          </Button>
+        }
+      />
+
+      {/* Transparent Demo Mode Notice when not signed in */}
+      {!isFirebaseMode && (
+        <div className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 text-[14px] text-[var(--ink)]">
+            <Badge variant="yellow">
+              {language === 'en' ? 'Demo Mode' : 'Mode Demo'}
+            </Badge>
+            <span className="text-[var(--muted)]">
+              {language === 'en'
+                ? 'Sample materials are shown for preview. Sign in with Google to save your own files.'
+                : 'Ini adalah contoh materi demo. Masuk dengan Google agar materi dan catatanmu tersimpan aman.'}
+            </span>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setAuthModalOpen(true)}
+            className="self-start sm:self-center shrink-0"
+          >
+            {language === 'en' ? 'Sign in with Google' : 'Masuk dengan Google'}
+          </Button>
         </div>
       )}
 
-      {/* SECTION 1: Hero & Quick Focus Timer */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* Dominant Action Hero (8 Cols) */}
-        <section className="lg:col-span-8 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6 sm:p-8 flex flex-col justify-between gap-6">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-6">
-            <div className="shrink-0 self-start sm:self-center">
-              <FrogyMascot
-                mood={timerRunning ? 'studying' : frogyMood}
-                equippedMascot={user.equippedMascot}
-                equippedHat={user.equippedHat}
-                equippedGlasses={user.equippedGlasses}
-                equippedBackground={user.equippedBackground}
-                size="lg"
-                interactive
-                onClick={() =>
-                  setTipIndex((prev) => (prev === null ? 0 : (prev + 1) % t.tips.length))
-                }
-              />
-            </div>
+      {/* Main 2-Column Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Main Column */}
+        <div className="lg:col-span-8 space-y-6 min-w-0">
+          {/* 1. Hero Card: LANJUTKAN BELAJAR or Friendly Empty State */}
+          {lastMaterial ? (
+            <Card tone="green" padding="lg">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-5 sm:gap-6">
+                <div className="shrink-0 self-start sm:self-center">
+                  <FrogyMascot
+                    mood={completedToday >= targetToday ? 'celebrating' : 'studying'}
+                    equippedMascot={user.equippedMascot}
+                    equippedHat={user.equippedHat}
+                    equippedGlasses={user.equippedGlasses}
+                    equippedBackground={user.equippedBackground}
+                    size="md"
+                  />
+                </div>
 
-            <div className="flex-1 min-w-0">
-              <p className="text-xs font-semibold text-[#0f766e] dark:text-[#64ffda]">
-                {t.heroEyebrow(user.name.split(' ')[0], user.level)}
-              </p>
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[12px] font-semibold uppercase tracking-wider text-[var(--green-dark)] dark:text-[#7CE0B0]">
+                      {language === 'en' ? 'CONTINUE STUDYING' : 'LANJUTKAN BELAJAR'}
+                    </span>
+                    {!isFirebaseMode && (
+                      <Badge variant="neutral">
+                        {language === 'en' ? 'Demo' : 'Contoh'}
+                      </Badge>
+                    )}
+                  </div>
 
-              <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[#0a192f] dark:text-[#e6f1ff] mt-1.5 leading-tight">
-                {timerRunning
-                  ? t.heroFocusActive
-                  : frogyMood === 'celebrating'
-                    ? t.heroAllDone
-                    : t.heroContinue}
-              </h1>
+                  <h2 className="mt-1.5 font-display text-[20px] sm:text-[23px] font-semibold text-[var(--ink)] leading-snug line-clamp-2">
+                    {lastMaterial.title}
+                  </h2>
 
-              <p className="text-sm sm:text-base text-[#324a6d] dark:text-[#a8b2d1] mt-2 leading-relaxed max-w-xl">
-                {tipIndex !== null ? t.tips[tipIndex] : frogyMessage}
-              </p>
+                  <p className="mt-1 text-[14px] text-[var(--muted)]">
+                    {getMaterialPageSubtitle(lastMaterial)}
+                  </p>
 
-              {/* Single Dominant CTA + Calm Subordinate Actions */}
-              <div className="mt-6 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handlePrimaryStartStudy}
-                  className="inline-flex items-center justify-center gap-2.5 min-h-[50px] px-7 py-3 rounded-2xl bg-[#FF4081] hover:bg-[#E73370] text-white text-base font-bold transition-colors whitespace-nowrap shrink-0 shadow-sm cursor-pointer"
-                >
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>{t.startStudyCta}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                  <ProgressBar
+                    value={getMaterialProgress(lastMaterial)}
+                    height="md"
+                    ariaLabel={lastMaterial.title}
+                    className="mt-4 bg-[var(--surface)]/80"
+                  />
 
-                {nextStudyFile && (
-                  <button
-                    type="button"
-                    onClick={() => setUploadModalOpen(true)}
-                    className="inline-flex items-center justify-center gap-2 min-h-[46px] px-4 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#0a192f] text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <UploadCloud className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda]" />
-                    <span>{t.uploadMaterial}</span>
-                  </button>
-                )}
+                  <div className="mt-5 flex flex-wrap items-center gap-3">
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      onClick={() => navigate(`/viewer/${lastMaterial.id}`)}
+                      leftIcon={<Play className="w-4 h-4 fill-current" />}
+                    >
+                      {language === 'en' ? 'Continue Reading' : 'Lanjut Baca'}
+                    </Button>
 
-                <Link
-                  to="/lobby"
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-2 text-sm font-semibold text-[#0284c7] dark:text-[#38bdf8] hover:underline whitespace-nowrap shrink-0"
-                >
-                  <Compass className="w-4 h-4 shrink-0" />
-                  <span>{t.focusTown}</span>
-                </Link>
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      onClick={() => navigate('/drive')}
+                    >
+                      {language === 'en' ? 'Choose another material' : 'Pilih materi lain'}
+                    </Button>
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
-
-          {/* Quiet Unboxed Progress & Metrics Strip */}
-          <div className="pt-5 border-t border-[#e2ecfa] dark:border-[#233554] space-y-3.5">
-            <div>
-              <div className="flex items-center justify-between gap-2 text-xs sm:text-sm mb-1.5">
-                <span className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">
-                  {t.dailyGoal}
-                </span>
-                <span className="font-mono text-xs tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
-                  {t.dailyGoalProgress(dailyGoal.completedToday, dailyGoal.targetToday, dailyGoal.percent)}
-                </span>
-              </div>
-              <div className="h-2 w-full rounded-full bg-[#e6effb] dark:bg-[#0a192f] overflow-hidden">
-                <motion.div
-                  initial={{ width: 0 }}
-                  animate={{ width: `${dailyGoal.percent}%` }}
-                  transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-                  className="h-full rounded-full bg-gradient-to-r from-[#0f766e] via-[#38bdf8] to-[#FF4081]"
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#324a6d] dark:text-[#a8b2d1]">
-              <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                <Flame className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
-                <strong className="text-[#0a192f] dark:text-[#e6f1ff]">
-                  {user.streakCount} {t.daysUnit}
-                </strong>
-                <span>{t.streakLabel}</span>
-              </span>
-
-              {(user.streakFreezes ?? 0) > 0 && (
-                <span className="inline-flex items-center gap-1 text-[#0284c7] dark:text-[#38bdf8] font-medium">
-                  <Shield className="w-3.5 h-3.5" />
-                  <span>{t.streakFreezeReady(user.streakFreezes ?? 0)}</span>
-                </span>
-              )}
-
-              <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                <Sparkles className="w-3.5 h-3.5 text-[#7C5CBF] dark:text-[#c4b5fd]" />
-                <strong className="text-[#0a192f] dark:text-[#e6f1ff]">
-                  {t.levelXp(user.level, user.xp)}
-                </strong>
-              </span>
-
-              <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                <Coins className="w-3.5 h-3.5 text-[#b45309] dark:text-[#fbbf24]" />
-                <strong className="text-[#0a192f] dark:text-[#e6f1ff]">{user.coins}</strong>
-                <span>{t.coinsLabel}</span>
-              </span>
-            </div>
-          </div>
-        </section>
-
-        {/* Right Column: Pure Distraction-Free Focus Timer (4 Cols) */}
-        <section className="lg:col-span-4 rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6 flex flex-col justify-between gap-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0284c7] dark:text-[#38bdf8]">
-              <Timer className="w-4 h-4" />
-              <span>{t.focusTimer}</span>
-            </span>
-
-            <div className="inline-flex items-center gap-1">
-              {[5, 15, 25].map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => handleSelectPreset(m)}
-                  className={`px-2.5 py-1 rounded-lg font-mono text-xs font-semibold transition-colors cursor-pointer ${
-                    presetMinutes === m
-                      ? 'bg-[#0284c7] dark:bg-[#64ffda] text-white dark:text-[#0a192f]'
-                      : 'text-[#4a6285] dark:text-[#a8b2d1] hover:bg-[#e6f1ff] dark:hover:bg-[#0a192f]'
-                  }`}
+            </Card>
+          ) : (
+            <EmptyState
+              equippedMascot={user.equippedMascot}
+              equippedHat={user.equippedHat}
+              equippedGlasses={user.equippedGlasses}
+              equippedBackground={user.equippedBackground}
+              title={
+                language === 'en'
+                  ? 'No materials yet. Let’s upload your first one!'
+                  : 'Belum ada materi. Yuk unggah yang pertama!'
+              }
+              description={
+                language === 'en'
+                  ? 'Upload a PDF, PowerPoint slide, or photo of your notes to read and take notes side by side.'
+                  : 'Unggah PDF, slide PowerPoint, atau foto catatanmu untuk langsung dibaca dan dirangkum.'
+              }
+              action={
+                <Button
+                  variant="primary"
+                  size="lg"
+                  onClick={() => setUploadModalOpen(true)}
+                  leftIcon={<UploadCloud className="w-5 h-5" />}
                 >
-                  {m}m
-                </button>
-              ))}
-            </div>
-          </div>
+                  {language === 'en' ? 'Upload First Material' : 'Unggah Materi Pertama'}
+                </Button>
+              }
+            />
+          )}
 
-          <div className="py-5 px-4 rounded-2xl bg-[#f3f7fd] dark:bg-[#0a192f] flex flex-col items-center justify-center gap-4">
-            <span className="font-mono text-5xl font-bold tabular-nums tracking-tight text-[#0a192f] dark:text-[#e6f1ff]">
-              {minsDisplay}:{secsDisplay}
-            </span>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setTimerRunning((r) => !r)}
-                className="inline-flex items-center gap-2 min-h-[42px] px-5 py-2 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs font-bold transition-colors cursor-pointer"
-                aria-label={timerRunning ? t.pauseTimer : t.startTimer}
-              >
-                {timerRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                <span>{timerRunning ? t.pauseTimer : t.startTimer}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSelectPreset(presetMinutes)}
-                className="p-2.5 min-h-[42px] rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors cursor-pointer"
-                aria-label={t.resetTimer}
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={claimingFocus || focusQuestDone}
-            onClick={handleCompleteFocusSprint}
-            className={`w-full min-h-[42px] py-2.5 px-3 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-              focusQuestDone
-                ? 'bg-[#e6f7f2] dark:bg-[#0a192f] text-[#0f766e] dark:text-[#64ffda] cursor-default'
-                : 'bg-[#FF4081]/12 hover:bg-[#FF4081] text-[#D81B60] hover:text-white dark:text-[#FF8AB3]'
-            }`}
-          >
-            {focusQuestDone
-              ? t.focusDone
-              : claimingFocus
-                ? t.claimingReward
-                : t.finishFocusSession}
-          </button>
-        </section>
-      </div>
-
-      {/* SECTION 2: Clean Study Materials List with Simple Folder Filter */}
-      <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-7">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="font-display text-lg sm:text-xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              {t.recentMaterials}
-            </h2>
-
-            {folders.length > 0 && (
-              <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
-                <button
-                  type="button"
-                  onClick={() => setSelectedFolderId('ALL')}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                    selectedFolderId === 'ALL'
-                      ? 'bg-[#e6f1ff] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#64ffda]'
-                      : 'text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
-                  }`}
-                >
-                  {t.allFoldersFilter}
-                </button>
-                {folders.slice(0, 5).map((folder) => (
-                  <button
-                    key={folder.id}
-                    type="button"
-                    onClick={() => setSelectedFolderId(folder.id)}
-                    className={`px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                      selectedFolderId === folder.id
-                        ? 'bg-[#e6f1ff] dark:bg-[#0a192f] text-[#0a192f] dark:text-[#64ffda]'
-                        : 'text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
-                    }`}
-                  >
-                    {folder.name}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <Link
-            to="/drive"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-[#0f766e] dark:text-[#64ffda] hover:underline whitespace-nowrap shrink-0"
-          >
-            <span>{t.allFiles(files.length)}</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-
-        {visibleFiles.length === 0 ? (
-          <div className="py-12 text-center space-y-2.5">
-            <p className="text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff]">{t.noFiles}</p>
-            <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] max-w-md mx-auto">
-              {t.noFilesHint}
-            </p>
+          {/* 2. Three Action Tiles (3 compact icon+label columns on mobile, rich tiles on sm+) */}
+          <div className="grid grid-cols-3 gap-3 sm:gap-4">
             <button
               type="button"
               onClick={() => setUploadModalOpen(true)}
-              className="mt-2 inline-flex items-center gap-2 min-h-[42px] px-5 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#E73370] text-white text-xs font-bold cursor-pointer"
+              className="group text-center sm:text-left rounded-[20px] border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)]/45 p-3.5 sm:p-5 transition-all duration-150 shadow-[var(--shadow-card)] cursor-pointer flex flex-col items-center sm:items-start gap-2.5"
             >
-              <UploadCloud className="w-4 h-4" />
-              <span>{t.uploadFirst}</span>
+              <div className="w-11 h-11 rounded-[14px] bg-[var(--blue-light)] text-[var(--blue)] flex items-center justify-center shrink-0">
+                <UploadCloud className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-display text-[14px] sm:text-[17px] font-semibold text-[var(--ink)] leading-snug">
+                  <span className="sm:hidden">{language === 'en' ? 'Upload' : 'Unggah'}</span>
+                  <span className="hidden sm:inline">
+                    {language === 'en' ? 'Upload material' : 'Unggah materi'}
+                  </span>
+                </p>
+                <p className="hidden sm:block mt-1 text-[13px] text-[var(--muted)] leading-snug">
+                  {language === 'en' ? 'PDF, slides, or notes' : 'PDF, slide, atau foto catatan'}
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate('/lobby')}
+              className="group text-center sm:text-left rounded-[20px] border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)]/45 p-3.5 sm:p-5 transition-all duration-150 shadow-[var(--shadow-card)] cursor-pointer flex flex-col items-center sm:items-start gap-2.5"
+            >
+              <div className="w-11 h-11 rounded-[14px] bg-[var(--green-light)] text-[var(--green)] flex items-center justify-center shrink-0">
+                <Clock className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-display text-[14px] sm:text-[17px] font-semibold text-[var(--ink)] leading-snug">
+                  <span className="sm:hidden">{language === 'en' ? 'Focus' : 'Fokus'}</span>
+                  <span className="hidden sm:inline">
+                    {language === 'en' ? 'Start focus' : 'Mulai fokus'}
+                  </span>
+                </p>
+                <p className="hidden sm:block mt-1 text-[13px] text-[var(--muted)] leading-snug">
+                  {language === 'en'
+                    ? 'Timer & calm background music'
+                    : 'Timer belajar + suasana nyaman'}
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate('/arena')}
+              className="group text-center sm:text-left rounded-[20px] border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)]/45 p-3.5 sm:p-5 transition-all duration-150 shadow-[var(--shadow-card)] cursor-pointer flex flex-col items-center sm:items-start gap-2.5"
+            >
+              <div className="w-11 h-11 rounded-[14px] bg-[var(--yellow-light)] text-[var(--yellow)] flex items-center justify-center shrink-0">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-display text-[14px] sm:text-[17px] font-semibold text-[var(--ink)] leading-snug">
+                  <span className="sm:hidden">{language === 'en' ? 'Practice' : 'Latihan'}</span>
+                  <span className="hidden sm:inline">
+                    {language === 'en' ? 'Practice quiz' : 'Latihan kuis'}
+                  </span>
+                </p>
+                <p className="hidden sm:block mt-1 text-[13px] text-[var(--muted)] leading-snug">
+                  {language === 'en'
+                    ? 'Flashcards & quick quizzes'
+                    : 'Kartu hafalan & kuis singkat'}
+                </p>
+              </div>
             </button>
           </div>
-        ) : (
-          <div className="divide-y divide-[#e2ecfa] dark:divide-[#233554]">
-            {visibleFiles.map((file) => (
-              <div
-                key={file.id}
-                className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+
+          {/* 3. Recent Materials Card (max 4 items) */}
+          <Card padding="md">
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <h2 className="font-display text-[18px] sm:text-[20px] font-semibold text-[var(--ink)]">
+                {language === 'en' ? 'Recent materials' : 'Materi terakhir'}
+              </h2>
+              <Link
+                to="/drive"
+                className="inline-flex items-center gap-1 text-[14px] font-semibold text-[var(--green-dark)] dark:text-[#7CE0B0] hover:underline whitespace-nowrap"
               >
-                <div className="flex items-start gap-3.5 min-w-0">
-                  <div
-                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 font-mono text-[11px] font-bold ${getTypeAccent(
-                      file.fileType
-                    )}`}
-                  >
-                    {file.fileType.slice(0, 4)}
-                  </div>
+                <span>{language === 'en' ? 'View all →' : 'Lihat semua →'}</span>
+              </Link>
+            </div>
 
-                  <div className="min-w-0">
-                    <Link
-                      to={`/viewer/${file.id}`}
-                      className="text-sm sm:text-base font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:text-[#FF4081] dark:hover:text-[#64ffda] transition-colors block truncate"
-                    >
-                      {file.title}
-                    </Link>
-
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#4a6285] dark:text-[#a8b2d1]">
-                      <span>{file.folderName || t.noFolder}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{formatRelativeDate(file.updatedAt, language)}</span>
-                      <span aria-hidden="true">·</span>
-                      <StatusLabel status={file.status} language={language} />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-                  <Link
-                    to={`/viewer/${file.id}`}
-                    className="flex-1 sm:flex-initial inline-flex items-center justify-center min-h-[38px] px-4 py-1.5 rounded-xl bg-[#f3f7fd] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#2e4a72] text-xs font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] transition-colors whitespace-nowrap"
-                  >
-                    {t.openBtn}
-                  </Link>
-
-                  {file.status !== 'COMPLETED' && (
-                    <button
-                      type="button"
-                      disabled={completingId === file.id}
-                      onClick={() => handleMarkCompleted(file)}
-                      className="flex-1 sm:flex-initial inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#FF4081]/35 bg-[#FF4081]/10 hover:bg-[#FF4081] disabled:opacity-60 text-[#D81B60] dark:text-[#FF8AB3] hover:text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
-                    >
-                      {completingId === file.id ? '...' : t.completeBtn}
-                    </button>
-                  )}
-                </div>
+            {recentMaterials.length === 0 ? (
+              <div className="py-6 text-center">
+                <p className="text-[14px] text-[var(--muted)]">
+                  {language === 'en'
+                    ? 'Your uploaded files will appear here.'
+                    : 'Materi yang kamu unggah akan muncul di sini.'}
+                </p>
               </div>
-            ))}
-          </div>
-        )}
-      </section>
+            ) : (
+              <div className="divide-y divide-[var(--line)]">
+                {recentMaterials.map((file) => {
+                  const iconMeta = getFileIconMeta(file.fileType);
+                  const TypeIcon = iconMeta.icon;
+                  return (
+                    <Link
+                      key={file.id}
+                      to={`/viewer/${file.id}`}
+                      className="py-3.5 first:pt-1 last:pb-1 flex items-center justify-between gap-3 group"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                        <div
+                          className={`w-10 h-10 rounded-[12px] flex items-center justify-center shrink-0 ${iconMeta.boxClass}`}
+                        >
+                          <TypeIcon className="w-5 h-5" />
+                        </div>
 
-      {/* SECTION 3: 3 Minimal Shortcut Links */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Link
-          to="/integrations/lms"
-          className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 hover:border-[#0284c7] dark:hover:border-[#38bdf8] transition-colors flex items-center gap-3.5"
-        >
-          <span className="w-10 h-10 rounded-xl bg-[#0284c7]/12 text-[#0284c7] dark:text-[#38bdf8] flex items-center justify-center shrink-0">
-            <GraduationCap className="w-5 h-5" />
-          </span>
-          <div className="min-w-0">
-            <p className="font-display text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              {t.shortcutLmsTitle}
-            </p>
-            <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] mt-0.5 truncate">
-              {t.shortcutLmsDesc}
-            </p>
-          </div>
-        </Link>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[15px] font-semibold text-[var(--ink)] group-hover:text-[var(--green-dark)] transition-colors truncate">
+                            {file.title}
+                          </p>
+                          <p className="text-[13px] text-[var(--muted)] truncate mt-0.5">
+                            {file.folderName || (language === 'en' ? 'General' : 'Umum')} ·{' '}
+                            {formatRelativeDate(file.updatedAt, language)}
+                          </p>
+                        </div>
+                      </div>
 
-        <Link
-          to="/arena"
-          className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 hover:border-[#0f766e] dark:hover:border-[#64ffda] transition-colors flex items-center gap-3.5"
-        >
-          <span className="w-10 h-10 rounded-xl bg-[#0f766e]/12 dark:bg-[#64ffda]/15 text-[#0f766e] dark:text-[#64ffda] flex items-center justify-center shrink-0">
-            <HelpCircle className="w-5 h-5" />
-          </span>
-          <div className="min-w-0">
-            <p className="font-display text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              {t.shortcutQuizTitle}
-            </p>
-            <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] mt-0.5 truncate">
-              {t.shortcutQuizDesc}
-            </p>
-          </div>
-        </Link>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {getStatusBadge(file.status, language)}
+                        <ArrowRight className="w-4 h-4 text-[var(--muted)] group-hover:text-[var(--green)] hidden sm:block transition-colors" />
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => setMissionDrawerOpen(true)}
-          className="text-left rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 hover:border-[#FF4081] transition-colors flex items-center gap-3.5 cursor-pointer"
-        >
-          <span className="w-10 h-10 rounded-xl bg-[#FF4081]/12 text-[#D81B60] dark:text-[#FF8AB3] flex items-center justify-center shrink-0">
-            <Sparkles className="w-5 h-5" />
-          </span>
-          <div className="min-w-0">
-            <p className="font-display text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-              {t.shortcutMissionsTitle}
+        {/* Right Side Column */}
+        <div className="lg:col-span-4 space-y-5 min-w-0">
+          {/* Today's Target Card */}
+          <Card padding="md">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-[17px] font-semibold text-[var(--ink)]">
+                {language === 'en' ? 'Today’s target' : 'Target hari ini'}
+              </h2>
+              <Target className="w-5 h-5 text-[var(--green)] shrink-0" />
+            </div>
+
+            <p className="mt-3 font-display text-[22px] font-semibold text-[var(--ink)] tabular-nums leading-snug">
+              {language === 'en'
+                ? `${completedToday} of ${targetToday} materials done`
+                : `${completedToday} dari ${targetToday} materi selesai`}
             </p>
-            <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] mt-0.5 truncate">
-              {t.shortcutMissionsDesc(questsDoneCount, quests.length)}
-            </p>
-          </div>
-        </button>
-      </section>
+
+            <ProgressBar
+              value={completedToday}
+              max={targetToday}
+              height="md"
+              ariaLabel={language === 'en' ? 'Daily study target' : 'Target belajar hari ini'}
+              className="mt-3"
+            />
+
+            <div className="mt-5 pt-4 border-t border-[var(--line)] space-y-3">
+              <div className="flex items-center justify-between text-[14px]">
+                <span className="flex items-center gap-2 text-[var(--muted)]">
+                  <Flame className="w-4 h-4 text-[#D97706]" />
+                  <span>{language === 'en' ? 'Study streak' : 'Semangat harian'}</span>
+                </span>
+                <span className="font-semibold text-[var(--ink)] tabular-nums">
+                  {user.streakCount} {language === 'en' ? 'days' : 'hari'}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMissionDrawerOpen(true)}
+                className="w-full flex items-center justify-between text-[14px] py-1.5 rounded-[10px] hover:bg-[var(--soft)] px-2 -mx-2 transition-colors cursor-pointer"
+              >
+                <span className="text-[var(--muted)]">
+                  {language === 'en' ? 'Daily missions left' : 'Misi tersisa hari ini'}
+                </span>
+                <span className="font-semibold text-[var(--green-dark)] dark:text-[#7CE0B0] tabular-nums">
+                  {remainingMissions === 0
+                    ? language === 'en'
+                      ? 'All done ✓'
+                      : 'Semua selesai ✓'
+                    : language === 'en'
+                      ? `${remainingMissions} left →`
+                      : `${remainingMissions} misi →`}
+                </span>
+              </button>
+            </div>
+          </Card>
+
+          {/* Frogy Tips Card (Soft Yellow) */}
+          <Card tone="yellow" padding="md">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-[12px] bg-[var(--surface)]/80 text-[var(--yellow)] flex items-center justify-center shrink-0">
+                <Lightbulb className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="font-display text-[17px] font-semibold text-[var(--ink)]">
+                  {language === 'en' ? 'Frogy’s Tip' : 'Tips Frogy'}
+                </h2>
+                <p className="mt-1.5 text-[14px] text-[var(--ink)]/90 leading-relaxed">
+                  {tips[tipIndex]}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTipIndex((i) => (i + 1) % tips.length)}
+                  className="mt-3 text-[13px] font-semibold text-[#8A580F] dark:text-[#F6C873] hover:underline cursor-pointer"
+                >
+                  {language === 'en' ? 'Next tip →' : 'Tips lainnya →'}
+                </button>
+              </div>
+            </div>
+          </Card>
+        </div>
+      </div>
     </div>
   );
 }

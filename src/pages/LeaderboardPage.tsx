@@ -3,6 +3,7 @@ import { Flame, Trophy, BookCheck, GraduationCap, Users, Check, Globe } from 'lu
 import { useApp } from '../context/AppContext';
 import { FrogyMascot } from '../components/FrogyMascot';
 import { APP_COPY } from '../lib/i18n';
+import { Badge, Button, Card, EmptyState, PageHeader, SegmentedControl } from '../components/ui';
 
 type LeaderboardFilter = 'all' | 'campus' | 'class';
 
@@ -55,7 +56,11 @@ export function LeaderboardPage() {
     setSavingProfile(true);
     try {
       await updateCampusProfile(campusInput.trim() || null, classInput.trim() || null);
-      showToast(t.savedToast, [campusInput.trim(), classInput.trim()].filter(Boolean).join(' · '), 'sage');
+      showToast(
+        t.savedToast,
+        [campusInput.trim(), classInput.trim()].filter(Boolean).join(' · '),
+        'sage'
+      );
     } finally {
       setSavingProfile(false);
     }
@@ -63,134 +68,102 @@ export function LeaderboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-            {t.title}
-          </h1>
-          <p className="text-sm text-[#324a6d] dark:text-[#a8b2d1] mt-1">{t.subtitle}</p>
+      <PageHeader
+        title={t.title}
+        subtitle={t.subtitle}
+        action={
+          myEntry ? (
+            <Badge variant="pink">
+              <span className="tabular-nums">
+                {t.yourRank(myEntry.rank, myEntry.xp, myEntry.streakCount)}
+              </span>
+            </Badge>
+          ) : undefined
+        }
+      />
+
+      {/* Filter & Campus Editor */}
+      <Card padding="md" className="space-y-4">
+        <div className="overflow-x-auto no-scrollbar">
+          <SegmentedControl
+            size="sm"
+            value={filterMode}
+            onChange={(val) => setFilterMode(val)}
+            ariaLabel={t.title}
+            options={[
+              { value: 'all', label: t.filterAll, icon: <Globe className="w-3.5 h-3.5" /> },
+              {
+                value: 'campus',
+                label: t.filterCampus,
+                icon: <GraduationCap className="w-3.5 h-3.5" />,
+              },
+              { value: 'class', label: t.filterClass, icon: <Users className="w-3.5 h-3.5" /> },
+            ]}
+          />
         </div>
 
-        {myEntry && (
-          <div className="text-sm font-mono tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
-            <span className="font-semibold text-[#FF4081]">
-              {t.yourRank(myEntry.rank, myEntry.xp, myEntry.streakCount)}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Campus & Class Filter Bar + Profile Editor */}
-      <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="inline-flex flex-wrap p-1 rounded-xl bg-[#e6f1ff] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554] self-start">
-            {(
-              [
-                { id: 'all', label: t.filterAll, icon: Globe },
-                { id: 'campus', label: t.filterCampus, icon: GraduationCap },
-                { id: 'class', label: t.filterClass, icon: Users },
-              ] as const
-            ).map(({ id, label, icon: Icon }) => {
-              const active = filterMode === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setFilterMode(id)}
-                  className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
-                      : 'text-[#324a6d] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <form
-            onSubmit={handleSaveCampusProfile}
-            className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1 lg:max-w-2xl"
+        <form
+          onSubmit={handleSaveCampusProfile}
+          className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center"
+        >
+          <input
+            type="text"
+            value={campusInput}
+            onChange={(e) => setCampusInput(e.target.value)}
+            placeholder={t.campusPlaceholder}
+            aria-label={t.campusLabel}
+            className="sm:col-span-5 min-h-[44px] px-3.5 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--green)]"
+          />
+          <input
+            type="text"
+            value={classInput}
+            onChange={(e) => setClassInput(e.target.value)}
+            placeholder={t.classPlaceholder}
+            aria-label={t.classLabel}
+            className="sm:col-span-4 min-h-[44px] px-3.5 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--green)]"
+          />
+          <Button
+            type="submit"
+            variant="primary"
+            size="md"
+            disabled={savingProfile}
+            leftIcon={<Check className="w-4 h-4" />}
+            className="sm:col-span-3"
           >
-            <input
-              type="text"
-              value={campusInput}
-              onChange={(e) => setCampusInput(e.target.value)}
-              placeholder={t.campusPlaceholder}
-              aria-label={t.campusLabel}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] text-xs font-medium text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
-            />
-            <input
-              type="text"
-              value={classInput}
-              onChange={(e) => setClassInput(e.target.value)}
-              placeholder={t.classPlaceholder}
-              aria-label={t.classLabel}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#edf4fc] dark:bg-[#0a192f] text-xs font-medium text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
-            />
-            <button
-              type="submit"
-              disabled={savingProfile}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs font-bold hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer whitespace-nowrap"
-            >
-              <Check className="w-3.5 h-3.5" />
-              <span>{t.saveProfileBtn}</span>
-            </button>
-          </form>
-        </div>
-      </section>
+            {t.saveProfileBtn}
+          </Button>
+        </form>
+      </Card>
 
       {/* Top 3 Podium */}
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 animate-pulse">
           {[1, 2, 3].map((n) => (
-            <div key={n} className="h-56 rounded-2xl bg-[#d6e4f7] dark:bg-[#172a45]" />
+            <div key={n} className="h-56 rounded-[20px] bg-[var(--soft)]" />
           ))}
         </div>
       ) : filteredEntries.length === 0 ? (
-        <section className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-10 text-center space-y-2">
-          <GraduationCap className="w-8 h-8 text-[#0f766e] dark:text-[#64ffda] mx-auto" />
-          <h2 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-            {t.emptyFilterTitle}
-          </h2>
-          <p className="text-sm text-[#4a6285] dark:text-[#a8b2d1] max-w-md mx-auto">
-            {t.emptyFilterSub}
-          </p>
-        </section>
+        <EmptyState title={t.emptyFilterTitle} description={t.emptyFilterSub} />
       ) : (
         <>
           <section className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
             {topThree.map((entry) => {
               const isFirst = entry.rank === 1;
-              const podiumTint =
-                entry.rank === 1
-                  ? 'border-[#fbbf24]/60 bg-gradient-to-b from-[#fef8e8] to-white dark:from-[#1f3352] dark:to-[#172a45]'
-                  : entry.rank === 2
-                    ? 'border-[#64ffda]/50 bg-gradient-to-b from-[#eafaf6] to-white dark:from-[#17334c] dark:to-[#172a45]'
-                    : 'border-[#FF4081]/45 bg-gradient-to-b from-[#fff0f6] to-white dark:from-[#232b4a] dark:to-[#172a45]';
               const campusMeta = [entry.campus, entry.classGroup].filter(Boolean).join(' · ');
               return (
-                <article
+                <Card
                   key={entry.id}
-                  className={`rounded-3xl border p-6 flex flex-col items-center text-center justify-between ${podiumTint}`}
+                  tone={isFirst ? 'yellow' : entry.rank === 2 ? 'green' : 'default'}
+                  padding="md"
+                  className="flex flex-col items-center text-center justify-between"
                 >
-                  <div className="w-full flex items-center justify-between text-xs font-mono tabular-nums">
-                    <span
-                      className={`font-bold ${
-                        isFirst
-                          ? 'text-[#d97706] dark:text-[#fbbf24]'
-                          : 'text-[#0f766e] dark:text-[#64ffda]'
-                      }`}
-                    >
+                  <div className="w-full flex items-center justify-between text-[13px] font-semibold tabular-nums">
+                    <span className={isFirst ? 'text-[var(--yellow)]' : 'text-[var(--green-dark)]'}>
                       {t.rankLabel(entry.rank)}
                     </span>
-                    <span className="inline-flex items-center gap-1 text-[#ea580c] dark:text-[#fb923c] font-semibold">
-                      <Flame className="w-3.5 h-3.5" />
-                      {entry.streakCount}
-                      {t.dayShort}
+                    <span className="inline-flex items-center gap-1 text-[#D97706]">
+                      <Flame className="w-4 h-4" />
+                      {entry.streakCount} {t.dayShort}
                     </span>
                   </div>
 
@@ -205,42 +178,40 @@ export function LeaderboardPage() {
                     />
                   </div>
 
-                  <div>
-                    <h2 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
+                  <div className="min-w-0 w-full">
+                    <h2 className="font-display text-[17px] font-semibold text-[var(--ink)] truncate">
                       {entry.name} {entry.isCurrentUser ? t.youSuffix : ''}
                     </h2>
                     {campusMeta && (
-                      <p className="text-[11px] font-medium text-[#0284c7] dark:text-[#38bdf8] mt-0.5 truncate max-w-[230px]">
+                      <p className="text-[12px] font-medium text-[var(--blue)] mt-0.5 truncate">
                         {campusMeta}
                       </p>
                     )}
-                    <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] mt-0.5 font-mono tabular-nums">
+                    <p className="text-[13px] text-[var(--muted)] mt-0.5 tabular-nums">
                       Level {entry.level} · {t.completedMaterials(entry.completedFiles)}
                     </p>
-                    <p className="font-mono text-xl font-bold tabular-nums text-[#FF4081] mt-2">
+                    <p className="text-[20px] font-bold tabular-nums text-[var(--pink)] mt-2">
                       {entry.xp} XP
                     </p>
                   </div>
-                </article>
+                </Card>
               );
             })}
           </section>
 
-          {/* Mobile Ranking Cards (<md) */}
-          <section className="md:hidden space-y-2.5">
+          {/* Mobile Ranking List (<md) */}
+          <Card padding="none" className="md:hidden divide-y divide-[var(--line)]">
             {filteredEntries.map((entry) => {
               const campusMeta = [entry.campus, entry.classGroup].filter(Boolean).join(' · ');
               return (
                 <div
                   key={entry.id}
-                  className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 ${
-                    entry.isCurrentUser
-                      ? 'border-[#FF4081]/60 bg-[#FF4081]/8 dark:bg-[#1a2f4e]'
-                      : 'border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45]'
+                  className={`px-4 py-3 flex items-center justify-between gap-3 ${
+                    entry.isCurrentUser ? 'bg-[var(--green-light)]/50' : ''
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="font-mono text-sm font-bold tabular-nums w-7 text-center shrink-0 text-[#0a192f] dark:text-[#e6f1ff]">
+                    <span className="text-[14px] font-bold tabular-nums w-7 text-center shrink-0 text-[var(--ink)]">
                       #{entry.rank}
                     </span>
                     <FrogyMascot
@@ -252,17 +223,17 @@ export function LeaderboardPage() {
                       size="xs"
                     />
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff] truncate">
+                      <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
                         {entry.name}
                         {entry.isCurrentUser && (
-                          <span className="ml-1.5 text-xs font-semibold text-[#FF4081]">
+                          <span className="ml-1.5 text-[12px] font-semibold text-[var(--pink)]">
                             {t.youBadge}
                           </span>
                         )}
                       </p>
-                      <p className="text-[11px] font-mono text-[#4a6285] dark:text-[#a8b2d1] mt-0.5 truncate">
+                      <p className="text-[12px] text-[var(--muted)] mt-0.5 truncate tabular-nums">
                         Lv.{entry.level} · {t.materialsShort(entry.completedFiles)} ·{' '}
-                        <span className="text-[#ea580c] dark:text-[#fb923c] font-semibold">
+                        <span className="text-[#D97706] font-semibold">
                           {entry.streakCount}
                           {t.dayShort}
                         </span>
@@ -271,19 +242,19 @@ export function LeaderboardPage() {
                     </div>
                   </div>
 
-                  <span className="font-mono text-sm font-bold tabular-nums text-[#FF4081] dark:text-[#64ffda] shrink-0">
+                  <span className="text-[14px] font-bold tabular-nums text-[var(--pink)] shrink-0">
                     {entry.xp} XP
                   </span>
                 </div>
               );
             })}
-          </section>
+          </Card>
 
           {/* Full Rankings Table (md+) */}
-          <section className="hidden md:block rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] overflow-x-auto">
+          <Card padding="none" className="hidden md:block overflow-x-auto">
             <table className="w-full min-w-[640px] text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#dbe7f7] dark:border-[#233554] text-xs text-[#4a6285] dark:text-[#a8b2d1]">
+                <tr className="border-b border-[var(--line)] text-[13px] text-[var(--muted)] bg-[var(--soft)]/60">
                   <th className="py-3.5 px-5 font-semibold w-20">{t.table.rank}</th>
                   <th className="py-3.5 px-5 font-semibold">{t.table.student}</th>
                   <th className="py-3.5 px-5 font-semibold">{t.table.level}</th>
@@ -292,7 +263,7 @@ export function LeaderboardPage() {
                   <th className="py-3.5 px-5 font-semibold text-right">{t.table.totalXp}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#dbe7f7] dark:divide-[#233554] text-sm">
+              <tbody className="divide-y divide-[var(--line)] text-[14px]">
                 {filteredEntries.map((entry) => {
                   const campusMeta = [entry.campus, entry.classGroup].filter(Boolean).join(' · ');
                   return (
@@ -300,20 +271,14 @@ export function LeaderboardPage() {
                       key={entry.id}
                       className={`transition-colors ${
                         entry.isCurrentUser
-                          ? 'bg-[#FF4081]/8 dark:bg-[#0a192f]/70'
-                          : 'hover:bg-[#f0f6ff] dark:hover:bg-[#1d3456]'
+                          ? 'bg-[var(--green-light)]/55'
+                          : 'hover:bg-[var(--soft)]/50'
                       }`}
                     >
-                      <td className="py-3.5 px-5 font-mono font-bold tabular-nums">
+                      <td className="py-3.5 px-5 font-bold tabular-nums">
                         <span className="inline-flex items-center gap-1.5">
-                          {entry.rank === 1 && <Trophy className="w-4 h-4 text-[#fbbf24]" />}
-                          <span
-                            className={
-                              entry.rank <= 3
-                                ? 'text-[#0a192f] dark:text-[#e6f1ff]'
-                                : 'text-[#4a6285] dark:text-[#a8b2d1]'
-                            }
-                          >
+                          {entry.rank === 1 && <Trophy className="w-4 h-4 text-[#D97706]" />}
+                          <span className={entry.rank <= 3 ? 'text-[var(--ink)]' : 'text-[var(--muted)]'}>
                             #{entry.rank}
                           </span>
                         </span>
@@ -329,38 +294,36 @@ export function LeaderboardPage() {
                             size="xs"
                           />
                           <div>
-                            <p className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">
+                            <p className="font-semibold text-[var(--ink)]">
                               {entry.name}
                               {entry.isCurrentUser && (
-                                <span className="ml-2 text-xs font-medium text-[#FF4081]">
+                                <span className="ml-2 text-[12px] font-semibold text-[var(--pink)]">
                                   {t.youBadge}
                                 </span>
                               )}
                             </p>
                             {campusMeta && (
-                              <p className="text-[11px] text-[#4a6285] dark:text-[#a8b2d1]">
-                                {campusMeta}
-                              </p>
+                              <p className="text-[12px] text-[var(--muted)]">{campusMeta}</p>
                             )}
                           </div>
                         </div>
                       </td>
-                      <td className="py-3.5 px-5 font-mono text-xs tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
+                      <td className="py-3.5 px-5 text-[13px] tabular-nums text-[var(--muted)]">
                         Lv. {entry.level}
                       </td>
-                      <td className="py-3.5 px-5 text-right font-mono text-xs tabular-nums text-[#324a6d] dark:text-[#a8b2d1]">
+                      <td className="py-3.5 px-5 text-right text-[13px] tabular-nums text-[var(--muted)]">
                         <span className="inline-flex items-center gap-1 justify-end">
-                          <BookCheck className="w-3.5 h-3.5 text-[#0f766e] dark:text-[#64ffda]" />
+                          <BookCheck className="w-4 h-4 text-[var(--green)]" />
                           {entry.completedFiles}
                         </span>
                       </td>
-                      <td className="py-3.5 px-5 text-right font-mono text-xs font-semibold tabular-nums text-[#ea580c] dark:text-[#fb923c]">
+                      <td className="py-3.5 px-5 text-right text-[13px] font-semibold tabular-nums text-[#D97706]">
                         <span className="inline-flex items-center gap-1 justify-end">
-                          <Flame className="w-3.5 h-3.5" />
+                          <Flame className="w-4 h-4" />
                           {entry.streakCount} {t.daysUnit}
                         </span>
                       </td>
-                      <td className="py-3.5 px-5 text-right font-mono font-bold tabular-nums text-[#0a192f] dark:text-[#e6f1ff]">
+                      <td className="py-3.5 px-5 text-right font-bold tabular-nums text-[var(--ink)]">
                         {entry.xp} XP
                       </td>
                     </tr>
@@ -368,10 +331,9 @@ export function LeaderboardPage() {
                 })}
               </tbody>
             </table>
-          </section>
+          </Card>
         </>
       )}
     </div>
   );
 }
-

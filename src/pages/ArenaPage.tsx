@@ -21,6 +21,8 @@ import {
   BookOpen,
   Zap,
   Heart,
+  ArrowLeft,
+  ArrowRight,
 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
@@ -44,8 +46,17 @@ import {
 import { FrogyMascot } from '../components/FrogyMascot';
 import { ArenaBossVisual } from '../components/ArenaBossVisual';
 import { extractStudyFileContext } from '../lib/studyTextExtractor';
+import {
+  Badge,
+  Button,
+  Card,
+  PageHeader,
+  ProgressBar,
+  SegmentedControl,
+} from '../components/ui';
 
 type ArenaTab = 'flashcards' | 'quiz' | 'boss';
+type ArenaStep = 'mode' | 'setup' | 'play';
 type QuizFormat = 'mcq' | 'true_false' | 'mixed';
 type SourceMode = 'starter' | 'file' | 'topic';
 type BossBattlePhase = 'TITLE_MENU' | 'PLAYING' | 'VICTORY' | 'GAME_OVER';
@@ -65,21 +76,21 @@ function getHpStateLabel(
   if (ratio > 0.55) {
     return {
       label: hpStates.safe,
-      barColor: 'bg-[#10b981] dark:bg-[#64ffda]',
-      textColor: 'text-[#047857] dark:text-[#64ffda]',
+      barColor: 'bg-[var(--green)]',
+      textColor: 'text-[#6EE7B7]',
     };
   }
   if (ratio > 0.25) {
     return {
       label: hpStates.warn,
-      barColor: 'bg-[#f59e0b]',
-      textColor: 'text-[#b45309] dark:text-[#fbbf24]',
+      barColor: 'bg-[#F59E0B]',
+      textColor: 'text-[#FCD34D]',
     };
   }
   return {
     label: hpStates.crit,
-    barColor: 'bg-[#ef4444]',
-    textColor: 'text-[#dc2626] dark:text-[#fb7185]',
+    barColor: 'bg-[#EF4444]',
+    textColor: 'text-[#FCA5A5]',
   };
 }
 
@@ -90,8 +101,10 @@ export function ArenaPage() {
   const initialUrlTopic = searchParams.get('topic')?.trim() || '';
   const { sfxMuted: muted, toggleSfxMuted } = useLofiAudio();
   const copy = APP_COPY[language].arena;
+  const isEn = language === 'en';
 
-  // Primary Arena State
+  // Progressive 3-step flow: mode -> setup -> play (1 decision per screen)
+  const [arenaStep, setArenaStep] = useState<ArenaStep>(initialUrlTopic ? 'setup' : 'mode');
   const [activeTab, setActiveTab] = useState<ArenaTab>(initialUrlTopic ? 'quiz' : 'flashcards');
 
   // Source / Generator Controls
@@ -110,12 +123,14 @@ export function ArenaPage() {
     [starterPackId]
   );
 
-  const [deckTitle, setDeckTitle] = useState<string>(() => localizeStarterPackMeta(starterPack, language).title);
+  const [deckTitle, setDeckTitle] = useState<string>(
+    () => localizeStarterPackMeta(starterPack, language).title
+  );
   const [flashcards, setFlashcards] = useState<ArenaFlashcard[]>(starterPack.flashcards);
 
-  // Quiz State (supports 5, 10, 15, or 20 questions — always randomized)
+  // Quiz State (defaults to 5 questions per spec, supports 5/10/15/20)
   const [quizFormat, setQuizFormat] = useState<QuizFormat>('mcq');
-  const [quizCount, setQuizCount] = useState<5 | 10 | 15 | 20>(10);
+  const [quizCount, setQuizCount] = useState<5 | 10 | 15 | 20>(5);
   const [quizShuffleTick, setQuizShuffleTick] = useState(0);
   const [customQuizQuestions, setCustomQuizQuestions] = useState<ArenaQuizQuestion[] | null>(null);
   const [quizIndex, setQuizIndex] = useState(0);
@@ -163,14 +178,12 @@ export function ArenaPage() {
     return localizeArenaBoss(raw, language);
   }, [selectedBossId, language]);
 
-  // Ensure a default Study Drive file is preselected when switching to file mode
   useEffect(() => {
     if (!selectedFileId && files.length > 0) {
       setSelectedFileId(files[0].id);
     }
   }, [files, selectedFileId]);
 
-  // Synchronize starter pack when user switches starter pack in starter mode
   const applyStarterPack = useCallback(
     (packId: string) => {
       const pack = ARENA_STARTER_PACKS.find((p) => p.id === packId) || ARENA_STARTER_PACKS[0];
@@ -182,7 +195,6 @@ export function ArenaPage() {
       setQuizShuffleTick((t) => t + 1);
       setAiError(null);
 
-      // Reset flashcard progress
       setCardIndex(0);
       setIsFlipped(false);
       setShowHint(false);
@@ -190,7 +202,6 @@ export function ArenaPage() {
       setReviewCardIds(new Set());
       setFlashcardRewardClaimed(false);
 
-      // Reset quiz progress
       setQuizIndex(0);
       setQuizSelected(null);
       setQuizRecords([]);
@@ -198,13 +209,11 @@ export function ArenaPage() {
       setQuizCombo(0);
       setQuizRewardClaimed(false);
 
-      // Reset boss back to menu if active
       setBattlePhase('TITLE_MENU');
     },
     [language]
   );
 
-  // Sync starter deck title & initial combat log when switching UI language
   useEffect(() => {
     if (sourceMode === 'starter' && !customQuizQuestions) {
       setDeckTitle(localizeStarterPackMeta(starterPack, language).title);
@@ -214,7 +223,6 @@ export function ArenaPage() {
     }
   }, [language, sourceMode, starterPack, customQuizQuestions, battlePhase, copy.combatInit]);
 
-  // Active Randomized Quiz array (supports 5, 10, 15, or 20 questions)
   const quizQuestions: ArenaQuizQuestion[] = useMemo(() => {
     if (customQuizQuestions && customQuizQuestions.length > 0) {
       return customQuizQuestions;
@@ -240,7 +248,6 @@ export function ArenaPage() {
     setQuizRewardClaimed(false);
   }, []);
 
-  // Pre-inspect selected Study Drive file so user sees how much real content is ready
   useEffect(() => {
     if (sourceMode !== 'file' || !selectedFileId) {
       setExtractedPreviewLabel('');
@@ -272,8 +279,7 @@ export function ArenaPage() {
     };
   }, [sourceMode, selectedFileId, files, firebaseUser?.uid, language, copy]);
 
-  // AI Deck Generation Handler (supports dynamic question counts & anti-repeat randomization)
-  const handleGenerateWithAi = async (modeOverride?: ArenaTab) => {
+  const handleGenerateWithAi = async (modeOverride?: ArenaTab): Promise<boolean> => {
     setAiError(null);
     const chosenFile = sourceMode === 'file' ? files.find((f) => f.id === selectedFileId) : null;
     const topicText =
@@ -285,11 +291,11 @@ export function ArenaPage() {
 
     if (sourceMode === 'file' && !chosenFile) {
       setAiError(copy.pickFileErr);
-      return;
+      return false;
     }
     if (sourceMode === 'topic' && !topicText) {
       setAiError(copy.typeTopicErr);
-      return;
+      return false;
     }
 
     setGenerating(true);
@@ -313,7 +319,12 @@ export function ArenaPage() {
 
       setGeneratingStage(copy.generatingStage);
       const effectiveTab = modeOverride || activeTab;
-      const targetMode = effectiveTab === 'flashcards' ? 'flashcards' : effectiveTab === 'boss' ? 'boss' : 'quiz';
+      const targetMode =
+        effectiveTab === 'flashcards'
+          ? 'flashcards'
+          : effectiveTab === 'boss'
+            ? 'boss'
+            : 'quiz';
       const requestedQuestionCount =
         targetMode === 'flashcards'
           ? 8
@@ -386,8 +397,10 @@ export function ArenaPage() {
         setBattlePhase('TITLE_MENU');
         showToast(copy.bossReady, copy.bossReadySub(data.questions.length), 'pink');
       }
+      return true;
     } catch (err: any) {
       setAiError(err?.message || copy.aiGenErr);
+      return false;
     } finally {
       setGenerating(false);
     }
@@ -458,12 +471,14 @@ export function ArenaPage() {
     setFlashcardRewardClaimed(false);
   };
 
-  // Keyboard navigation for flashcards
   useEffect(() => {
-    if (activeTab !== 'flashcards') return;
+    if (arenaStep !== 'play' || activeTab !== 'flashcards') return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      ) {
         return;
       }
       if (e.code === 'Space') {
@@ -479,11 +494,11 @@ export function ArenaPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, flipCard, goCard]);
+  }, [arenaStep, activeTab, flipCard, goCard]);
 
   const allFlashcardsMastered = flashcards.length > 0 && knownCardIds.size === flashcards.length;
 
-  // --- QUIZ 5 SOAL HANDLERS ---
+  // --- QUIZ HANDLERS ---
   const currentQuizQ = quizQuestions[quizIndex];
   const quizCorrectCount = quizRecords.filter((r) => r.isCorrect).length;
 
@@ -524,9 +539,11 @@ export function ArenaPage() {
     }
   };
 
-  // --- BOSS BATTLE RPG HANDLERS ---
+  // --- BOSS BATTLE HANDLERS ---
   const currentBossQuestion =
-    bossDeck.length > 0 ? bossDeck[bossQuestionIndex % bossDeck.length] : starterPack.bossQuestions[0];
+    bossDeck.length > 0
+      ? bossDeck[bossQuestionIndex % bossDeck.length]
+      : starterPack.bossQuestions[0];
 
   const startBossBattle = (bossOverride?: ArenaBossProfile) => {
     const rawBoss = bossOverride || selectedBoss;
@@ -650,1155 +667,1281 @@ export function ArenaPage() {
     setCombatLog(copy.combatNext(selectedBoss.name));
   };
 
+  const handleSelectModeCard = (tab: ArenaTab) => {
+    playArenaSfx('click', muted);
+    setActiveTab(tab);
+    setAiError(null);
+    if (tab === 'quiz') {
+      resetQuiz(quizFormat, 5);
+    }
+    setArenaStep('setup');
+  };
+
+  const handleStartPractice = async () => {
+    setAiError(null);
+    if (sourceMode === 'starter') {
+      applyStarterPack(starterPackId);
+      if (activeTab === 'boss') {
+        startBossBattle();
+      }
+      setArenaStep('play');
+      return;
+    }
+
+    const ok = await handleGenerateWithAi(activeTab);
+    if (ok) {
+      if (activeTab === 'boss') {
+        startBossBattle();
+      }
+      setArenaStep('play');
+    }
+  };
+
   const playerHpState = getHpStateLabel(playerHp, 100, copy.hpStates);
   const bossHpState = getHpStateLabel(bossHp, selectedBoss.maxHp, copy.hpStates);
 
+  const modeMeta = {
+    flashcards: {
+      title: copy.tabFlashcards,
+      desc: isEn
+        ? 'Flip cards one by one to remember key definitions and concepts.'
+        : 'Balik kartu satu per satu untuk menghafal istilah dan konsep penting.',
+      icon: Layers,
+      iconBg: 'bg-[var(--blue-light)] text-[var(--blue)]',
+    },
+    quiz: {
+      title: isEn ? '5-Question Quiz' : 'Kuis 5 Soal',
+      desc: isEn
+        ? 'Test your understanding with instant explanations after every answer.'
+        : 'Uji pemahamanmu dengan pembahasan langsung di setiap jawaban.',
+      icon: CheckCircle2,
+      iconBg: 'bg-[var(--green-light)] text-[var(--green)]',
+    },
+    boss: {
+      title: copy.tabBoss,
+      desc: isEn
+        ? 'Answer quickly to defeat study bosses and earn bonus coins.'
+        : 'Jawab soal dengan tepat untuk mengalahkan boss dan dapat bonus koin!',
+      icon: Swords,
+      iconBg: 'bg-[var(--pink-light)] text-[var(--pink)]',
+    },
+  };
+
+  const soundButton = (
+    <Button
+      variant="secondary"
+      size="sm"
+      onClick={toggleSfxMuted}
+      aria-label={muted ? copy.soundOn : copy.soundOff}
+      leftIcon={
+        muted ? (
+          <VolumeX className="w-4 h-4 text-[#DC2626]" />
+        ) : (
+          <Volume2 className="w-4 h-4 text-[var(--green)]" />
+        )
+      }
+    >
+      {muted ? copy.soundOff : copy.soundOn}
+    </Button>
+  );
+
   return (
     <div className="space-y-6">
-      {/* Arena Header + Mode Switcher */}
-      <section className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-6 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#0f766e] dark:text-[#64ffda]">
-              <Swords className="w-4 h-4" />
-              <span>{copy.eyebrow}</span>
-            </div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#0a192f] dark:text-[#e6f1ff]">
-              {copy.heading}
-            </h1>
-            <p className="text-sm text-[#4a6285] dark:text-[#a8b2d1]">
-              {copy.subheading}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={toggleSfxMuted}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#172a45] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer"
-              aria-label={muted ? copy.soundOn : copy.soundOff}
-            >
-              {muted ? <VolumeX className="w-4 h-4 text-[#ef4444]" /> : <Volume2 className="w-4 h-4 text-[#0f766e] dark:text-[#64ffda]" />}
-              <span>{muted ? copy.soundOff : copy.soundOn}</span>
-            </button>
-
-            <div className="inline-flex p-1 rounded-xl bg-[#e6f1ff] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554]">
-              {[
-                { id: 'flashcards' as ArenaTab, label: copy.tabFlashcards, icon: Layers },
-                { id: 'quiz' as ArenaTab, label: copy.tabQuiz, icon: CheckCircle2 },
-                { id: 'boss' as ArenaTab, label: copy.tabBoss, icon: Swords },
-              ].map(({ id, label, icon: Icon }) => {
-                const active = activeTab === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      playArenaSfx('click', muted);
-                      setActiveTab(id);
-                    }}
-                    className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                      active
-                        ? id === 'boss'
-                          ? 'bg-[#FF4081] text-white shadow-xs'
-                          : 'bg-white dark:bg-[#172a45] text-[#0a192f] dark:text-[#64ffda] shadow-xs'
-                        : 'text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        {/* Material Source & Gemini AI Generator Strip */}
-        <div className="mt-5 pt-5 border-t border-[#dbe7f7] dark:border-[#233554]">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
-            <div className="lg:col-span-3">
-              <label className="block text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1.5">
-                {copy.sourceLabel}
-              </label>
-              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#f4f8ff] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554]">
-                {[
-                  { id: 'starter' as SourceMode, label: copy.sourceStarter },
-                  { id: 'file' as SourceMode, label: copy.sourceFile },
-                  { id: 'topic' as SourceMode, label: copy.sourceTopic },
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setSourceMode(opt.id);
-                      setAiError(null);
-                    }}
-                    className={`min-h-[36px] px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      sourceMode === opt.id
-                        ? 'bg-[#172a45] dark:bg-[#64ffda] text-white dark:text-[#0a192f]'
-                        : 'text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#e6f1ff]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="lg:col-span-6">
-              {sourceMode === 'starter' && (
-                <div>
-                  <label htmlFor="starter-select" className="block text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1.5">
-                    {copy.starterLabel}
-                  </label>
-                  <select
-                    id="starter-select"
-                    value={starterPackId}
-                    onChange={(e) => applyStarterPack(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-sm font-medium text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
-                  >
-                    {ARENA_STARTER_PACKS.map((p) => {
-                      const meta = localizeStarterPackMeta(p, language);
-                      return (
-                        <option key={p.id} value={p.id}>
-                          {meta.subject} — {meta.title}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
-              )}
-
-              {sourceMode === 'file' && (
-                <div>
-                  <label htmlFor="drive-file-select" className="block text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1.5">
-                    {copy.fileLabel}
-                  </label>
-                  <select
-                    id="drive-file-select"
-                    value={selectedFileId}
-                    onChange={(e) => setSelectedFileId(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-sm font-medium text-[#0a192f] dark:text-[#e6f1ff] focus:outline-none focus:border-[#64ffda]"
-                  >
-                    {files.length === 0 ? (
-                      <option value="">{copy.noDriveFiles}</option>
-                    ) : (
-                      files.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          [{f.fileType}] {f.title}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-              )}
-
-              {sourceMode === 'topic' && (
-                <div>
-                  <label htmlFor="topic-input" className="block text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] mb-1.5">
-                    {copy.topicLabel}
-                  </label>
-                  <input
-                    id="topic-input"
-                    type="text"
-                    value={customTopic}
-                    onChange={(e) => setCustomTopic(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleGenerateWithAi();
-                    }}
-                    placeholder={copy.topicPlaceholder}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-sm text-[#0a192f] dark:text-[#e6f1ff] placeholder:text-[#a8b2d1] focus:outline-none focus:border-[#64ffda]"
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="lg:col-span-3 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleGenerateWithAi()}
-                disabled={generating}
-                className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-[#0f766e] hover:bg-[#0d5f59] dark:bg-[#64ffda] dark:hover:bg-[#4eeac5] text-white dark:text-[#0a192f] text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
-              >
-                {generating ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>{generatingStage}</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-4 h-4" />
-                    <span>
-                      {activeTab === 'flashcards'
-                        ? copy.generateFlashcards
-                        : activeTab === 'boss'
-                          ? copy.generateBoss
-                          : copy.generateQuiz(quizCount)}
-                    </span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-
-          {aiError && (
-            <div className="mt-3 rounded-xl border border-[#ef4444]/40 bg-[#ef4444]/10 px-3.5 py-2.5 text-xs sm:text-sm text-[#b91c1c] dark:text-[#fca5a5] flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 shrink-0" />
-              <span>{aiError}</span>
-            </div>
-          )}
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4a6285] dark:text-[#a8b2d1]">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <BookOpen className="w-3.5 h-3.5 text-[#FF4081]" />
-              {copy.activeDeck} <strong className="text-[#0a192f] dark:text-[#e6f1ff]">{deckTitle}</strong>
-              {sourceMode === 'file' && extractedPreviewLabel && (
-                <span className="ml-1 text-[#0f766e] dark:text-[#64ffda]">
-                  · {extractedPreviewLabel}
-                </span>
-              )}
-            </span>
-            <span className="font-mono">
-              {activeTab === 'flashcards'
-                ? copy.cardsCount(flashcards.length)
-                : activeTab === 'quiz'
-                  ? copy.activeQuestions(quizQuestions.length)
-                  : copy.bossAmmo(bossDeck.length)}
-            </span>
-          </div>
-        </div>
-      </section>
+      <PageHeader
+        title={copy.heading}
+        subtitle={
+          arenaStep === 'mode'
+            ? copy.subheading
+            : arenaStep === 'setup'
+              ? modeMeta[activeTab].title
+              : `${modeMeta[activeTab].title} · ${deckTitle}`
+        }
+        action={soundButton}
+      />
 
       {/* ===================================================================== */}
-      {/* TAB 1: INTERACTIVE FLASHCARDS                                         */}
+      {/* STEP 1: CHOOSE PRACTICE MODE (3 BIG CARDS)                           */}
       {/* ===================================================================== */}
-      {activeTab === 'flashcards' && (
+      {arenaStep === 'mode' && (
         <section className="space-y-5">
-          {/* Progress & Controls */}
-          <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="space-y-1.5 flex-1">
-              <div className="flex items-center justify-between text-xs sm:text-sm font-semibold">
-                <span className="text-[#0a192f] dark:text-[#e6f1ff]">
-                  {copy.cardOf(Math.min(cardIndex + 1, flashcards.length), flashcards.length)}
-                </span>
-                <span className="font-mono text-[#0f766e] dark:text-[#64ffda]">
-                  {copy.knownSummary(knownCardIds.size, flashcards.length, reviewCardIds.size)}
-                </span>
-              </div>
-              <div className="w-full h-2.5 rounded-full bg-[#e6f1ff] dark:bg-[#0a192f] overflow-hidden">
-                <div
-                  className="h-full bg-[#10b981] dark:bg-[#64ffda] transition-all duration-300"
-                  style={{
-                    width: `${flashcards.length > 0 ? Math.round((knownCardIds.size / flashcards.length) * 100) : 0}%`,
+          <p className="text-[15px] text-[var(--muted)]">
+            {isEn ? 'Step 1 of 2 · Choose how you want to practice today:' : 'Langkah 1 dari 2 · Pilih cara latihan hari ini:'}
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {(['flashcards', 'quiz', 'boss'] as ArenaTab[]).map((tabId) => {
+              const info = modeMeta[tabId];
+              const Icon = info.icon;
+              return (
+                <Card
+                  key={tabId}
+                  padding="lg"
+                  hoverable
+                  onClick={() => handleSelectModeCard(tabId)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleSelectModeCard(tabId);
+                    }
                   }}
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={shuffleFlashcards}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#172a45] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer"
-              >
-                <Shuffle className="w-3.5 h-3.5" />
-                <span>{copy.shuffleBtn}</span>
-              </button>
-              <button
-                type="button"
-                onClick={resetFlashcards}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-xs font-semibold text-[#172a45] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer"
-              >
-                <RotateCw className="w-3.5 h-3.5" />
-                <span>{copy.resetBtn}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* 3D Interactive Flip Card */}
-          {currentCard && (
-            <div className="max-w-3xl mx-auto space-y-4">
-              <div
-                onClick={flipCard}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') flipCard();
-                }}
-                aria-label={copy.clickOrSpace}
-                className="group relative min-h-[270px] sm:min-h-[320px] rounded-3xl border-2 border-[#c5d6ec] dark:border-[#2e4a72] bg-white dark:bg-[#172a45] p-6 sm:p-10 shadow-md hover:border-[#64ffda] transition-all cursor-pointer flex flex-col justify-between select-none"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold ${
-                      isFlipped
-                        ? 'bg-[#64ffda]/15 text-[#0f766e] dark:text-[#64ffda]'
-                        : 'bg-[#FF4081]/12 text-[#D81B60] dark:text-[#FF8AB3]'
-                    }`}
-                  >
-                    {isFlipped ? copy.cardBackBadge : copy.cardFrontBadge}
-                  </span>
-
-                  <div className="flex items-center gap-2">
-                    {knownCardIds.has(currentCard.id) && (
-                      <span className="text-xs font-semibold text-[#0f766e] dark:text-[#64ffda] inline-flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> {copy.knownTag}
-                      </span>
-                    )}
-                    <span className="text-xs text-[#4a6285] dark:text-[#a8b2d1] inline-flex items-center gap-1">
-                      <RotateCw className="w-3.5 h-3.5" /> {copy.clickOrSpace}
-                    </span>
-                  </div>
-                </div>
-
-                <AnimatePresence mode="wait">
-                  <motion.div
-                    key={`${currentCard.id}-${isFlipped ? 'back' : 'front'}`}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
-                    transition={{ duration: 0.16 }}
-                    className="my-auto py-6 text-center space-y-4"
-                  >
-                    <p
-                      className={`font-display leading-relaxed ${
-                        isFlipped
-                          ? 'text-lg sm:text-xl font-semibold text-[#0f766e] dark:text-[#64ffda]'
-                          : 'text-xl sm:text-2xl font-bold text-[#0a192f] dark:text-[#e6f1ff]'
-                      }`}
+                  className="cursor-pointer flex flex-col justify-between gap-5 min-h-[210px]"
+                >
+                  <div className="space-y-3.5">
+                    <span
+                      className={`w-13 h-13 rounded-[16px] inline-flex items-center justify-center ${info.iconBg}`}
                     >
-                      {isFlipped ? currentCard.back : currentCard.front}
-                    </p>
-
-                    {!isFlipped && showHint && (
-                      <p className="inline-block rounded-xl bg-[#e6f1ff] dark:bg-[#0a192f] px-4 py-2 text-xs sm:text-sm text-[#324a6d] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554]">
-                        💡 {copy.hintPrefix} {currentCard.hint}
-                      </p>
-                    )}
-                  </motion.div>
-                </AnimatePresence>
-
-                <div className="flex items-center justify-between pt-2 border-t border-[#e6f1ff] dark:border-[#233554]">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      playArenaSfx('click', muted);
-                      setShowHint((s) => !s);
-                    }}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#0a192f] dark:hover:text-[#64ffda] cursor-pointer py-1"
-                  >
-                    <HelpCircle className="w-4 h-4" />
-                    <span>{showHint ? copy.hideHint : copy.showHint}</span>
-                  </button>
-
-                  <span className="text-xs font-mono text-[#4a6285] dark:text-[#a8b2d1]">
-                    {copy.navKeysHint}
-                  </span>
-                </div>
-              </div>
-
-              {/* Flashcard Action Bar */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => goCard(-1)}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  <span>{copy.prevBtn}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => markCardStatus('review')}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3 rounded-xl border border-[#f59e0b]/45 bg-[#f59e0b]/12 hover:bg-[#f59e0b]/20 text-sm font-semibold text-[#b45309] dark:text-[#fbbf24] cursor-pointer"
-                >
-                  <RotateCw className="w-4 h-4" />
-                  <span>{copy.needReviewBtn}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => markCardStatus('known')}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3 rounded-xl bg-[#0f766e] hover:bg-[#0d5f59] dark:bg-[#64ffda] dark:hover:bg-[#4ce6c2] text-white dark:text-[#0a192f] text-sm font-bold cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{copy.knownBtn}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => goCard(1)}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer"
-                >
-                  <span>{copy.nextBtn}</span>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Mastery Completion Banner */}
-              {allFlashcardsMastered && (
-                <div className="rounded-2xl border border-[#10b981]/50 bg-[#10b981]/12 dark:bg-[#64ffda]/12 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                  <div className="flex items-start gap-3">
-                    <Trophy className="w-6 h-6 text-[#0f766e] dark:text-[#64ffda] shrink-0 mt-0.5" />
+                      <Icon className="w-6 h-6" />
+                    </span>
                     <div>
-                      <h3 className="font-display text-base font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                        {copy.allMasteredTitle(flashcards.length)}
-                      </h3>
-                      <p className="text-xs sm:text-sm text-[#324a6d] dark:text-[#a8b2d1]">
-                        {copy.allMasteredSub}
+                      <h2 className="font-display text-[20px] font-semibold text-[var(--ink)]">
+                        {info.title}
+                      </h2>
+                      <p className="text-[14px] text-[var(--muted)] mt-1.5 leading-relaxed">
+                        {info.desc}
                       </p>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {!flashcardRewardClaimed && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFlashcardRewardClaimed(true);
-                          playArenaSfx('win', muted);
-                          awardArenaReward(20, 10, copy.masteredToast).catch(() => {});
-                        }}
-                        className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-[#FF4081] hover:bg-[#e73370] text-white text-xs sm:text-sm font-bold cursor-pointer"
-                      >
-                        <Coins className="w-4 h-4" />
-                        <span>{copy.claimMasteryBtn}</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('quiz')}
-                      className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-[#0f766e] dark:bg-[#64ffda] text-white dark:text-[#0a192f] text-xs sm:text-sm font-bold cursor-pointer"
-                    >
-                      <span>{copy.goToQuiz}</span>
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+
+                  <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[var(--green)]">
+                    <span>{isEn ? 'Choose' : 'Pilih'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </span>
+                </Card>
+              );
+            })}
+          </div>
         </section>
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 2: INTERACTIVE RANDOMIZED QUIZ (5 / 10 / 15 / 20 QUESTIONS)       */}
+      {/* STEP 2: PICK MATERIAL & START                                         */}
       {/* ===================================================================== */}
-      {activeTab === 'quiz' && (
+      {arenaStep === 'setup' && (
         <section className="max-w-3xl mx-auto space-y-5">
-          {/* Format & Question Count Picker Bar */}
-          <div className="rounded-2xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-4 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[
-                  { id: 'mcq' as QuizFormat, label: copy.formatMcq },
-                  { id: 'true_false' as QuizFormat, label: copy.formatTf },
-                  { id: 'mixed' as QuizFormat, label: copy.formatMixed },
-                ].map((fmt) => (
-                  <button
-                    key={fmt.id}
-                    type="button"
-                    onClick={() => resetQuiz(fmt.id)}
-                    className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                      quizFormat === fmt.id
-                        ? 'bg-[#0a192f] dark:bg-[#64ffda] text-white dark:text-[#0a192f]'
-                        : 'bg-[#f4f8ff] dark:bg-[#0a192f] text-[#4a6285] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda]'
-                    }`}
+          <div className="flex items-center justify-between gap-3">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setAiError(null);
+                setArenaStep('mode');
+              }}
+              leftIcon={<ArrowLeft className="w-4 h-4" />}
+              className="!px-2"
+            >
+              {isEn ? 'Change mode' : 'Ganti jenis latihan'}
+            </Button>
+            <Badge variant={activeTab === 'boss' ? 'pink' : 'green'}>
+              {modeMeta[activeTab].title}
+            </Badge>
+          </div>
+
+          <Card padding="lg" className="space-y-5">
+            <div>
+              <h2 className="font-display text-[20px] font-semibold text-[var(--ink)]">
+                {isEn ? 'Step 2 of 2 · Pick your study material' : 'Langkah 2 dari 2 · Pilih materi latihan'}
+              </h2>
+              <p className="text-[14px] text-[var(--muted)] mt-1">
+                {isEn
+                  ? 'Use a ready-made pack, one of your uploaded materials, or any custom topic.'
+                  : 'Bisa pakai paket siap belajar, materi yang sudah kamu unggah, atau ketik topik bebas.'}
+              </p>
+            </div>
+
+            <SegmentedControl
+              fullWidth
+              value={sourceMode}
+              onChange={(val) => {
+                setSourceMode(val);
+                setAiError(null);
+              }}
+              ariaLabel={copy.sourceLabel}
+              options={[
+                { value: 'starter', label: copy.sourceStarter },
+                { value: 'file', label: copy.sourceFile },
+                { value: 'topic', label: copy.sourceTopic },
+              ]}
+            />
+
+            {sourceMode === 'starter' && (
+              <div>
+                <label
+                  htmlFor="starter-select"
+                  className="block text-[13px] font-semibold text-[var(--muted)] mb-1.5"
+                >
+                  {copy.starterLabel}
+                </label>
+                <select
+                  id="starter-select"
+                  value={starterPackId}
+                  onChange={(e) => applyStarterPack(e.target.value)}
+                  className="w-full min-h-[48px] px-3.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] font-medium text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                >
+                  {ARENA_STARTER_PACKS.map((p) => {
+                    const meta = localizeStarterPackMeta(p, language);
+                    return (
+                      <option key={p.id} value={p.id}>
+                        {meta.subject} — {meta.title}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            )}
+
+            {sourceMode === 'file' && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="drive-file-select"
+                  className="block text-[13px] font-semibold text-[var(--muted)]"
+                >
+                  {copy.fileLabel}
+                </label>
+                <select
+                  id="drive-file-select"
+                  value={selectedFileId}
+                  onChange={(e) => setSelectedFileId(e.target.value)}
+                  className="w-full min-h-[48px] px-3.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] font-medium text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                >
+                  {files.length === 0 ? (
+                    <option value="">{copy.noDriveFiles}</option>
+                  ) : (
+                    files.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        [{f.fileType}] {f.title}
+                      </option>
+                    ))
+                  )}
+                </select>
+                {extractedPreviewLabel && (
+                  <p className="text-[13px] text-[var(--green-dark)]">{extractedPreviewLabel}</p>
+                )}
+              </div>
+            )}
+
+            {sourceMode === 'topic' && (
+              <div>
+                <label
+                  htmlFor="topic-input"
+                  className="block text-[13px] font-semibold text-[var(--muted)] mb-1.5"
+                >
+                  {copy.topicLabel}
+                </label>
+                <input
+                  id="topic-input"
+                  type="text"
+                  value={customTopic}
+                  onChange={(e) => setCustomTopic(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleStartPractice();
+                  }}
+                  placeholder={copy.topicPlaceholder}
+                  className="w-full min-h-[48px] px-3.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--green)]"
+                />
+              </div>
+            )}
+
+            {/* Optional Quiz Options */}
+            {activeTab === 'quiz' && (
+              <div className="pt-3 border-t border-[var(--line)] grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <span className="block text-[13px] font-semibold text-[var(--muted)] mb-1.5">
+                    {copy.questionCountLabel}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {([5, 10, 15, 20] as const).map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => resetQuiz(undefined, cnt)}
+                        className={`flex-1 min-h-[40px] rounded-[12px] border text-[13px] font-semibold tabular-nums cursor-pointer transition-colors ${
+                          quizCount === cnt
+                            ? 'border-[var(--green)] bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[var(--ink)]'
+                            : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {cnt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-[13px] font-semibold text-[var(--muted)] mb-1.5">
+                    {isEn ? 'Question format' : 'Bentuk soal'}
+                  </span>
+                  <SegmentedControl
+                    size="sm"
+                    fullWidth
+                    value={quizFormat}
+                    onChange={(val) => resetQuiz(val)}
+                    options={[
+                      { value: 'mcq', label: copy.formatMcq },
+                      { value: 'true_false', label: copy.formatTf },
+                      { value: 'mixed', label: copy.formatMixed },
+                    ]}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Boss Choice when mode is Boss */}
+            {activeTab === 'boss' && (
+              <div className="pt-3 border-t border-[var(--line)] space-y-2.5">
+                <span className="block text-[13px] font-semibold text-[var(--muted)]">
+                  {copy.chooseBoss}
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {ARENA_BOSSES.map((rawBoss) => {
+                    const boss = localizeArenaBoss(rawBoss, language);
+                    const active = boss.id === selectedBossId;
+                    return (
+                      <button
+                        key={boss.id}
+                        type="button"
+                        onClick={() => {
+                          playArenaSfx('click', muted);
+                          setSelectedBossId(boss.id);
+                        }}
+                        className={`text-left rounded-[16px] border p-3.5 transition-all cursor-pointer flex items-center gap-3 ${
+                          active
+                            ? 'border-[var(--green)] bg-[var(--green-light)]/55 ring-1 ring-[var(--green)]'
+                            : 'border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)]'
+                        }`}
+                      >
+                        <ArenaBossVisual bossId={boss.id} state="idle" size="sm" />
+                        <div className="min-w-0">
+                          <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
+                            {boss.name}
+                          </p>
+                          <p className="text-[12px] text-[var(--muted)] truncate">
+                            {boss.difficultyLabel} · +{boss.rewardCoins} {isEn ? 'coins' : 'koin'}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {aiError && (
+              <div className="rounded-[14px] border border-[#DC2626]/30 bg-[#FEE2E2] dark:bg-[#3A1E1E] px-4 py-3 text-[13px] text-[#B91C1C] dark:text-[#FCA5A5] flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>{aiError}</span>
+              </div>
+            )}
+
+            <div className="pt-2">
+              <Button
+                variant="primary"
+                size="xl"
+                fullWidth
+                disabled={generating}
+                onClick={handleStartPractice}
+                leftIcon={
+                  generating ? (
+                    <RefreshCw className="w-5 h-5 animate-spin" />
+                  ) : (
+                    <Play className="w-5 h-5 fill-current" />
+                  )
+                }
+              >
+                {generating
+                  ? generatingStage
+                  : activeTab === 'boss'
+                    ? copy.startBattle
+                    : isEn
+                      ? 'Start Practice'
+                      : 'Mulai Latihan'}
+              </Button>
+            </div>
+          </Card>
+        </section>
+      )}
+
+      {/* ===================================================================== */}
+      {/* STEP 3: DISTRACTION-FREE PRACTICE                                     */}
+      {/* ===================================================================== */}
+      {arenaStep === 'play' && (
+        <div className="space-y-5">
+          {/* Top Session Breadcrumb */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setArenaStep('setup')}
+              leftIcon={<ArrowLeft className="w-4 h-4" />}
+              className="!px-2"
+            >
+              {isEn ? 'Change material' : 'Ganti materi / pengaturan'}
+            </Button>
+
+            <div className="flex items-center gap-2 text-[13px] text-[var(--muted)]">
+              <BookOpen className="w-4 h-4 text-[var(--green)]" />
+              <span className="font-semibold text-[var(--ink)]">{deckTitle}</span>
+            </div>
+          </div>
+
+          {/* MODE 1: FLASHCARDS */}
+          {activeTab === 'flashcards' && (
+            <section className="max-w-3xl mx-auto space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1.5 flex-1">
+                  <div className="flex items-center justify-between text-[13px] font-semibold">
+                    <span className="text-[var(--ink)] tabular-nums">
+                      {copy.cardOf(Math.min(cardIndex + 1, flashcards.length), flashcards.length)}
+                    </span>
+                    <span className="tabular-nums text-[var(--green-dark)]">
+                      {copy.knownSummary(knownCardIds.size, flashcards.length, reviewCardIds.size)}
+                    </span>
+                  </div>
+                  <ProgressBar
+                    value={
+                      flashcards.length > 0
+                        ? Math.round((knownCardIds.size / flashcards.length) * 100)
+                        : 0
+                    }
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={shuffleFlashcards}
+                    leftIcon={<Shuffle className="w-4 h-4" />}
                   >
-                    {fmt.label}
-                  </button>
-                ))}
+                    {copy.shuffleBtn}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={resetFlashcards}
+                    leftIcon={<RotateCw className="w-4 h-4" />}
+                  >
+                    {copy.resetBtn}
+                  </Button>
+                </div>
               </div>
 
-              <div className="flex items-center gap-3 text-xs font-mono">
-                {quizCombo >= 2 && (
-                  <span className="inline-flex items-center gap-1 text-[#FF4081] font-bold">
+              {currentCard && (
+                <div className="space-y-4">
+                  <Card
+                    padding="lg"
+                    onClick={flipCard}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') flipCard();
+                    }}
+                    aria-label={copy.clickOrSpace}
+                    className="min-h-[280px] sm:min-h-[320px] hover:border-[var(--green)] transition-all cursor-pointer flex flex-col justify-between select-none"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant={isFlipped ? 'green' : 'pink'}>
+                        {isFlipped ? copy.cardBackBadge : copy.cardFrontBadge}
+                      </Badge>
+
+                      <div className="flex items-center gap-2">
+                        {knownCardIds.has(currentCard.id) && (
+                          <span className="text-[13px] font-semibold text-[var(--green-dark)] inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-4 h-4" /> {copy.knownTag}
+                          </span>
+                        )}
+                        <span className="text-[13px] text-[var(--muted)] inline-flex items-center gap-1">
+                          <RotateCw className="w-3.5 h-3.5" /> {copy.clickOrSpace}
+                        </span>
+                      </div>
+                    </div>
+
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={`${currentCard.id}-${isFlipped ? 'back' : 'front'}`}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -10 }}
+                        transition={{ duration: 0.16 }}
+                        className="my-auto py-6 text-center space-y-4"
+                      >
+                        <p
+                          className={`font-display leading-relaxed ${
+                            isFlipped
+                              ? 'text-[18px] sm:text-[21px] font-semibold text-[var(--green-dark)]'
+                              : 'text-[21px] sm:text-[25px] font-semibold text-[var(--ink)]'
+                          }`}
+                        >
+                          {isFlipped ? currentCard.back : currentCard.front}
+                        </p>
+
+                        {!isFlipped && showHint && (
+                          <p className="inline-block rounded-[14px] bg-[var(--yellow-light)] px-4 py-2 text-[13px] text-[var(--ink)] border border-[var(--line)]">
+                            💡 {copy.hintPrefix} {currentCard.hint}
+                          </p>
+                        )}
+                      </motion.div>
+                    </AnimatePresence>
+
+                    <div className="flex items-center justify-between pt-3 border-t border-[var(--line)]">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playArenaSfx('click', muted);
+                          setShowHint((s) => !s);
+                        }}
+                        className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer py-1"
+                      >
+                        <HelpCircle className="w-4 h-4" />
+                        <span>{showHint ? copy.hideHint : copy.showHint}</span>
+                      </button>
+
+                      <span className="text-[12px] text-[var(--muted)]">{copy.navKeysHint}</span>
+                    </div>
+                  </Card>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      onClick={() => goCard(-1)}
+                      leftIcon={<ChevronLeft className="w-4 h-4" />}
+                    >
+                      {copy.prevBtn}
+                    </Button>
+
+                    <div className="flex items-center gap-2 flex-1 justify-center">
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        onClick={() => markCardStatus('review')}
+                        leftIcon={<RotateCw className="w-4 h-4 text-[var(--yellow)]" />}
+                      >
+                        {copy.needReviewBtn}
+                      </Button>
+
+                      <Button
+                        variant="primary"
+                        size="md"
+                        onClick={() => markCardStatus('known')}
+                        leftIcon={<CheckCircle2 className="w-4 h-4" />}
+                      >
+                        {copy.knownBtn}
+                      </Button>
+                    </div>
+
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      onClick={() => goCard(1)}
+                      rightIcon={<ChevronRight className="w-4 h-4" />}
+                    >
+                      {copy.nextBtn}
+                    </Button>
+                  </div>
+
+                  {allFlashcardsMastered && (
+                    <Card
+                      tone="green"
+                      padding="md"
+                      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+                    >
+                      <div className="flex items-start gap-3">
+                        <Trophy className="w-6 h-6 text-[var(--green)] shrink-0 mt-0.5" />
+                        <div>
+                          <h3 className="font-display text-[17px] font-semibold text-[var(--ink)]">
+                            {copy.allMasteredTitle(flashcards.length)}
+                          </h3>
+                          <p className="text-[13px] text-[var(--muted)]">{copy.allMasteredSub}</p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!flashcardRewardClaimed && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFlashcardRewardClaimed(true);
+                              playArenaSfx('win', muted);
+                              awardArenaReward(20, 10, copy.masteredToast).catch(() => {});
+                            }}
+                            className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--pink)] text-white text-[14px] font-semibold cursor-pointer"
+                          >
+                            <Coins className="w-4 h-4" />
+                            <span>{copy.claimMasteryBtn}</span>
+                          </button>
+                        )}
+                        <Button
+                          variant="primary"
+                          size="md"
+                          onClick={() => setActiveTab('quiz')}
+                          rightIcon={<ChevronRight className="w-4 h-4" />}
+                        >
+                          {copy.goToQuiz}
+                        </Button>
+                      </div>
+                    </Card>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* MODE 2: QUIZ */}
+          {activeTab === 'quiz' && (
+            <section className="max-w-3xl mx-auto space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                {quizCombo >= 2 ? (
+                  <Badge variant="pink">
                     <Flame className="w-3.5 h-3.5" /> Combo x{quizCombo}
+                  </Badge>
+                ) : (
+                  <span className="text-[13px] text-[var(--muted)] tabular-nums">
+                    {copy.activeQuestions(quizQuestions.length)}
                   </span>
                 )}
-                <button
-                  type="button"
+
+                <Button
+                  variant="ghost"
+                  size="sm"
                   disabled={generating}
                   onClick={() => {
                     if (sourceMode === 'starter') {
                       playArenaSfx('click', muted);
                       resetQuiz();
                     } else {
-                      handleGenerateWithAi('quiz');
+                      void handleGenerateWithAi('quiz');
                     }
                   }}
-                  className="inline-flex items-center gap-1 text-[#0f766e] dark:text-[#64ffda] font-semibold cursor-pointer hover:underline disabled:opacity-50"
+                  leftIcon={<Shuffle className="w-4 h-4" />}
                 >
-                  <Shuffle className="w-3.5 h-3.5" />
-                  <span>{sourceMode === 'starter' ? copy.replayQuiz : copy.reshuffleQuiz}</span>
-                </button>
+                  {sourceMode === 'starter' ? copy.replayQuiz : copy.reshuffleQuiz}
+                </Button>
               </div>
-            </div>
 
-            {/* Question Count Selector (>5 options: 5, 10, 15, 20) */}
-            <div className="pt-2.5 border-t border-[#dbe7f7] dark:border-[#233554] flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] mr-1">
-                  {copy.questionCountLabel}
-                </span>
-                {([5, 10, 15, 20] as const).map((cnt) => (
-                  <button
-                    key={cnt}
-                    type="button"
-                    disabled={generating}
-                    onClick={() => resetQuiz(undefined, cnt)}
-                    className={`min-h-[34px] min-w-[44px] px-3 py-1 rounded-lg text-xs font-mono font-bold transition-colors cursor-pointer ${
-                      quizCount === cnt
-                        ? 'bg-[#FF4081] text-white shadow-xs'
-                        : 'bg-[#f4f8ff] dark:bg-[#0a192f] text-[#4a6285] dark:text-[#a8b2d1] border border-[#c5d6ec] dark:border-[#233554] hover:border-[#64ffda]'
+              {!quizFinished && currentQuizQ ? (
+                <Card padding="lg" className="space-y-6">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-[13px] font-semibold">
+                      <span className="text-[var(--green-dark)] tabular-nums">
+                        {copy.questionProgress(quizIndex + 1, quizQuestions.length)} ·{' '}
+                        {currentQuizQ.type === 'true_false' ? copy.formatTf : copy.formatMcq}
+                      </span>
+                      <span className="text-[var(--muted)] tabular-nums">
+                        {copy.correctCounter} {quizCorrectCount}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {quizQuestions.map((q, idx) => {
+                        const record = quizRecords[idx];
+                        const cls = record
+                          ? record.isCorrect
+                            ? 'bg-[var(--green)]'
+                            : 'bg-[#DC2626]'
+                          : idx === quizIndex
+                            ? 'bg-[var(--ink)]'
+                            : 'bg-[var(--soft)]';
+                        return <div key={q.id} className={`h-2 flex-1 rounded-full ${cls}`} />;
+                      })}
+                    </div>
+                  </div>
+
+                  <h2 className="font-display text-[20px] sm:text-[22px] font-semibold leading-snug text-[var(--ink)]">
+                    {currentQuizQ.question}
+                  </h2>
+
+                  <div
+                    className={`grid gap-3 ${
+                      currentQuizQ.type === 'true_false' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
                     }`}
                   >
-                    {cnt}
-                  </button>
-                ))}
-              </div>
+                    {currentQuizQ.options.map((opt, idx) => {
+                      const answered = quizSelected !== null;
+                      const isCorrectOpt = idx === currentQuizQ.correctIndex;
+                      const isPicked = quizSelected === idx;
+                      const letter =
+                        currentQuizQ.type === 'true_false'
+                          ? (opt.trim().charAt(0) || (idx === 0 ? 'T' : 'F')).toUpperCase()
+                          : String.fromCharCode(65 + idx);
 
-              {sourceMode !== 'starter' && (
-                <button
-                  type="button"
-                  disabled={generating}
-                  onClick={() => handleGenerateWithAi('quiz')}
-                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-lg bg-[#0f766e] hover:bg-[#0d5f59] dark:bg-[#64ffda] dark:hover:bg-[#4eeac5] text-white dark:text-[#0a192f] text-xs font-bold cursor-pointer disabled:opacity-55"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{copy.generateQuiz(quizCount)}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {!quizFinished && currentQuizQ ? (
-            <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-8 shadow-sm space-y-6">
-              {/* Dynamic Progress Bar (supports 5, 10, 15, 20 questions cleanly) */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className="text-[#0f766e] dark:text-[#64ffda]">
-                    {copy.questionProgress(quizIndex + 1, quizQuestions.length)} ·{' '}
-                    {currentQuizQ.type === 'true_false' ? copy.formatTf : copy.formatMcq}
-                  </span>
-                  <span className="font-mono text-[#4a6285] dark:text-[#a8b2d1]">
-                    {copy.correctCounter} {quizCorrectCount}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1">
-                  {quizQuestions.map((q, idx) => {
-                    const record = quizRecords[idx];
-                    const cls = record
-                      ? record.isCorrect
-                        ? 'bg-[#10b981] dark:bg-[#64ffda]'
-                        : 'bg-[#ef4444]'
-                      : idx === quizIndex
-                        ? 'bg-[#FF4081]'
-                        : 'bg-[#dbe7f7] dark:bg-[#0a192f]';
-                    return <div key={q.id} className={`h-2 flex-1 rounded-full transition-colors ${cls}`} />;
-                  })}
-                </div>
-              </div>
-
-              {/* Question Prompt */}
-              <h2 className="font-display text-lg sm:text-xl font-bold leading-snug text-[#0a192f] dark:text-[#e6f1ff]">
-                {currentQuizQ.question}
-              </h2>
-
-              {/* Answer Options */}
-              <div
-                className={`grid gap-3 ${
-                  currentQuizQ.type === 'true_false' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
-                }`}
-              >
-                {currentQuizQ.options.map((opt, idx) => {
-                  const answered = quizSelected !== null;
-                  const isCorrectOpt = idx === currentQuizQ.correctIndex;
-                  const isPicked = quizSelected === idx;
-                  const letter =
-                    currentQuizQ.type === 'true_false'
-                      ? (opt.trim().charAt(0) || (idx === 0 ? 'T' : 'F')).toUpperCase()
-                      : String.fromCharCode(65 + idx);
-
-                  let btnCls =
-                    'border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] hover:border-[#64ffda] text-[#0a192f] dark:text-[#e6f1ff]';
-                  if (answered) {
-                    if (isCorrectOpt) {
-                      btnCls =
-                        'border-[#10b981] dark:border-[#64ffda] bg-[#10b981]/14 dark:bg-[#64ffda]/15 text-[#065f46] dark:text-[#64ffda] font-semibold';
-                    } else if (isPicked) {
-                      btnCls =
-                        'border-[#ef4444] bg-[#ef4444]/14 text-[#b91c1c] dark:text-[#fca5a5]';
-                    } else {
-                      btnCls =
-                        'border-[#c5d6ec]/60 dark:border-[#233554]/60 bg-[#f4f8ff]/50 dark:bg-[#0a192f]/50 text-[#4a6285] dark:text-[#a8b2d1] opacity-70';
-                    }
-                  }
-
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      disabled={answered}
-                      onClick={() => handleSelectQuizOption(idx)}
-                      className={`w-full min-h-[52px] px-4 py-3 rounded-2xl border-2 text-left text-sm sm:text-base transition-all flex items-center justify-between gap-3 cursor-pointer disabled:cursor-default ${btnCls}`}
-                    >
-                      <span className="flex items-center gap-3 min-w-0">
-                        <span className="w-7 h-7 rounded-lg bg-white/90 dark:bg-[#172a45] border border-current/20 flex items-center justify-center text-xs font-mono font-bold shrink-0">
-                          {letter}
-                        </span>
-                        <span className="leading-snug">{opt}</span>
-                      </span>
-                      {answered && isCorrectOpt && <CheckCircle2 className="w-5 h-5 shrink-0" />}
-                      {answered && isPicked && !isCorrectOpt && <XCircle className="w-5 h-5 shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Instant Explanation + Next CTA */}
-              {quizSelected !== null && (
-                <motion.div
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="rounded-2xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#e6f1ff]/70 dark:bg-[#0a192f] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
-                >
-                  <div className="space-y-1">
-                    <p
-                      className={`text-xs font-bold uppercase tracking-wider ${
-                        quizSelected === currentQuizQ.correctIndex
-                          ? 'text-[#0f766e] dark:text-[#64ffda]'
-                          : 'text-[#dc2626] dark:text-[#fb7185]'
-                      }`}
-                    >
-                      {quizSelected === currentQuizQ.correctIndex
-                        ? copy.correctFeedback
-                        : copy.wrongFeedback}
-                    </p>
-                    <p className="text-sm text-[#172a45] dark:text-[#e6f1ff] leading-relaxed">
-                      {currentQuizQ.explanation}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleNextQuizQuestion}
-                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#e73370] text-white text-sm font-bold shrink-0 cursor-pointer"
-                  >
-                    <span>
-                      {quizIndex + 1 >= quizQuestions.length ? copy.seeResults : copy.nextQuestion}
-                    </span>
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </motion.div>
-              )}
-            </div>
-          ) : (
-            /* Quiz Summary Screen */
-            <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6 sm:p-8 space-y-6 shadow-sm">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#dbe7f7] dark:border-[#233554]">
-                <div className="flex items-center gap-4">
-                  <FrogyMascot
-                    mood={quizCorrectCount >= Math.ceil(quizQuestions.length * 0.6) ? 'celebrating' : 'reminder'}
-                    equippedHat={user?.equippedHat ?? null}
-                    equippedGlasses={user?.equippedGlasses ?? null}
-                    equippedMascot={user?.equippedMascot ?? 'frogy'}
-                    size="sm"
-                  />
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wider text-[#0f766e] dark:text-[#64ffda]">
-                      {copy.quizSummaryLabel(quizQuestions.length)}
-                    </p>
-                    <h2 className="font-display text-2xl font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                      {copy.scoreLabel(
-                        quizCorrectCount,
-                        quizQuestions.length,
-                        Math.round((quizCorrectCount / Math.max(1, quizQuestions.length)) * 100)
-                      )}
-                    </h2>
-                    <p className="text-xs sm:text-sm text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
-                      {quizCorrectCount >= Math.ceil(quizQuestions.length * 0.6)
-                        ? copy.quizPassNote
-                        : copy.quizRetryNote}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={generating}
-                    onClick={() => {
-                      if (sourceMode === 'starter') {
-                        resetQuiz();
-                      } else {
-                        handleGenerateWithAi('quiz');
+                      let btnCls =
+                        'border-[var(--line)] bg-[var(--soft)]/70 hover:border-[var(--green)] text-[var(--ink)]';
+                      if (answered) {
+                        if (isCorrectOpt) {
+                          btnCls =
+                            'border-[var(--green)] bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[var(--ink)] font-semibold';
+                        } else if (isPicked) {
+                          btnCls =
+                            'border-[#DC2626] bg-[#FEE2E2] dark:bg-[#3A1E1E] text-[#B91C1C] dark:text-[#FCA5A5]';
+                        } else {
+                          btnCls =
+                            'border-[var(--line)] bg-[var(--soft)]/40 text-[var(--muted)] opacity-70';
+                        }
                       }
-                    }}
-                    className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] hover:border-[#64ffda] cursor-pointer disabled:opacity-55"
-                  >
-                    <Shuffle className="w-4 h-4" />
-                    <span>{sourceMode === 'starter' ? copy.playAgain : copy.reshuffleQuiz}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('boss')}
-                    className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-[#FF4081] hover:bg-[#e73370] text-white text-sm font-bold cursor-pointer"
-                  >
-                    <Swords className="w-4 h-4" />
-                    <span>{copy.challengeBoss}</span>
-                  </button>
-                </div>
-              </div>
 
-              <div className="space-y-3">
-                {quizQuestions.map((q, idx) => {
-                  const rec = quizRecords[idx];
-                  const ok = rec?.isCorrect;
-                  return (
-                    <div
-                      key={q.id}
-                      className={`rounded-2xl border p-4 space-y-1.5 ${
-                        ok
-                          ? 'border-[#10b981]/40 bg-[#10b981]/8 dark:bg-[#64ffda]/8'
-                          : 'border-[#ef4444]/40 bg-[#ef4444]/8'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff]">
-                          {idx + 1}. {q.question}
-                        </p>
-                        {ok ? (
-                          <CheckCircle2 className="w-5 h-5 text-[#0f766e] dark:text-[#64ffda] shrink-0" />
-                        ) : (
-                          <XCircle className="w-5 h-5 text-[#ef4444] shrink-0" />
-                        )}
-                      </div>
-                      <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">
-                        {copy.correctAnswerLabel}{' '}
-                        <strong className="text-[#0f766e] dark:text-[#64ffda]">
-                          {q.options[q.correctIndex]}
-                        </strong>
-                        {!ok && rec && (
-                          <span> · {copy.yourChoiceLabel} {q.options[rec.selectedIndex]}</span>
-                        )}
-                      </p>
-                      <p className="text-xs text-[#324a6d] dark:text-[#a8b2d1]">{q.explanation}</p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* ===================================================================== */}
-      {/* TAB 3: BOSS BATTLE RPG GAME                                           */}
-      {/* ===================================================================== */}
-      {activeTab === 'boss' && (
-        <section className="space-y-5">
-          {/* STATE 1: TITLE_MENU (Select Boss & Start) */}
-          {battlePhase === 'TITLE_MENU' && (
-            <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-8 space-y-6 shadow-sm">
-              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-                <div>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#FF4081]">
-                    <Swords className="w-4 h-4" /> {copy.bossBadge}
-                  </span>
-                  <h2 className="font-display text-2xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-1">
-                    {copy.chooseBoss}
-                  </h2>
-                  <p className="text-sm text-[#4a6285] dark:text-[#a8b2d1] mt-1">
-                    {copy.chooseBossDesc}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => startBossBattle()}
-                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-2xl bg-[#FF4081] hover:bg-[#e73370] text-white font-display text-base font-bold shadow-md transition-transform active:scale-95 cursor-pointer shrink-0"
-                >
-                  <Play className="w-5 h-5 fill-current" />
-                  <span>{copy.startBattle}</span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {ARENA_BOSSES.map((rawBoss) => {
-                  const boss = localizeArenaBoss(rawBoss, language);
-                  const active = boss.id === selectedBossId;
-                  return (
-                    <button
-                      key={boss.id}
-                      type="button"
-                      onClick={() => {
-                        playArenaSfx('click', muted);
-                        setSelectedBossId(boss.id);
-                      }}
-                      className={`text-left rounded-2xl border-2 p-5 transition-all cursor-pointer flex flex-col justify-between gap-4 ${
-                        active
-                          ? 'border-[#FF4081] bg-[#FF4081]/8 dark:bg-[#0a192f] shadow-md'
-                          : 'border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f]/60 hover:border-[#64ffda]'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <span
-                            className="inline-block px-2.5 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wide text-[#0a192f]"
-                            style={{ backgroundColor: boss.accentColor }}
-                          >
-                            {boss.difficultyLabel}
-                          </span>
-                          <h3 className="font-display text-lg font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-2">
-                            {boss.name}
-                          </h3>
-                          <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1] mt-0.5">
-                            {boss.subtitle}
-                          </p>
-                        </div>
-                        <ArenaBossVisual bossId={boss.id} state="idle" size="sm" />
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 pt-3 border-t border-[#dbe7f7] dark:border-[#233554] text-xs font-mono">
-                        <div className="text-[#4a6285] dark:text-[#a8b2d1]">
-                          HP: <strong className="text-[#0a192f] dark:text-[#e6f1ff]">{boss.maxHp}</strong>
-                        </div>
-                        <div className="text-[#4a6285] dark:text-[#a8b2d1]">
-                          {copy.bossDmgLabel} <strong className="text-[#ef4444]">-{boss.bossAttackDamage}</strong>
-                        </div>
-                        <div className="col-span-2 text-[#0f766e] dark:text-[#64ffda] font-semibold">
-                          {copy.rewardLabel(boss.rewardXp, boss.rewardCoins)}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* STATE 2: PLAYING (Interactive Battle Stage + MCQ Combat Deck) */}
-          {battlePhase === 'PLAYING' && currentBossQuestion && (
-            <div className="space-y-4">
-              {/* Battle Stage Card */}
-              <div className="relative overflow-hidden rounded-3xl border-2 border-[#233554] bg-gradient-to-b from-[#0a192f] via-[#102442] to-[#172a45] p-5 sm:p-7 text-[#e6f1ff] shadow-lg">
-                {/* Unobtrusive Top HUD */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-                  {/* Player HP Bar */}
-                  <div className="sm:col-span-5 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs font-semibold">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Heart className="w-3.5 h-3.5 text-[#FF4081] fill-current" />
-                        <span>{user?.name?.split(' ')[0] || copy.playerFallback}</span>
-                      </span>
-                      <span className="font-mono">
-                        HP {playerHp}/100 · <span className={playerHpState.textColor}>{playerHpState.label}</span>
-                      </span>
-                    </div>
-                    <div className="h-3 rounded-full bg-[#060f1d] border border-[#233554] overflow-hidden">
-                      <div
-                        className={`h-full transition-all duration-300 ${playerHpState.barColor}`}
-                        style={{ width: `${playerHp}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Center Round & Combo Badge */}
-                  <div className="sm:col-span-2 flex sm:flex-col items-center justify-center gap-2 text-center">
-                    <span className="px-2.5 py-0.5 rounded-lg bg-[#172a45] border border-[#2e4a72] font-mono text-[11px] font-bold">
-                      {copy.round(bossTurnsCount + 1)}
-                    </span>
-                    {bossCombo >= 2 ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[#fbbf24]">
-                        <Zap className="w-3.5 h-3.5 fill-current" /> Combo x{bossCombo}
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-[#a8b2d1]">Combo x{bossCombo}</span>
-                    )}
-                  </div>
-
-                  {/* Boss HP Bar */}
-                  <div className="sm:col-span-5 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs font-semibold">
-                      <span className="font-mono">
-                        HP {bossHp}/{selectedBoss.maxHp} ·{' '}
-                        <span className={bossHpState.textColor}>{bossHpState.label}</span>
-                      </span>
-                      <span className="truncate">{selectedBoss.name}</span>
-                    </div>
-                    <div className="h-3 rounded-full bg-[#060f1d] border border-[#233554] overflow-hidden">
-                      <div
-                        className="h-full bg-[#FF4081] transition-all duration-300"
-                        style={{
-                          width: `${Math.max(0, Math.round((bossHp / selectedBoss.maxHp) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Arena Fighters Stage */}
-                <div className="mt-6 grid grid-cols-2 items-center justify-items-center gap-4 min-h-[165px] sm:min-h-[195px]">
-                  {/* Player Fighter */}
-                  <div className="relative flex flex-col items-center">
-                    <AnimatePresence>
-                      {floatingPopup?.target === 'player' && (
-                        <motion.span
-                          key={floatingPopup.key}
-                          initial={{ opacity: 0, y: 12 }}
-                          animate={{ opacity: 1, y: -18 }}
-                          exit={{ opacity: 0, y: -32 }}
-                          className="absolute -top-6 z-20 font-display text-lg sm:text-xl font-extrabold text-[#fb7185] drop-shadow"
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          disabled={answered}
+                          onClick={() => handleSelectQuizOption(idx)}
+                          className={`w-full min-h-[54px] px-4 py-3 rounded-[16px] border text-left text-[15px] transition-all flex items-center justify-between gap-3 cursor-pointer disabled:cursor-default ${btnCls}`}
                         >
-                          {floatingPopup.text}
-                        </motion.span>
-                      )}
-                    </AnimatePresence>
-                    <div
-                      className={`transition-transform duration-200 ${
-                        playerAnim === 'attack'
-                          ? 'translate-x-5 -translate-y-2 scale-110'
-                          : playerAnim === 'hurt'
-                            ? '-translate-x-3 rotate-[-8deg] opacity-75'
-                            : ''
-                      }`}
+                          <span className="flex items-center gap-3 min-w-0">
+                            <span className="w-8 h-8 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] flex items-center justify-center text-[13px] font-bold shrink-0">
+                              {letter}
+                            </span>
+                            <span className="leading-snug">{opt}</span>
+                          </span>
+                          {answered && isCorrectOpt && <CheckCircle2 className="w-5 h-5 shrink-0" />}
+                          {answered && isPicked && !isCorrectOpt && (
+                            <XCircle className="w-5 h-5 shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {quizSelected !== null && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="pt-4 border-t border-[var(--line)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
                     >
+                      <div className="space-y-1">
+                        <p
+                          className={`text-[13px] font-bold uppercase tracking-wider ${
+                            quizSelected === currentQuizQ.correctIndex
+                              ? 'text-[var(--green-dark)]'
+                              : 'text-[#DC2626]'
+                          }`}
+                        >
+                          {quizSelected === currentQuizQ.correctIndex
+                            ? copy.correctFeedback
+                            : copy.wrongFeedback}
+                        </p>
+                        <p className="text-[14px] text-[var(--ink)] leading-relaxed">
+                          {currentQuizQ.explanation}
+                        </p>
+                      </div>
+
+                      <Button
+                        variant="primary"
+                        size="lg"
+                        onClick={handleNextQuizQuestion}
+                        rightIcon={<ChevronRight className="w-4 h-4" />}
+                        className="shrink-0"
+                      >
+                        {quizIndex + 1 >= quizQuestions.length ? copy.seeResults : copy.nextQuestion}
+                      </Button>
+                    </motion.div>
+                  )}
+                </Card>
+              ) : (
+                <Card padding="lg" className="space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[var(--line)]">
+                    <div className="flex items-center gap-4">
                       <FrogyMascot
-                        mood={playerAnim === 'hurt' ? 'reminder' : bossCombo >= 2 ? 'celebrating' : 'studying'}
+                        mood={
+                          quizCorrectCount >= Math.ceil(quizQuestions.length * 0.6)
+                            ? 'celebrating'
+                            : 'reminder'
+                        }
+                        equippedHat={user?.equippedHat ?? null}
+                        equippedGlasses={user?.equippedGlasses ?? null}
+                        equippedMascot={user?.equippedMascot ?? 'frogy'}
+                        size="sm"
+                      />
+                      <div>
+                        <p className="text-[12px] font-semibold uppercase tracking-wider text-[var(--green-dark)]">
+                          {copy.quizSummaryLabel(quizQuestions.length)}
+                        </p>
+                        <h2 className="font-display text-[24px] font-semibold text-[var(--ink)] tabular-nums">
+                          {copy.scoreLabel(
+                            quizCorrectCount,
+                            quizQuestions.length,
+                            Math.round((quizCorrectCount / Math.max(1, quizQuestions.length)) * 100)
+                          )}
+                        </h2>
+                        <p className="text-[13px] text-[var(--muted)] mt-0.5">
+                          {quizCorrectCount >= Math.ceil(quizQuestions.length * 0.6)
+                            ? copy.quizPassNote
+                            : copy.quizRetryNote}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        disabled={generating}
+                        onClick={() => {
+                          if (sourceMode === 'starter') {
+                            resetQuiz();
+                          } else {
+                            void handleGenerateWithAi('quiz');
+                          }
+                        }}
+                        leftIcon={<Shuffle className="w-4 h-4" />}
+                      >
+                        {sourceMode === 'starter' ? copy.playAgain : copy.reshuffleQuiz}
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="md"
+                        onClick={() => {
+                          setActiveTab('boss');
+                          startBossBattle();
+                        }}
+                        leftIcon={<Swords className="w-4 h-4" />}
+                      >
+                        {copy.challengeBoss}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="divide-y divide-[var(--line)]">
+                    {quizQuestions.map((q, idx) => {
+                      const rec = quizRecords[idx];
+                      const ok = rec?.isCorrect;
+                      return (
+                        <div key={q.id} className="py-3.5 first:pt-0 last:pb-0 space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-[14px] font-semibold text-[var(--ink)]">
+                              {idx + 1}. {q.question}
+                            </p>
+                            {ok ? (
+                              <CheckCircle2 className="w-4 h-4 text-[var(--green)] shrink-0 mt-0.5" />
+                            ) : (
+                              <XCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+                            )}
+                          </div>
+                          <p className="text-[13px] text-[var(--muted)]">
+                            {copy.correctAnswerLabel}{' '}
+                            <strong className="text-[var(--green-dark)]">
+                              {q.options[q.correctIndex]}
+                            </strong>
+                            {!ok && rec && (
+                              <span className="text-[#DC2626]">
+                                {' '}
+                                · {copy.yourChoiceLabel} {q.options[rec.selectedIndex]}
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-[13px] text-[var(--muted)]">{q.explanation}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </Card>
+              )}
+            </section>
+          )}
+
+          {/* MODE 3: BOSS BATTLE */}
+          {activeTab === 'boss' && (
+            <section className="space-y-5">
+              {battlePhase === 'TITLE_MENU' && (
+                <Card padding="lg" className="space-y-6">
+                  <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                    <div>
+                      <Badge variant="pink">
+                        <Swords className="w-3.5 h-3.5" /> {copy.bossBadge}
+                      </Badge>
+                      <h2 className="font-display text-[22px] font-semibold text-[var(--ink)] mt-2">
+                        {copy.chooseBoss}
+                      </h2>
+                      <p className="text-[14px] text-[var(--muted)] mt-1">{copy.chooseBossDesc}</p>
+                    </div>
+
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      onClick={() => startBossBattle()}
+                      leftIcon={<Play className="w-5 h-5 fill-current" />}
+                    >
+                      {copy.startBattle}
+                    </Button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {ARENA_BOSSES.map((rawBoss) => {
+                      const boss = localizeArenaBoss(rawBoss, language);
+                      const active = boss.id === selectedBossId;
+                      return (
+                        <button
+                          key={boss.id}
+                          type="button"
+                          onClick={() => {
+                            playArenaSfx('click', muted);
+                            setSelectedBossId(boss.id);
+                          }}
+                          className={`text-left rounded-[18px] border p-5 transition-all cursor-pointer flex flex-col justify-between gap-4 ${
+                            active
+                              ? 'border-[var(--green)] bg-[var(--green-light)]/50 ring-1 ring-[var(--green)]'
+                              : 'border-[var(--line)] bg-[var(--soft)]/60 hover:border-[var(--green)]/60'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span
+                                className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide text-[#1F2A24]"
+                                style={{ backgroundColor: boss.accentColor }}
+                              >
+                                {boss.difficultyLabel}
+                              </span>
+                              <h3 className="font-display text-[18px] font-semibold text-[var(--ink)] mt-2">
+                                {boss.name}
+                              </h3>
+                              <p className="text-[13px] text-[var(--muted)] mt-0.5">
+                                {boss.subtitle}
+                              </p>
+                            </div>
+                            <ArenaBossVisual bossId={boss.id} state="idle" size="sm" />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 pt-3 border-t border-[var(--line)] text-[13px] tabular-nums">
+                            <div className="text-[var(--muted)]">
+                              HP: <strong className="text-[var(--ink)]">{boss.maxHp}</strong>
+                            </div>
+                            <div className="text-[var(--muted)]">
+                              {copy.bossDmgLabel}{' '}
+                              <strong className="text-[#DC2626]">-{boss.bossAttackDamage}</strong>
+                            </div>
+                            <div className="col-span-2 text-[var(--green-dark)] font-semibold">
+                              {copy.rewardLabel(boss.rewardXp, boss.rewardCoins)}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Card>
+              )}
+
+              {battlePhase === 'PLAYING' && currentBossQuestion && (
+                <div className="space-y-4">
+                  {/* Battle Stage Card (Atmospheric Dark Forest Stage) */}
+                  <div className="relative overflow-hidden rounded-[20px] border border-[var(--line)] bg-gradient-to-b from-[#172620] via-[#1C3229] to-[#233E33] p-5 sm:p-7 text-[#F6F4EE]">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                      {/* Player HP */}
+                      <div className="sm:col-span-5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[13px] font-semibold">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Heart className="w-4 h-4 text-[var(--pink)] fill-current" />
+                            <span>{user?.name?.split(' ')[0] || copy.playerFallback}</span>
+                          </span>
+                          <span className="tabular-nums">
+                            HP {playerHp}/100 ·{' '}
+                            <span className={playerHpState.textColor}>{playerHpState.label}</span>
+                          </span>
+                        </div>
+                        <div className="h-3 rounded-full bg-black/35 overflow-hidden">
+                          <div
+                            className={`h-full transition-all duration-300 ${playerHpState.barColor}`}
+                            style={{ width: `${playerHp}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Round & Combo */}
+                      <div className="sm:col-span-2 flex sm:flex-col items-center justify-center gap-2 text-center">
+                        <span className="px-3 py-1 rounded-full bg-white/10 text-[12px] font-semibold tabular-nums">
+                          {copy.round(bossTurnsCount + 1)}
+                        </span>
+                        {bossCombo >= 2 ? (
+                          <span className="inline-flex items-center gap-1 text-[13px] font-bold text-[#FCD34D]">
+                            <Zap className="w-3.5 h-3.5 fill-current" /> Combo x{bossCombo}
+                          </span>
+                        ) : (
+                          <span className="text-[12px] text-white/70 tabular-nums">
+                            Combo x{bossCombo}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Boss HP */}
+                      <div className="sm:col-span-5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[13px] font-semibold">
+                          <span className="tabular-nums">
+                            HP {bossHp}/{selectedBoss.maxHp} ·{' '}
+                            <span className={bossHpState.textColor}>{bossHpState.label}</span>
+                          </span>
+                          <span className="truncate">{selectedBoss.name}</span>
+                        </div>
+                        <div className="h-3 rounded-full bg-black/35 overflow-hidden">
+                          <div
+                            className="h-full bg-[var(--pink)] transition-all duration-300"
+                            style={{
+                              width: `${Math.max(0, Math.round((bossHp / selectedBoss.maxHp) * 100))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-6 grid grid-cols-2 items-center justify-items-center gap-4 min-h-[165px] sm:min-h-[195px]">
+                      <div className="relative flex flex-col items-center">
+                        <AnimatePresence>
+                          {floatingPopup?.target === 'player' && (
+                            <motion.span
+                              key={floatingPopup.key}
+                              initial={{ opacity: 0, y: 12 }}
+                              animate={{ opacity: 1, y: -18 }}
+                              exit={{ opacity: 0, y: -32 }}
+                              className="absolute -top-6 z-20 font-display text-[18px] sm:text-[20px] font-bold text-[#FCA5A5]"
+                            >
+                              {floatingPopup.text}
+                            </motion.span>
+                          )}
+                        </AnimatePresence>
+                        <div
+                          className={`transition-transform duration-200 ${
+                            playerAnim === 'attack'
+                              ? 'translate-x-5 -translate-y-2 scale-110'
+                              : playerAnim === 'hurt'
+                                ? '-translate-x-3 rotate-[-8deg] opacity-75'
+                                : ''
+                          }`}
+                        >
+                          <FrogyMascot
+                            mood={
+                              playerAnim === 'hurt'
+                                ? 'reminder'
+                                : bossCombo >= 2
+                                  ? 'celebrating'
+                                  : 'studying'
+                            }
+                            equippedHat={user?.equippedHat ?? null}
+                            equippedGlasses={user?.equippedGlasses ?? null}
+                            equippedMascot={user?.equippedMascot ?? 'frogy'}
+                            size="md"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="relative flex flex-col items-center">
+                        <AnimatePresence>
+                          {floatingPopup?.target === 'boss' && (
+                            <motion.span
+                              key={floatingPopup.key}
+                              initial={{ opacity: 0, y: 12 }}
+                              animate={{ opacity: 1, y: -20 }}
+                              exit={{ opacity: 0, y: -34 }}
+                              className={`absolute -top-6 z-20 font-display text-[18px] sm:text-[22px] font-bold ${
+                                floatingPopup.tone === 'crit' ? 'text-[#FCD34D]' : 'text-[#6EE7B7]'
+                              }`}
+                            >
+                              {floatingPopup.text}
+                            </motion.span>
+                          )}
+                        </AnimatePresence>
+                        <ArenaBossVisual bossId={selectedBoss.id} state={bossAnim} size="lg" />
+                      </div>
+                    </div>
+
+                    <div className="mt-4 rounded-[12px] bg-black/30 px-4 py-2.5 text-center text-[13px] sm:text-[14px] font-medium text-white/95">
+                      {combatLog}
+                    </div>
+                  </div>
+
+                  {/* Boss Attack Question Card */}
+                  <Card padding="lg" className="space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge variant="green">
+                        {currentBossQuestion.difficulty === 'hard'
+                          ? copy.attackMcqHard
+                          : currentBossQuestion.difficulty === 'medium'
+                            ? copy.attackMcqMedium
+                            : copy.attackMcqEasy}
+                      </Badge>
+                      <button
+                        type="button"
+                        onClick={() => setBattlePhase('TITLE_MENU')}
+                        className="text-[13px] font-semibold text-[var(--muted)] hover:text-[#DC2626] cursor-pointer"
+                      >
+                        {copy.backToBossSelect}
+                      </button>
+                    </div>
+
+                    <h3 className="font-display text-[19px] sm:text-[21px] font-semibold text-[var(--ink)] leading-snug">
+                      {currentBossQuestion.question}
+                    </h3>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {currentBossQuestion.options.map((opt, idx) => {
+                        const answered = bossSelectedOpt !== null;
+                        const isRight = idx === currentBossQuestion.correctIndex;
+                        const isPicked = bossSelectedOpt === idx;
+                        const letter = String.fromCharCode(65 + idx);
+
+                        let cls =
+                          'border-[var(--line)] bg-[var(--soft)]/70 hover:border-[var(--green)] text-[var(--ink)]';
+                        if (answered) {
+                          if (isRight) {
+                            cls =
+                              'border-[var(--green)] bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[var(--ink)] font-semibold';
+                          } else if (isPicked) {
+                            cls =
+                              'border-[#DC2626] bg-[#FEE2E2] dark:bg-[#3A1E1E] text-[#B91C1C] dark:text-[#FCA5A5]';
+                          } else {
+                            cls = 'border-[var(--line)] opacity-60';
+                          }
+                        }
+
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            disabled={answered}
+                            onClick={() => handleBossAttackAnswer(idx)}
+                            className={`min-h-[54px] px-4 py-3 rounded-[16px] border text-left text-[15px] flex items-center justify-between gap-3 transition-all cursor-pointer disabled:cursor-default ${cls}`}
+                          >
+                            <span className="flex items-center gap-3 min-w-0">
+                              <span className="w-8 h-8 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] flex items-center justify-center text-[13px] font-bold shrink-0">
+                                {letter}
+                              </span>
+                              <span>{opt}</span>
+                            </span>
+                            {answered && isRight && <CheckCircle2 className="w-5 h-5 shrink-0" />}
+                            {answered && isPicked && !isRight && (
+                              <XCircle className="w-5 h-5 shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {bossSelectedOpt !== null && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="rounded-[16px] border border-[var(--line)] bg-[var(--soft)] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+                      >
+                        <p className="text-[14px] text-[var(--ink)] leading-relaxed">
+                          <strong className="text-[var(--green-dark)]">
+                            {copy.explanationPrefix}{' '}
+                          </strong>
+                          {currentBossQuestion.explanation}
+                        </p>
+                        <Button
+                          variant="primary"
+                          size="md"
+                          onClick={handleNextBossTurn}
+                          rightIcon={<ChevronRight className="w-4 h-4" />}
+                          className="shrink-0"
+                        >
+                          {bossHp <= 0
+                            ? copy.claimVictory
+                            : playerHp <= 0
+                              ? copy.viewBattleResult
+                              : copy.nextTurn}
+                        </Button>
+                      </motion.div>
+                    )}
+                  </Card>
+                </div>
+              )}
+
+              {(battlePhase === 'VICTORY' || battlePhase === 'GAME_OVER') && (
+                <Card padding="lg" className="space-y-6">
+                  <div className="flex flex-col md:flex-row items-center justify-between gap-6 pb-6 border-b border-[var(--line)]">
+                    <div className="flex items-center gap-5">
+                      <FrogyMascot
+                        mood={battlePhase === 'VICTORY' ? 'celebrating' : 'reminder'}
                         equippedHat={user?.equippedHat ?? null}
                         equippedGlasses={user?.equippedGlasses ?? null}
                         equippedMascot={user?.equippedMascot ?? 'frogy'}
                         size="md"
                       />
+                      <div>
+                        <Badge variant={battlePhase === 'VICTORY' ? 'green' : 'pink'}>
+                          {battlePhase === 'VICTORY' ? copy.victoryTag : copy.defeatTag}
+                        </Badge>
+                        <h2 className="font-display text-[24px] sm:text-[28px] font-semibold text-[var(--ink)] mt-2">
+                          {battlePhase === 'VICTORY'
+                            ? copy.bossDefeatedTitle(selectedBoss.name)
+                            : copy.bossDefeatedByTitle(selectedBoss.name)}
+                        </h2>
+                        <p className="text-[14px] text-[var(--muted)] mt-1">
+                          {battlePhase === 'VICTORY'
+                            ? copy.victoryDesc(selectedBoss.rewardXp, selectedBoss.rewardCoins)
+                            : copy.defeatDesc}
+                        </p>
+                      </div>
                     </div>
+
+                    <ArenaBossVisual
+                      bossId={selectedBoss.id}
+                      state={battlePhase === 'VICTORY' ? 'defeated' : 'idle'}
+                      size="md"
+                    />
                   </div>
 
-                  {/* Boss Fighter */}
-                  <div className="relative flex flex-col items-center">
-                    <AnimatePresence>
-                      {floatingPopup?.target === 'boss' && (
-                        <motion.span
-                          key={floatingPopup.key}
-                          initial={{ opacity: 0, y: 12 }}
-                          animate={{ opacity: 1, y: -20 }}
-                          exit={{ opacity: 0, y: -34 }}
-                          className={`absolute -top-6 z-20 font-display text-lg sm:text-2xl font-extrabold drop-shadow ${
-                            floatingPopup.tone === 'crit' ? 'text-[#fbbf24]' : 'text-[#64ffda]'
-                          }`}
-                        >
-                          {floatingPopup.text}
-                        </motion.span>
-                      )}
-                    </AnimatePresence>
-                    <ArenaBossVisual bossId={selectedBoss.id} state={bossAnim} size="lg" />
-                  </div>
-                </div>
-
-                {/* Combat Log Line */}
-                <div className="mt-4 rounded-xl bg-[#060f1d]/75 border border-[#233554] px-4 py-2.5 text-center text-xs sm:text-sm font-medium text-[#e6f1ff]">
-                  {combatLog}
-                </div>
-              </div>
-
-              {/* MCQ Attack Deck */}
-              <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-5 sm:p-7 space-y-5 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#e6f1ff] dark:bg-[#0a192f] text-xs font-bold text-[#0f766e] dark:text-[#64ffda]">
-                    {currentBossQuestion.difficulty === 'hard'
-                      ? copy.attackMcqHard
-                      : currentBossQuestion.difficulty === 'medium'
-                        ? copy.attackMcqMedium
-                        : copy.attackMcqEasy}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setBattlePhase('TITLE_MENU')}
-                    className="text-xs font-semibold text-[#4a6285] dark:text-[#a8b2d1] hover:text-[#ef4444] cursor-pointer"
-                  >
-                    {copy.backToBossSelect}
-                  </button>
-                </div>
-
-                <h3 className="font-display text-lg sm:text-xl font-bold text-[#0a192f] dark:text-[#e6f1ff] leading-snug">
-                  {currentBossQuestion.question}
-                </h3>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {currentBossQuestion.options.map((opt, idx) => {
-                    const answered = bossSelectedOpt !== null;
-                    const isRight = idx === currentBossQuestion.correctIndex;
-                    const isPicked = bossSelectedOpt === idx;
-                    const letter = String.fromCharCode(65 + idx);
-
-                    let cls =
-                      'border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] hover:border-[#FF4081] text-[#0a192f] dark:text-[#e6f1ff]';
-                    if (answered) {
-                      if (isRight) {
-                        cls =
-                          'border-[#10b981] dark:border-[#64ffda] bg-[#10b981]/14 dark:bg-[#64ffda]/15 text-[#065f46] dark:text-[#64ffda] font-semibold';
-                      } else if (isPicked) {
-                        cls =
-                          'border-[#ef4444] bg-[#ef4444]/14 text-[#b91c1c] dark:text-[#fca5a5]';
-                      } else {
-                        cls = 'border-[#c5d6ec]/50 dark:border-[#233554]/50 opacity-65';
-                      }
-                    }
-
-                    return (
-                      <button
-                        key={idx}
-                        type="button"
-                        disabled={answered}
-                        onClick={() => handleBossAttackAnswer(idx)}
-                        className={`min-h-[54px] px-4 py-3 rounded-2xl border-2 text-left text-sm sm:text-base flex items-center justify-between gap-3 transition-all cursor-pointer disabled:cursor-default ${cls}`}
-                      >
-                        <span className="flex items-center gap-3 min-w-0">
-                          <span className="w-7 h-7 rounded-lg bg-white dark:bg-[#172a45] border border-current/20 flex items-center justify-center text-xs font-mono font-bold shrink-0">
-                            {letter}
-                          </span>
-                          <span>{opt}</span>
-                        </span>
-                        {answered && isRight && <CheckCircle2 className="w-5 h-5 shrink-0" />}
-                        {answered && isPicked && !isRight && <XCircle className="w-5 h-5 shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {bossSelectedOpt !== null && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="rounded-2xl border border-[#c5d6ec] dark:border-[#2e4a72] bg-[#e6f1ff]/70 dark:bg-[#0a192f] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
-                  >
-                    <p className="text-sm text-[#172a45] dark:text-[#e6f1ff] leading-relaxed">
-                      <strong className="text-[#0f766e] dark:text-[#64ffda]">{copy.explanationPrefix} </strong>
-                      {currentBossQuestion.explanation}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleNextBossTurn}
-                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#e73370] text-white text-sm font-bold shrink-0 cursor-pointer"
-                    >
-                      <span>
-                        {bossHp <= 0
-                          ? copy.claimVictory
-                          : playerHp <= 0
-                            ? copy.viewBattleResult
-                            : copy.nextTurn}
-                      </span>
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </motion.div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* STATE 3: VICTORY OR GAME_OVER */}
-          {(battlePhase === 'VICTORY' || battlePhase === 'GAME_OVER') && (
-            <div className="rounded-3xl border border-[#c5d6ec] dark:border-[#233554] bg-white dark:bg-[#172a45] p-6 sm:p-10 space-y-6 shadow-sm">
-              <div className="flex flex-col md:flex-row items-center justify-between gap-6 pb-6 border-b border-[#dbe7f7] dark:border-[#233554]">
-                <div className="flex items-center gap-5">
-                  <FrogyMascot
-                    mood={battlePhase === 'VICTORY' ? 'celebrating' : 'reminder'}
-                    equippedHat={user?.equippedHat ?? null}
-                    equippedGlasses={user?.equippedGlasses ?? null}
-                    equippedMascot={user?.equippedMascot ?? 'frogy'}
-                    size="md"
-                  />
-                  <div>
-                    <span
-                      className={`inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider ${
-                        battlePhase === 'VICTORY'
-                          ? 'text-[#0f766e] dark:text-[#64ffda]'
-                          : 'text-[#ef4444]'
-                      }`}
-                    >
-                      {battlePhase === 'VICTORY' ? copy.victoryTag : copy.defeatTag}
-                    </span>
-                    <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-1">
-                      {battlePhase === 'VICTORY'
-                        ? copy.bossDefeatedTitle(selectedBoss.name)
-                        : copy.bossDefeatedByTitle(selectedBoss.name)}
-                    </h2>
-                    <p className="text-sm text-[#4a6285] dark:text-[#a8b2d1] mt-1">
-                      {battlePhase === 'VICTORY'
-                        ? copy.victoryDesc(selectedBoss.rewardXp, selectedBoss.rewardCoins)
-                        : copy.defeatDesc}
-                    </p>
-                  </div>
-                </div>
-
-                <ArenaBossVisual
-                  bossId={selectedBoss.id}
-                  state={battlePhase === 'VICTORY' ? 'defeated' : 'idle'}
-                  size="md"
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-3 text-center">
-                <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554] p-3.5">
-                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">{copy.correctAnsCount}</p>
-                  <p className="font-mono text-xl font-bold text-[#0a192f] dark:text-[#e6f1ff] mt-1">
-                    {bossCorrectCount}/{bossTurnsCount}
-                  </p>
-                </div>
-                <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554] p-3.5">
-                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">{copy.highestCombo}</p>
-                  <p className="font-mono text-xl font-bold text-[#FF4081] mt-1">x{maxComboReached}</p>
-                </div>
-                <div className="rounded-2xl bg-[#f4f8ff] dark:bg-[#0a192f] border border-[#c5d6ec] dark:border-[#233554] p-3.5">
-                  <p className="text-xs text-[#4a6285] dark:text-[#a8b2d1]">{copy.remainingFrogyHp}</p>
-                  <p className="font-mono text-xl font-bold text-[#0f766e] dark:text-[#64ffda] mt-1">
-                    {playerHp}%
-                  </p>
-                </div>
-              </div>
-
-              {missedBossQuestions.length > 0 && (
-                <div className="space-y-2.5">
-                  <h3 className="text-sm font-bold text-[#0a192f] dark:text-[#e6f1ff]">
-                    {copy.missedHeading(missedBossQuestions.length)}
-                  </h3>
-                  {missedBossQuestions.map((mq) => (
-                    <div
-                      key={mq.id}
-                      className="rounded-2xl border border-[#ef4444]/35 bg-[#ef4444]/8 p-3.5 text-xs sm:text-sm space-y-1"
-                    >
-                      <p className="font-semibold text-[#0a192f] dark:text-[#e6f1ff]">{mq.question}</p>
-                      <p className="text-[#0f766e] dark:text-[#64ffda] font-semibold">
-                        {copy.correctAnswerLabel} {mq.options[mq.correctIndex]}
+                  <div className="grid grid-cols-3 divide-x divide-[var(--line)] py-2 border-y border-[var(--line)] text-center">
+                    <div className="px-2">
+                      <p className="text-[13px] text-[var(--muted)]">{copy.correctAnsCount}</p>
+                      <p className="text-[20px] font-bold tabular-nums text-[var(--ink)] mt-1">
+                        {bossCorrectCount}/{bossTurnsCount}
                       </p>
-                      <p className="text-[#4a6285] dark:text-[#a8b2d1]">{mq.explanation}</p>
                     </div>
-                  ))}
-                </div>
-              )}
+                    <div className="px-2">
+                      <p className="text-[13px] text-[var(--muted)]">{copy.highestCombo}</p>
+                      <p className="text-[20px] font-bold tabular-nums text-[var(--pink)] mt-1">
+                        x{maxComboReached}
+                      </p>
+                    </div>
+                    <div className="px-2">
+                      <p className="text-[13px] text-[var(--muted)]">{copy.remainingFrogyHp}</p>
+                      <p className="text-[20px] font-bold tabular-nums text-[var(--green-dark)] mt-1">
+                        {playerHp}%
+                      </p>
+                    </div>
+                  </div>
 
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => startBossBattle()}
-                  className="inline-flex items-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#FF4081] hover:bg-[#e73370] text-white text-sm font-bold cursor-pointer"
-                >
-                  <RotateCw className="w-4 h-4" />
-                  <span>{battlePhase === 'VICTORY' ? copy.fightAgain : copy.tryAgain}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBattlePhase('TITLE_MENU')}
-                  className="inline-flex items-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl border border-[#c5d6ec] dark:border-[#233554] bg-[#f4f8ff] dark:bg-[#0a192f] text-sm font-semibold text-[#0a192f] dark:text-[#e6f1ff] cursor-pointer"
-                >
-                  <span>{copy.chooseAnotherBoss}</span>
-                </button>
-              </div>
-            </div>
+                  {missedBossQuestions.length > 0 && (
+                    <div className="space-y-2">
+                      <h3 className="text-[15px] font-semibold text-[var(--ink)]">
+                        {copy.missedHeading(missedBossQuestions.length)}
+                      </h3>
+                      <div className="divide-y divide-[var(--line)]">
+                        {missedBossQuestions.map((mq) => (
+                          <div key={mq.id} className="py-3 first:pt-0 last:pb-0 text-[13px] space-y-1">
+                            <p className="font-semibold text-[var(--ink)]">{mq.question}</p>
+                            <p className="text-[var(--green-dark)] font-semibold">
+                              {copy.correctAnswerLabel} {mq.options[mq.correctIndex]}
+                            </p>
+                            <p className="text-[var(--muted)]">{mq.explanation}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-3 pt-2">
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      onClick={() => startBossBattle()}
+                      leftIcon={<RotateCw className="w-4 h-4" />}
+                    >
+                      {battlePhase === 'VICTORY' ? copy.fightAgain : copy.tryAgain}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      onClick={() => setBattlePhase('TITLE_MENU')}
+                    >
+                      {copy.chooseAnotherBoss}
+                    </Button>
+                  </div>
+                </Card>
+              )}
+            </section>
           )}
-        </section>
+        </div>
       )}
     </div>
   );
