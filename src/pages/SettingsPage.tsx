@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Bell,
-  BellOff,
   BellRing,
   CalendarClock,
   CheckCircle2,
@@ -17,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useLofiAudio } from '../context/AudioContext';
+import { useMotionPreferences } from '../context/MotionPreferencesContext';
 import { APP_COPY } from '../lib/i18n';
 import { LmsIntegrationPage } from './LmsIntegrationPage';
 import { resetOnboardingTour } from '../components/OnboardingTour';
@@ -45,8 +44,18 @@ export function SettingsPage() {
     showToast,
   } = useApp();
   const { sfxMuted, toggleSfxMuted } = useLofiAudio();
+  const {
+    animationsEnabled,
+    toggleAnimations,
+    sfxEnabled,
+    setSfxEnabled,
+    showFrogy,
+    toggleShowFrogy,
+    osReducedMotion,
+  } = useMotionPreferences();
   const navigate = useNavigate();
 
+  const isEn = language === 'en';
   const t = APP_COPY[language].settings;
   const navT = APP_COPY[language].nav;
   const pwaT = APP_COPY[language].pwa;
@@ -209,27 +218,131 @@ export function SettingsPage() {
             </div>
           </Card>
 
-          {/* Audio & Guide Card */}
+          {/* Audio, Motion & Companion Card */}
           <Card padding="lg" className="lg:col-span-6 divide-y divide-[var(--line)]">
-            <div className="pb-4 flex items-center justify-between gap-4">
+            <div className="pb-4 space-y-3">
               <div>
                 <h2 className="font-display text-[17px] font-semibold text-[var(--ink)]">
                   {t.audioTitle}
                 </h2>
                 <p className="text-[13px] text-[var(--muted)] mt-0.5">
-                  {sfxMuted ? t.sfxMuted : t.sfxActive}
+                  {isEn
+                    ? 'Control sound effects, UI animations, and Frogy companion.'
+                    : 'Atur efek suara, animasi antarmuka, dan pendamping Frogy.'}
                 </p>
               </div>
-              <Button
-                variant={sfxMuted ? 'secondary' : 'primary'}
-                size="sm"
-                onClick={toggleSfxMuted}
-                leftIcon={
-                  sfxMuted ? <BellOff className="w-4 h-4" /> : <Bell className="w-4 h-4" />
-                }
-              >
-                {sfxMuted ? navT.sfxOff : navT.sfxOn}
-              </Button>
+
+              <div className="divide-y divide-[var(--line)]">
+                {/* Toggle: Animasi */}
+                <div className="flex items-center justify-between gap-4 py-3">
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-semibold text-[var(--ink)]">
+                      {isEn ? 'Animations' : 'Animasi'}
+                    </p>
+                    <p className="text-[12px] text-[var(--muted)] mt-0.5">
+                      {osReducedMotion
+                        ? isEn
+                          ? 'Reduced motion active in system settings.'
+                          : 'Gerakan dikurangi mengikuti pengaturan perangkat.'
+                        : animationsEnabled
+                          ? isEn
+                            ? 'Smooth transitions and celebrations active.'
+                            : 'Transisi halus dan perayaan aktif.'
+                          : isEn
+                            ? 'Simple fade transitions only.'
+                            : 'Hanya efek pudar sederhana.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={animationsEnabled}
+                    aria-label={isEn ? 'Animations' : 'Animasi'}
+                    onClick={toggleAnimations}
+                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                      animationsEnabled
+                        ? 'bg-[var(--green)] border-[var(--green)]'
+                        : 'bg-[var(--soft)] border-[var(--line)]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
+                        animationsEnabled ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Toggle: Efek suara */}
+                <div className="flex items-center justify-between gap-4 py-3">
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-semibold text-[var(--ink)]">
+                      {isEn ? 'Sound Effects' : 'Efek suara'}
+                    </p>
+                    <p className="text-[12px] text-[var(--muted)] mt-0.5">
+                      {sfxEnabled && !sfxMuted ? t.sfxActive : t.sfxMuted}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={sfxEnabled && !sfxMuted}
+                    aria-label={isEn ? 'Sound Effects' : 'Efek suara'}
+                    onClick={() => {
+                      const next = !(sfxEnabled && !sfxMuted);
+                      setSfxEnabled(next);
+                      if (sfxMuted !== !next) toggleSfxMuted();
+                    }}
+                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                      sfxEnabled && !sfxMuted
+                        ? 'bg-[var(--green)] border-[var(--green)]'
+                        : 'bg-[var(--soft)] border-[var(--line)]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
+                        sfxEnabled && !sfxMuted ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Toggle: Tampilkan Frogy */}
+                <div className="flex items-center justify-between gap-4 pt-3">
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-semibold text-[var(--ink)]">
+                      {isEn ? 'Show Frogy' : 'Tampilkan Frogy'}
+                    </p>
+                    <p className="text-[12px] text-[var(--muted)] mt-0.5">
+                      {showFrogy
+                        ? isEn
+                          ? 'Frogy accompanies you across pages.'
+                          : 'Frogy menemanimu di setiap halaman.'
+                        : isEn
+                          ? 'Frogy companion is hidden.'
+                          : 'Maskot pendamping disembunyikan.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showFrogy}
+                    aria-label={isEn ? 'Show Frogy' : 'Tampilkan Frogy'}
+                    onClick={toggleShowFrogy}
+                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                      showFrogy
+                        ? 'bg-[var(--green)] border-[var(--green)]'
+                        : 'bg-[var(--soft)] border-[var(--line)]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
+                        showFrogy ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div className="pt-4 space-y-3">

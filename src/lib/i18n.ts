@@ -1311,7 +1311,7 @@ export const APP_COPY = {
     },
     celebration: {
       levelUpEyebrow: 'Naik Level!',
-      levelUpTitle: (lvl: number) => `Selamat! Kamu Mencapai Level ${lvl}`,
+      levelUpTitle: (lvl: number) => `Naik ke Level ${lvl}!`,
       levelUpDesc: 'Konsistensi belajarmu membuahkan hasil. Terus taklukkan materi dan kumpulkan koin!',
       bossEyebrow: 'Kemenangan Mutlak!',
       bossTitle: (boss: string) => `${boss} Berhasil Dikalahkan!`,
@@ -1323,7 +1323,7 @@ export const APP_COPY = {
       coinsLabel: 'Bonus Koin',
       muteSfx: 'Bisukan Suara',
       unmuteSfx: 'Aktifkan Suara',
-      continueBtn: 'Lanjutkan Belajar',
+      continueBtn: 'Lanjut',
     },
     landing: {
       navFeatures: 'Manfaat',
@@ -2788,7 +2788,7 @@ export const APP_COPY = {
     },
     celebration: {
       levelUpEyebrow: 'Level Up!',
-      levelUpTitle: (lvl: number) => `Awesome! You Reached Level ${lvl}`,
+      levelUpTitle: (lvl: number) => `Level Up to Level ${lvl}!`,
       levelUpDesc: 'Your steady study habit is paying off. Keep mastering materials and stacking coins!',
       bossEyebrow: 'Total Victory!',
       bossTitle: (boss: string) => `${boss} Defeated!`,
@@ -2800,7 +2800,7 @@ export const APP_COPY = {
       coinsLabel: 'Coins Earned',
       muteSfx: 'Mute Audio',
       unmuteSfx: 'Unmute Audio',
-      continueBtn: 'Keep Studying',
+      continueBtn: 'Continue',
     },
     landing: {
       navFeatures: 'Benefits',

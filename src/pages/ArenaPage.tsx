@@ -28,6 +28,10 @@ import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { useLofiAudio } from '../context/AudioContext';
+import { useReward } from '../context/RewardContext';
+import { useReducedMotionPref } from '../context/MotionPreferencesContext';
+import { useMascot } from '../context/MascotContext';
+import { sfx } from '../lib/sfx';
 import { apiRequest } from '../lib/api';
 import { APP_COPY } from '../lib/i18n';
 import {
@@ -100,6 +104,9 @@ export function ArenaPage() {
   const [searchParams] = useSearchParams();
   const initialUrlTopic = searchParams.get('topic')?.trim() || '';
   const { sfxMuted: muted, toggleSfxMuted } = useLofiAudio();
+  const { reward } = useReward();
+  const reducedMotion = useReducedMotionPref();
+  const { triggerReaction } = useMascot();
   const copy = APP_COPY[language].arena;
   const isEn = language === 'en';
 
@@ -172,6 +179,10 @@ export function ArenaPage() {
     key: number;
   } | null>(null);
   const [bossRewardClaimed, setBossRewardClaimed] = useState(false);
+  const [critShakeKey, setCritShakeKey] = useState(0);
+  const [bossGhostHp, setBossGhostHp] = useState(100);
+  const quizNextBtnRef = useRef<HTMLDivElement | null>(null);
+  const bossActionRef = useRef<HTMLDivElement | null>(null);
 
   const selectedBoss: ArenaBossProfile = useMemo(() => {
     const raw = ARENA_BOSSES.find((b) => b.id === selectedBossId) || ARENA_BOSSES[0];
@@ -514,14 +525,18 @@ export function ArenaPage() {
     if (isCorrect) {
       const nextCombo = quizCombo + 1;
       setQuizCombo(nextCombo);
+      sfx.play('success', muted);
       playArenaSfx(nextCombo >= 3 ? 'crit' : 'hit', muted);
+      triggerReaction('happy', 1200);
     } else {
       setQuizCombo(0);
+      sfx.play('wrong', muted);
       playArenaSfx('hurt', muted);
+      triggerReaction('sad', 1200);
     }
   };
 
-  const handleNextQuizQuestion = () => {
+  const handleNextQuizQuestion = (e?: React.MouseEvent<HTMLButtonElement>) => {
     if (quizIndex + 1 >= quizQuestions.length) {
       setQuizFinished(true);
       const passed = quizCorrectCount >= Math.ceil(quizQuestions.length * 0.6);
@@ -530,6 +545,14 @@ export function ArenaPage() {
         const xp = 15 + quizCorrectCount * 8;
         const coins = 8 + quizCorrectCount * 4;
         setQuizRewardClaimed(true);
+        sfx.play('success', muted);
+        triggerReaction('celebrate', 2000);
+        reward({
+          coins,
+          xp,
+          fromElement: e?.currentTarget ?? quizNextBtnRef.current,
+          withSmallConfetti: true,
+        });
         awardArenaReward(xp, coins, copy.quizCompleteToast(deckTitle)).catch(() => {});
       }
     } else {
@@ -552,6 +575,7 @@ export function ArenaPage() {
     setBossDeck((prev) => randomizeBossDeck(prev.length > 0 ? prev : starterPack.bossQuestions));
     setPlayerHp(100);
     setBossHp(boss.maxHp);
+    setBossGhostHp(boss.maxHp);
     setBossQuestionIndex(0);
     setBossSelectedOpt(null);
     setBossCombo(0);
@@ -589,6 +613,10 @@ export function ArenaPage() {
       setMaxComboReached((m) => Math.max(m, nextCombo));
       setBossCorrectCount((c) => c + 1);
       setBossHp(nextBossHp);
+      window.setTimeout(() => setBossGhostHp(nextBossHp), 280);
+      if (isCrit && !reducedMotion) {
+        setCritShakeKey((k) => k + 1);
+      }
       setPlayerAnim('attack');
       setBossAnim(nextBossHp === 0 ? 'defeated' : 'hit');
       setFloatingPopup({
@@ -602,7 +630,9 @@ export function ArenaPage() {
           ? copy.combatCrit(nextCombo, selectedBoss.name, dmg)
           : copy.combatHit(dmg, selectedBoss.name)
       );
+      sfx.play('success', muted);
       playArenaSfx(isCrit ? 'crit' : 'hit', muted);
+      triggerReaction('happy', 1200);
 
       setTimeout(() => {
         setPlayerAnim('idle');
@@ -625,7 +655,9 @@ export function ArenaPage() {
         key: Date.now(),
       });
       setCombatLog(copy.combatMiss(selectedBoss.name, dmg));
+      sfx.play('wrong', muted);
       playArenaSfx('hurt', muted);
+      triggerReaction('sad', 1200);
 
       setTimeout(() => {
         setBossAnim('idle');
@@ -634,12 +666,20 @@ export function ArenaPage() {
     }
   };
 
-  const handleNextBossTurn = () => {
+  const handleNextBossTurn = (e?: React.MouseEvent<HTMLButtonElement>) => {
     if (bossHp <= 0) {
       setBattlePhase('VICTORY');
+      sfx.play('levelup', muted);
       playArenaSfx('win', muted);
+      triggerReaction('celebrate', 2200);
       if (!bossRewardClaimed) {
         setBossRewardClaimed(true);
+        reward({
+          coins: selectedBoss.rewardCoins,
+          xp: selectedBoss.rewardXp,
+          fromElement: e?.currentTarget ?? bossActionRef.current,
+          withSmallConfetti: true,
+        });
         triggerCelebration({
           kind: 'bossDefeat',
           bossName: selectedBoss.name,
@@ -1129,78 +1169,105 @@ export function ArenaPage() {
 
               {currentCard && (
                 <div className="space-y-4">
-                  <Card
-                    padding="lg"
-                    onClick={flipCard}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') flipCard();
-                    }}
-                    aria-label={copy.clickOrSpace}
-                    className="min-h-[280px] sm:min-h-[320px] hover:border-[var(--green)] transition-all cursor-pointer flex flex-col justify-between select-none"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <Badge variant={isFlipped ? 'green' : 'pink'}>
-                        {isFlipped ? copy.cardBackBadge : copy.cardFrontBadge}
-                      </Badge>
-
-                      <div className="flex items-center gap-2">
-                        {knownCardIds.has(currentCard.id) && (
-                          <span className="text-[13px] font-semibold text-[var(--green-dark)] inline-flex items-center gap-1">
-                            <CheckCircle2 className="w-4 h-4" /> {copy.knownTag}
-                          </span>
-                        )}
-                        <span className="text-[13px] text-[var(--muted)] inline-flex items-center gap-1">
-                          <RotateCw className="w-3.5 h-3.5" /> {copy.clickOrSpace}
-                        </span>
-                      </div>
-                    </div>
-
-                    <AnimatePresence mode="wait">
-                      <motion.div
-                        key={`${currentCard.id}-${isFlipped ? 'back' : 'front'}`}
-                        initial={{ opacity: 0, y: 10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -10 }}
-                        transition={{ duration: 0.16 }}
-                        className="my-auto py-6 text-center space-y-4"
+                  <div className="perspective-1000">
+                    <motion.div
+                      onClick={flipCard}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') flipCard();
+                      }}
+                      aria-label={copy.clickOrSpace}
+                      animate={
+                        reducedMotion
+                          ? { rotateY: 0 }
+                          : { rotateY: isFlipped ? 180 : 0 }
+                      }
+                      transition={
+                        reducedMotion
+                          ? { duration: 0.01 }
+                          : { type: 'spring', stiffness: 320, damping: 26 }
+                      }
+                      className="relative min-h-[290px] sm:min-h-[330px] preserve-3d cursor-pointer select-none"
+                    >
+                      {/* FRONT FACE */}
+                      <div
+                        className={`backface-hidden absolute inset-0 rounded-[20px] border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)] shadow-[var(--shadow-card)] p-6 sm:p-7 flex flex-col justify-between ${
+                          reducedMotion && isFlipped ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                        }`}
                       >
-                        <p
-                          className={`font-display leading-relaxed ${
-                            isFlipped
-                              ? 'text-[18px] sm:text-[21px] font-semibold text-[var(--green-dark)]'
-                              : 'text-[21px] sm:text-[25px] font-semibold text-[var(--ink)]'
-                          }`}
-                        >
-                          {isFlipped ? currentCard.back : currentCard.front}
-                        </p>
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge variant="pink">{copy.cardFrontBadge}</Badge>
+                          <div className="flex items-center gap-2">
+                            {knownCardIds.has(currentCard.id) && (
+                              <span className="text-[13px] font-semibold text-[var(--green-dark)] inline-flex items-center gap-1">
+                                <CheckCircle2 className="w-4 h-4" /> {copy.knownTag}
+                              </span>
+                            )}
+                            <span className="text-[13px] text-[var(--muted)] inline-flex items-center gap-1">
+                              <RotateCw className="w-3.5 h-3.5" /> {copy.clickOrSpace}
+                            </span>
+                          </div>
+                        </div>
 
-                        {!isFlipped && showHint && (
-                          <p className="inline-block rounded-[14px] bg-[var(--yellow-light)] px-4 py-2 text-[13px] text-[var(--ink)] border border-[var(--line)]">
-                            💡 {copy.hintPrefix} {currentCard.hint}
+                        <div className="my-auto py-5 text-center space-y-4">
+                          <p className="font-display text-[21px] sm:text-[25px] font-semibold leading-relaxed text-[var(--ink)]">
+                            {currentCard.front}
                           </p>
-                        )}
-                      </motion.div>
-                    </AnimatePresence>
+                          {showHint && (
+                            <p className="inline-block rounded-[14px] bg-[var(--yellow-light)] px-4 py-2 text-[13px] text-[var(--ink)] border border-[var(--line)]">
+                              💡 {copy.hintPrefix} {currentCard.hint}
+                            </p>
+                          )}
+                        </div>
 
-                    <div className="flex items-center justify-between pt-3 border-t border-[var(--line)]">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          playArenaSfx('click', muted);
-                          setShowHint((s) => !s);
-                        }}
-                        className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer py-1"
+                        <div className="flex items-center justify-between pt-3 border-t border-[var(--line)]">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              playArenaSfx('click', muted);
+                              setShowHint((s) => !s);
+                            }}
+                            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer py-1"
+                          >
+                            <HelpCircle className="w-4 h-4" />
+                            <span>{showHint ? copy.hideHint : copy.showHint}</span>
+                          </button>
+
+                          <span className="text-[12px] text-[var(--muted)]">{copy.navKeysHint}</span>
+                        </div>
+                      </div>
+
+                      {/* BACK FACE */}
+                      <div
+                        style={reducedMotion ? undefined : { transform: 'rotateY(180deg)' }}
+                        className={`backface-hidden absolute inset-0 rounded-[20px] border border-[var(--green)]/45 bg-[var(--green-light)]/45 bg-[var(--surface)] shadow-[var(--shadow-card)] p-6 sm:p-7 flex flex-col justify-between ${
+                          reducedMotion && !isFlipped ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                        }`}
                       >
-                        <HelpCircle className="w-4 h-4" />
-                        <span>{showHint ? copy.hideHint : copy.showHint}</span>
-                      </button>
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge variant="green">{copy.cardBackBadge}</Badge>
+                          <span className="text-[13px] text-[var(--muted)] inline-flex items-center gap-1">
+                            <RotateCw className="w-3.5 h-3.5" /> {copy.clickOrSpace}
+                          </span>
+                        </div>
 
-                      <span className="text-[12px] text-[var(--muted)]">{copy.navKeysHint}</span>
-                    </div>
-                  </Card>
+                        <div className="my-auto py-5 text-center">
+                          <p className="font-display text-[18px] sm:text-[21px] font-semibold leading-relaxed text-[var(--green-dark)] dark:text-[#7CE0B0]">
+                            {currentCard.back}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-3 border-t border-[var(--line)]">
+                          <span className="text-[12px] text-[var(--muted)]">{copy.navKeysHint}</span>
+                          <span className="text-[12px] font-semibold text-[var(--green)]">
+                            {isEn ? 'Tap to flip back' : 'Klik untuk balik lagi'}
+                          </span>
+                        </div>
+                      </div>
+                    </motion.div>
+                  </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <Button
@@ -1261,9 +1328,17 @@ export function ArenaPage() {
                         {!flashcardRewardClaimed && (
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={(e) => {
                               setFlashcardRewardClaimed(true);
+                              sfx.play('success', muted);
                               playArenaSfx('win', muted);
+                              triggerReaction('celebrate', 1800);
+                              reward({
+                                coins: 10,
+                                xp: 20,
+                                fromElement: e.currentTarget,
+                                withSmallConfetti: true,
+                              });
                               awardArenaReward(20, 10, copy.masteredToast).catch(() => {});
                             }}
                             className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--pink)] text-white text-[14px] font-semibold cursor-pointer"
@@ -1381,12 +1456,27 @@ export function ArenaPage() {
                       }
 
                       return (
-                        <button
+                        <motion.button
                           key={idx}
                           type="button"
                           disabled={answered}
                           onClick={() => handleSelectQuizOption(idx)}
-                          className={`w-full min-h-[54px] px-4 py-3 rounded-[16px] border text-left text-[15px] transition-all flex items-center justify-between gap-3 cursor-pointer disabled:cursor-default ${btnCls}`}
+                          animate={
+                            reducedMotion
+                              ? undefined
+                              : answered && isPicked && isCorrectOpt
+                                ? { scale: [1, 1.035, 1] }
+                                : answered && isPicked && !isCorrectOpt
+                                  ? { x: [0, -8, 8, -6, 6, -3, 0] }
+                                  : { scale: 1, x: 0 }
+                          }
+                          transition={
+                            answered && isPicked && !isCorrectOpt
+                              ? { duration: 0.3 }
+                              : { duration: 0.24, ease: [0.16, 1, 0.3, 1] }
+                          }
+                          whileTap={answered || reducedMotion ? undefined : { scale: 0.98 }}
+                          className={`w-full min-h-[54px] px-4 py-3 rounded-[16px] border text-left text-[15px] transition-colors flex items-center justify-between gap-3 cursor-pointer disabled:cursor-default ${btnCls}`}
                         >
                           <span className="flex items-center gap-3 min-w-0">
                             <span className="w-8 h-8 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] flex items-center justify-center text-[13px] font-bold shrink-0">
@@ -1398,13 +1488,14 @@ export function ArenaPage() {
                           {answered && isPicked && !isCorrectOpt && (
                             <XCircle className="w-5 h-5 shrink-0" />
                           )}
-                        </button>
+                        </motion.button>
                       );
                     })}
                   </div>
 
                   {quizSelected !== null && (
                     <motion.div
+                      ref={quizNextBtnRef}
                       initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
                       className="pt-4 border-t border-[var(--line)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
@@ -1429,7 +1520,7 @@ export function ArenaPage() {
                       <Button
                         variant="primary"
                         size="lg"
-                        onClick={handleNextQuizQuestion}
+                        onClick={(e) => handleNextQuizQuestion(e)}
                         rightIcon={<ChevronRight className="w-4 h-4" />}
                         className="shrink-0"
                       >
@@ -1622,7 +1713,16 @@ export function ArenaPage() {
               )}
 
               {battlePhase === 'PLAYING' && currentBossQuestion && (
-                <div className="space-y-4">
+                <motion.div
+                  key={`stage-shake-${critShakeKey}`}
+                  animate={
+                    !reducedMotion && critShakeKey > 0
+                      ? { x: [0, -4, 4, -3, 3, 0] }
+                      : { x: 0 }
+                  }
+                  transition={{ duration: 0.24 }}
+                  className="space-y-4"
+                >
                   {/* Battle Stage Card (Atmospheric Dark Forest Stage) */}
                   <div className="relative overflow-hidden rounded-[20px] border border-[var(--line)] bg-gradient-to-b from-[#172620] via-[#1C3229] to-[#233E33] p-5 sm:p-7 text-[#F6F4EE]">
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
@@ -1640,8 +1740,8 @@ export function ArenaPage() {
                         </div>
                         <div className="h-3 rounded-full bg-black/35 overflow-hidden">
                           <div
-                            className={`h-full transition-all duration-300 ${playerHpState.barColor}`}
-                            style={{ width: `${playerHp}%` }}
+                            className={`h-full w-full origin-left transition-transform duration-300 ${playerHpState.barColor}`}
+                            style={{ transform: `scaleX(${Math.max(0, playerHp / 100)})` }}
                           />
                         </div>
                       </div>
@@ -1662,7 +1762,7 @@ export function ArenaPage() {
                         )}
                       </div>
 
-                      {/* Boss HP */}
+                      {/* Boss HP with white trailing Damage Ghost bar */}
                       <div className="sm:col-span-5 space-y-1.5">
                         <div className="flex items-center justify-between text-[13px] font-semibold">
                           <span className="tabular-nums">
@@ -1671,11 +1771,25 @@ export function ArenaPage() {
                           </span>
                           <span className="truncate">{selectedBoss.name}</span>
                         </div>
-                        <div className="h-3 rounded-full bg-black/35 overflow-hidden">
+                        <div className="relative h-3 rounded-full bg-black/35 overflow-hidden">
+                          {/* White trailing damage ghost bar */}
                           <div
-                            className="h-full bg-[var(--pink)] transition-all duration-300"
+                            className="absolute inset-0 bg-white/85 origin-left transition-transform duration-500 ease-out"
                             style={{
-                              width: `${Math.max(0, Math.round((bossHp / selectedBoss.maxHp) * 100))}%`,
+                              transform: `scaleX(${Math.max(
+                                0,
+                                Math.min(1, bossGhostHp / Math.max(1, selectedBoss.maxHp))
+                              )})`,
+                            }}
+                          />
+                          {/* Actual Boss HP */}
+                          <div
+                            className="relative z-10 h-full w-full bg-[var(--pink)] origin-left transition-transform duration-200 ease-out"
+                            style={{
+                              transform: `scaleX(${Math.max(
+                                0,
+                                Math.min(1, bossHp / Math.max(1, selectedBoss.maxHp))
+                              )})`,
                             }}
                           />
                         </div>
@@ -1738,7 +1852,24 @@ export function ArenaPage() {
                             </motion.span>
                           )}
                         </AnimatePresence>
-                        <ArenaBossVisual bossId={selectedBoss.id} state={bossAnim} size="lg" />
+                        <motion.div
+                          animate={
+                            reducedMotion
+                              ? undefined
+                              : bossAnim === 'defeated'
+                                ? { scale: [1, 1.08, 0.25], opacity: [1, 1, 0], rotate: [0, -8, 18] }
+                                : bossAnim === 'hit'
+                                  ? { x: [0, -7, 7, -5, 5, 0] }
+                                  : { scale: 1, opacity: 1, x: 0, rotate: 0 }
+                          }
+                          transition={
+                            bossAnim === 'defeated'
+                              ? { duration: 0.55, ease: 'easeInOut' }
+                              : { duration: 0.28 }
+                          }
+                        >
+                          <ArenaBossVisual bossId={selectedBoss.id} state={bossAnim} size="lg" />
+                        </motion.div>
                       </div>
                     </div>
 
@@ -1792,12 +1923,27 @@ export function ArenaPage() {
                         }
 
                         return (
-                          <button
+                          <motion.button
                             key={idx}
                             type="button"
                             disabled={answered}
                             onClick={() => handleBossAttackAnswer(idx)}
-                            className={`min-h-[54px] px-4 py-3 rounded-[16px] border text-left text-[15px] flex items-center justify-between gap-3 transition-all cursor-pointer disabled:cursor-default ${cls}`}
+                            animate={
+                              reducedMotion
+                                ? undefined
+                                : answered && isPicked && isRight
+                                  ? { scale: [1, 1.035, 1] }
+                                  : answered && isPicked && !isRight
+                                    ? { x: [0, -8, 8, -6, 6, -3, 0] }
+                                    : { scale: 1, x: 0 }
+                            }
+                            transition={
+                              answered && isPicked && !isRight
+                                ? { duration: 0.3 }
+                                : { duration: 0.24, ease: [0.16, 1, 0.3, 1] }
+                            }
+                            whileTap={answered || reducedMotion ? undefined : { scale: 0.98 }}
+                            className={`min-h-[54px] px-4 py-3 rounded-[16px] border text-left text-[15px] flex items-center justify-between gap-3 transition-colors cursor-pointer disabled:cursor-default ${cls}`}
                           >
                             <span className="flex items-center gap-3 min-w-0">
                               <span className="w-8 h-8 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] flex items-center justify-center text-[13px] font-bold shrink-0">
@@ -1809,13 +1955,14 @@ export function ArenaPage() {
                             {answered && isPicked && !isRight && (
                               <XCircle className="w-5 h-5 shrink-0" />
                             )}
-                          </button>
+                          </motion.button>
                         );
                       })}
                     </div>
 
                     {bossSelectedOpt !== null && (
                       <motion.div
+                        ref={bossActionRef}
                         initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
                         className="rounded-[16px] border border-[var(--line)] bg-[var(--soft)] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
@@ -1829,7 +1976,7 @@ export function ArenaPage() {
                         <Button
                           variant="primary"
                           size="md"
-                          onClick={handleNextBossTurn}
+                          onClick={(e) => handleNextBossTurn(e)}
                           rightIcon={<ChevronRight className="w-4 h-4" />}
                           className="shrink-0"
                         >
@@ -1842,7 +1989,7 @@ export function ArenaPage() {
                       </motion.div>
                     )}
                   </Card>
-                </div>
+                </motion.div>
               )}
 
               {(battlePhase === 'VICTORY' || battlePhase === 'GAME_OVER') && (

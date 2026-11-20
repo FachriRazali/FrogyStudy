@@ -1,8 +1,14 @@
 import React from 'react';
+import { motion } from 'motion/react';
+import { useReducedMotionPref } from '../../context/MotionPreferencesContext';
 
 export type CardTone = 'default' | 'soft' | 'green' | 'yellow' | 'pink';
 
-export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
+export interface CardProps
+  extends Omit<
+    React.HTMLAttributes<HTMLDivElement>,
+    'onDrag' | 'onDragStart' | 'onDragEnd' | 'onAnimationStart'
+  > {
   tone?: CardTone;
   padding?: 'none' | 'sm' | 'md' | 'lg';
   hoverable?: boolean;
@@ -32,11 +38,26 @@ export function Card({
   children,
   ...rest
 }: CardProps) {
+  const reducedMotion = useReducedMotionPref();
+  const isInteractive = hoverable || typeof rest.onClick === 'function';
+
+  if (isInteractive) {
+    return (
+      <motion.div
+        whileHover={reducedMotion ? undefined : { y: -2 }}
+        whileTap={reducedMotion || typeof rest.onClick !== 'function' ? undefined : { scale: 0.99 }}
+        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+        className={`rounded-[20px] transition-[border-color,box-shadow] duration-150 ${TONE_CLASSES[tone]} ${PADDING_CLASSES[padding]} hover:border-[var(--green)]/45 hover:shadow-[var(--shadow-soft)] ${className}`}
+        {...rest}
+      >
+        {children}
+      </motion.div>
+    );
+  }
+
   return (
     <div
-      className={`rounded-[20px] transition-all duration-150 ${TONE_CLASSES[tone]} ${PADDING_CLASSES[padding]} ${
-        hoverable ? 'hover:border-[var(--green)]/45 hover:shadow-md' : ''
-      } ${className}`}
+      className={`rounded-[20px] transition-colors duration-150 ${TONE_CLASSES[tone]} ${PADDING_CLASSES[padding]} ${className}`}
       {...rest}
     >
       {children}

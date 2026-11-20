@@ -240,7 +240,7 @@ export function LofiPlayerDock() {
     : 'bottom-24 lg:bottom-5 right-4 sm:right-5 items-end';
 
   return (
-    <div className={`fixed z-30 flex flex-col gap-2 ${positionClasses}`}>
+    <div data-mascot-avoid="true" className={`fixed z-30 flex flex-col gap-2 ${positionClasses}`}>
       <AnimatePresence>
         {dockExpanded && (
           <motion.div

@@ -30,8 +30,12 @@ import {
   Check,
   SlidersHorizontal,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { apiRequest, formatFileSize } from '../lib/api';
 import { useApp } from '../context/AppContext';
+import { useReward } from '../context/RewardContext';
+import { useReducedMotionPref } from '../context/MotionPreferencesContext';
+import { useMascot } from '../context/MascotContext';
 import { APP_COPY } from '../lib/i18n';
 import { ViewerMascotBuddy } from '../components/ViewerMascotBuddy';
 import { InkCanvas } from '../components/InkCanvas';
@@ -69,7 +73,7 @@ import {
   StudyFile,
   WorkspacePage,
 } from '../types';
-import { Button, Card, EmptyState, SegmentedControl } from '../components/ui';
+import { AnimatedCheck, Button, Card, EmptyState, SegmentedControl, Skeleton } from '../components/ui';
 
 const INK_COLORS = [
   { labelId: 'Hitam Tinta', labelEn: 'Ink Black', value: '#1F2A24' },
@@ -985,11 +989,26 @@ export function ViewerPage() {
     }
   };
 
-  const handleMarkComplete = async () => {
+  const { reward } = useReward();
+  const reducedMotion = useReducedMotionPref();
+  const { triggerReaction } = useMascot();
+
+  const handleMarkComplete = async (e?: React.MouseEvent<HTMLButtonElement>) => {
     if (!file || completing) return;
+    const wasCompleted = file.status === 'COMPLETED';
+    const fromEl = e?.currentTarget ?? null;
     setCompleting(true);
     try {
       await toggleFileComplete(file);
+      if (!wasCompleted) {
+        reward({
+          coins: 20,
+          xp: 50,
+          fromElement: fromEl,
+          withSmallConfetti: true,
+        });
+        triggerReaction('happy', 1800);
+      }
     } catch (err: any) {
       showToast(t.toastStatusErr, err.message, 'error');
     } finally {
@@ -999,9 +1018,9 @@ export function ViewerPage() {
 
   if (!authReady || loadingUser || resolvingDirectFile) {
     return (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 animate-pulse">
-        <div className="lg:col-span-6 h-[72vh] rounded-[20px] bg-[var(--soft)]" />
-        <div className="lg:col-span-6 h-[72vh] rounded-[20px] bg-[var(--soft)]" />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <Skeleton className="lg:col-span-6 h-[72vh] rounded-[20px]" />
+        <Skeleton className="lg:col-span-6 h-[72vh] rounded-[20px]" />
       </div>
     );
   }
@@ -1333,7 +1352,7 @@ export function ViewerPage() {
               size="md"
               disabled={completing}
               onClick={handleMarkComplete}
-              leftIcon={<CheckCircle2 className="w-4 h-4" />}
+              leftIcon={<AnimatedCheck checked={isCompleted} size={17} />}
               className={
                 isCompleted
                   ? 'bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#7CE0B0] border-[var(--green)]/30'
@@ -1431,9 +1450,15 @@ export function ViewerPage() {
                 <h2 className="font-display text-[18px] font-semibold text-[var(--ink)]">
                   {t.notesSpace}
                 </h2>
-                <span className="text-[13px] font-medium text-[var(--green-dark)] dark:text-[#7CE0B0] truncate">
+                <motion.span
+                  key={notesSavedLabel}
+                  initial={reducedMotion ? undefined : { opacity: 0.35 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.22 }}
+                  className="text-[13px] font-medium text-[var(--green-dark)] dark:text-[#7CE0B0] truncate"
+                >
                   {notesSavedLabel}
-                </span>
+                </motion.span>
               </div>
 
               {/* Subtle Format menu for text notes */}

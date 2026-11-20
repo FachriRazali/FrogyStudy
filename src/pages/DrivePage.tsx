@@ -9,7 +9,6 @@ import {
   UploadCloud,
   FileText,
   Image as ImageIcon,
-  CheckCircle2,
   Clock,
   Circle,
   FilePlus2,
@@ -18,14 +17,21 @@ import {
   FolderInput,
   Plus,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { formatFileSize, formatRelativeDate } from '../lib/api';
+import { fadeUp, stagger } from '../lib/motion';
 import { APP_COPY } from '../lib/i18n';
 import { useApp } from '../context/AppContext';
+import { useReward } from '../context/RewardContext';
+import { useReducedMotionPref } from '../context/MotionPreferencesContext';
+import { useMascot } from '../context/MascotContext';
 import { FileStatus, FolderItem, StudyFile } from '../types';
 import {
+  AnimatedCheck,
   Badge,
   Button,
   Card,
+  CardSkeleton,
   EmptyState,
   PageHeader,
   SegmentedControl,
@@ -103,11 +109,16 @@ export function DrivePage() {
   const [noteContent, setNoteContent] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
+  const { reward } = useReward();
+  const reducedMotion = useReducedMotionPref();
+  const { hopToElement, triggerReaction } = useMascot();
+
   // Drag & drop upload
   const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [busyFileId, setBusyFileId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dropZoneRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!openMenuFileId) return;
@@ -215,10 +226,23 @@ export function DrivePage() {
     }
   };
 
-  const handleToggleComplete = async (file: StudyFile) => {
+  const handleToggleComplete = async (
+    file: StudyFile,
+    fromElement?: HTMLElement | null
+  ) => {
+    const wasCompleted = file.status === 'COMPLETED';
     setBusyFileId(file.id);
     try {
       await toggleFileComplete(file);
+      if (!wasCompleted) {
+        reward({
+          coins: 20,
+          xp: 50,
+          fromElement: fromElement ?? null,
+          withSmallConfetti: true,
+        });
+        triggerReaction('happy', 1800);
+      }
     } catch (err: any) {
       showToast(t.statusErr, err.message, 'error');
     } finally {
@@ -272,6 +296,7 @@ export function DrivePage() {
       onDrop={(e) => {
         e.preventDefault();
         setDragActive(false);
+        hopToElement(dropZoneRef.current);
         handleDirectUpload(e.dataTransfer.files);
       }}
     >
@@ -443,10 +468,17 @@ export function DrivePage() {
       </div>
 
       {/* Clear Drop Zone & Quick Note Action */}
-      <div
+      <motion.div
+        ref={dropZoneRef}
+        animate={
+          dragActive && !reducedMotion
+            ? { scale: 1.015 }
+            : { scale: 1 }
+        }
+        transition={{ duration: 0.16 }}
         className={`rounded-[20px] border-2 border-dashed p-5 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
           dragActive
-            ? 'border-[var(--green)] bg-[var(--green-light)]/70'
+            ? 'border-[var(--green)] bg-[var(--green-light)]/70 shadow-[0_0_0_4px_rgba(47,158,107,0.14)]'
             : 'border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)]/60'
         }`}
       >
@@ -481,7 +513,7 @@ export function DrivePage() {
             {creatingNote ? t.closeQuickEditor : t.newNoteBtn}
           </Button>
         </div>
-      </div>
+      </motion.div>
 
       {/* Inline Quick Note Creator */}
       {creatingNote && (
@@ -572,9 +604,9 @@ export function DrivePage() {
 
       {/* File Collection */}
       {loadingUser ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 animate-pulse">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {[1, 2, 3, 4, 5, 6].map((n) => (
-            <div key={n} className="h-36 rounded-[20px] bg-[var(--soft)]" />
+            <CardSkeleton key={n} />
           ))}
         </div>
       ) : files.length === 0 ? (
@@ -593,18 +625,23 @@ export function DrivePage() {
           }
         />
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <motion.div
+          variants={reducedMotion ? undefined : stagger(0.035)}
+          initial={reducedMotion ? false : 'hidden'}
+          animate="visible"
+          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+        >
           {files.map((file) => {
             const isCompleted = file.status === 'COMPLETED';
             const style = getFileVisualStyle(file.fileType);
             const menuOpen = openMenuFileId === file.id;
             return (
-              <Card
-                key={file.id}
-                padding="md"
-                hoverable
-                className="relative flex flex-col justify-between gap-4"
-              >
+              <motion.div key={file.id} variants={reducedMotion ? undefined : fadeUp}>
+                <Card
+                  padding="md"
+                  hoverable
+                  className="relative h-full flex flex-col justify-between gap-4"
+                >
                 <div className="flex items-start justify-between gap-3">
                   <Link
                     to={`/viewer/${file.id}`}
@@ -644,13 +681,14 @@ export function DrivePage() {
                         <button
                           type="button"
                           disabled={busyFileId === file.id}
-                          onClick={() => {
+                          onClick={(e) => {
+                            const btnEl = e.currentTarget;
                             setOpenMenuFileId(null);
-                            handleToggleComplete(file);
+                            void handleToggleComplete(file, btnEl);
                           }}
                           className="w-full flex items-center gap-2 px-3 py-2 rounded-[10px] text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
                         >
-                          <CheckCircle2 className="w-4 h-4 text-[var(--green)]" />
+                          <AnimatedCheck checked={isCompleted} size={16} className="text-[var(--green)]" />
                           <span>{isCompleted ? navT.uncompleteAction : navT.completeAction}</span>
                         </button>
 
@@ -700,10 +738,11 @@ export function DrivePage() {
                     {formatRelativeDate(file.updatedAt, language)}
                   </span>
                 </div>
-              </Card>
+                </Card>
+              </motion.div>
             );
           })}
-        </div>
+        </motion.div>
       ) : (
         <Card padding="none" className="divide-y divide-[var(--line)] overflow-visible">
           {files.map((file) => {
@@ -744,7 +783,7 @@ export function DrivePage() {
                   <button
                     type="button"
                     disabled={busyFileId === file.id}
-                    onClick={() => handleToggleComplete(file)}
+                    onClick={(e) => handleToggleComplete(file, e.currentTarget)}
                     title={isCompleted ? navT.uncompleteAction : navT.completeAction}
                     aria-label={isCompleted ? navT.uncompleteAction : navT.completeAction}
                     className={`w-9 h-9 flex items-center justify-center rounded-[10px] transition-colors cursor-pointer ${
@@ -753,7 +792,7 @@ export function DrivePage() {
                         : 'text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)]'
                     }`}
                   >
-                    <CheckCircle2 className="w-4 h-4" />
+                    <AnimatedCheck checked={isCompleted} size={17} />
                   </button>
 
                   <div className="relative">

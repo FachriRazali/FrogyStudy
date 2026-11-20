@@ -4,33 +4,37 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Coins, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useLofiAudio } from '../context/AudioContext';
+import { useReducedMotionPref } from '../context/MotionPreferencesContext';
 import { APP_COPY } from '../lib/i18n';
-import { playCelebrationSfx } from '../lib/soundEffects';
+import { sfx } from '../lib/sfx';
 import { FrogyMascot } from './FrogyMascot';
 import { Badge, Button } from './ui';
 
 export function CelebrationOverlay() {
   const { user, language, celebrationEvent, dismissCelebration } = useApp();
   const { sfxMuted, toggleSfxMuted } = useLofiAudio();
+  const reducedMotion = useReducedMotionPref();
   const copy = APP_COPY[language].celebration;
 
   useEffect(() => {
     if (!celebrationEvent) return;
 
-    playCelebrationSfx(celebrationEvent.kind, sfxMuted);
+    sfx.play(celebrationEvent.kind === 'levelUp' ? 'levelup' : 'success', sfxMuted);
 
-    try {
-      confetti({
-        particleCount: celebrationEvent.kind === 'bossDefeat' ? 120 : 85,
-        spread: 80,
-        origin: { y: 0.56 },
-        colors:
-          celebrationEvent.kind === 'streakFreeze'
-            ? ['#3B6FD6', '#2F9E6B', '#E6EEFB', '#E3F4EA']
-            : ['#EC5F8C', '#2F9E6B', '#FDE8EF', '#FFF3D6'],
-      });
-    } catch {
-      // Ignore confetti error in headless environments
+    if (!reducedMotion) {
+      try {
+        confetti({
+          particleCount: celebrationEvent.kind === 'bossDefeat' ? 120 : 85,
+          spread: 80,
+          origin: { y: 0.56 },
+          colors:
+            celebrationEvent.kind === 'streakFreeze'
+              ? ['#3B6FD6', '#2F9E6B', '#E6EEFB', '#E3F4EA']
+              : ['#EC5F8C', '#2F9E6B', '#FDE8EF', '#FFF3D6'],
+        });
+      } catch {
+        // Ignore confetti error in headless environments
+      }
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -38,7 +42,7 @@ export function CelebrationOverlay() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [celebrationEvent, sfxMuted, dismissCelebration]);
+  }, [celebrationEvent, sfxMuted, reducedMotion, dismissCelebration]);
 
   if (!celebrationEvent) return null;
 
@@ -76,9 +80,9 @@ export function CelebrationOverlay() {
         />
 
         <motion.div
-          initial={{ opacity: 0, scale: 0.92, y: 16 }}
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, y: 16 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.94, y: 12 }}
+          exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 12 }}
           transition={{ duration: 0.2 }}
           className="relative z-10 w-full max-w-md rounded-[24px] border border-[var(--line)] bg-[var(--surface)] p-6 sm:p-7 text-center shadow-[var(--shadow-soft)] overflow-hidden"
         >
@@ -109,15 +113,23 @@ export function CelebrationOverlay() {
 
           <div className="flex justify-center py-2">
             <motion.div
-              animate={{
-                y: [0, -12, 0, -6, 0],
-              }}
-              transition={{
-                duration: 1.4,
-                repeat: Infinity,
-                repeatDelay: 0.5,
-                ease: 'easeInOut',
-              }}
+              animate={
+                reducedMotion
+                  ? undefined
+                  : {
+                      y: [0, -12, 0, -6, 0],
+                    }
+              }
+              transition={
+                reducedMotion
+                  ? undefined
+                  : {
+                      duration: 1.4,
+                      repeat: Infinity,
+                      repeatDelay: 0.5,
+                      ease: 'easeInOut',
+                    }
+              }
             >
               <FrogyMascot
                 mood="celebrating"

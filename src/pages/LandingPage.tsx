@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -14,24 +14,81 @@ import {
   Sun,
   Swords,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import heroStudyImg from '../assets/images/frogy_hero_study_1795115574220.jpg';
 import bossPreviewImg from '../assets/images/frogy_boss_preview_1795115573479.jpg';
 import { useApp } from '../context/AppContext';
+import { useReducedMotionPref } from '../context/MotionPreferencesContext';
 import { APP_COPY } from '../lib/i18n';
+import { EASINGS, fadeUp, stagger } from '../lib/motion';
 import { FrogyLogo } from '../components/FrogyLogo';
 import { FrogyMascot } from '../components/FrogyMascot';
+import { AnimatedText } from '../components/landing/AnimatedText';
 import { Badge, Button, Card } from '../components/ui';
 
 export function LandingPage() {
   const { language, toggleLanguage, theme, toggleTheme, setAuthModalOpen, isFirebaseMode } =
     useApp();
+  const reducedMotion = useReducedMotionPref();
   const t = APP_COPY[language].landing;
   const navT = APP_COPY[language].nav;
 
   const [previewIdx, setPreviewIdx] = useState(0);
+  const [heroSlideIdx, setHeroSlideIdx] = useState(0);
   const activeTab = t.previewTabs[previewIdx] || t.previewTabs[0];
 
   const benefitIcons = [FileText, Compass, Swords];
+  const isEn = language === 'en';
+
+  const heroSlides = isEn
+    ? [
+        {
+          fullText: t.heroTitle,
+          highlightPhrase: 'PDFs & Lecture Slides',
+          calmPhrase: 'Stress.',
+        },
+        {
+          fullText: 'Read Side-by-Side, Take Crisp Notes, and Stay in Deep Focus.',
+          highlightPhrase: 'Read Side-by-Side,',
+          calmPhrase: 'Deep Focus.',
+        },
+        {
+          fullText: 'Turn Lecture Notes Into Flashcards, Quizzes, and Daily Streaks.',
+          highlightPhrase: 'Flashcards, Quizzes,',
+          calmPhrase: 'Daily Streaks.',
+        },
+      ]
+    : [
+        {
+          fullText: t.heroTitle,
+          highlightPhrase: 'PDF & Slide Kuliah',
+          calmPhrase: 'Lebih Mudah',
+        },
+        {
+          fullText: 'Baca Materi & Catat Berdampingan dalam Ruang Fokus Tenang.',
+          highlightPhrase: 'Baca Materi & Catat',
+          calmPhrase: 'Fokus Tenang.',
+        },
+        {
+          fullText: 'Ubah Catatan Kuliah Jadi Kartu Hafalan & Kuis Seru Setiap Hari.',
+          highlightPhrase: 'Kartu Hafalan & Kuis',
+          calmPhrase: 'Setiap Hari.',
+        },
+      ];
+
+  const activeHeroSlide = heroSlides[heroSlideIdx] || heroSlides[0];
+
+  useEffect(() => {
+    setHeroSlideIdx(0);
+  }, [language]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      setHeroSlideIdx((prev) => (prev + 1) % heroSlides.length);
+    }, 3200);
+    return () => window.clearInterval(interval);
+  }, [heroSlides.length]);
 
   return (
     <div className="min-h-screen pond-canvas-bg text-[var(--ink)] flex flex-col">
@@ -108,22 +165,89 @@ export function LandingPage() {
         <section className="max-w-7xl mx-auto px-5 sm:px-8 pt-10 sm:pt-16 pb-12 sm:pb-16">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
             <div className="lg:col-span-6 space-y-5">
-              <Badge variant="green">
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{t.heroBadge}</span>
-              </Badge>
+              <motion.div
+                initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, ease: EASINGS.easeOut }}
+              >
+                <Badge variant="green">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{t.heroBadge}</span>
+                </Badge>
+              </motion.div>
 
-              <h1 className="font-display text-3xl sm:text-5xl font-semibold tracking-tight text-[var(--ink)] leading-[1.15]">
-                {t.heroTitle}
-              </h1>
+              <div className="space-y-3">
+                <div className="relative min-h-[120px] sm:min-h-[168px] flex items-center overflow-hidden py-1">
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    <motion.h1
+                      key={`${language}-${heroSlideIdx}`}
+                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 44 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: -44 }}
+                      transition={{ duration: reducedMotion ? 0.16 : 0.38, ease: EASINGS.easeOut }}
+                      style={{ willChange: 'transform, opacity' }}
+                      className="font-display text-3xl sm:text-5xl font-semibold tracking-tight text-[var(--ink)] leading-[1.18] w-full"
+                    >
+                      <AnimatedText
+                        variant="hero"
+                        fullText={activeHeroSlide.fullText}
+                        highlightPhrase={activeHeroSlide.highlightPhrase}
+                        calmPhrase={activeHeroSlide.calmPhrase}
+                      />
+                    </motion.h1>
+                  </AnimatePresence>
+                </div>
 
-              <p className="text-[16px] sm:text-[17px] text-[var(--muted)] leading-relaxed max-w-xl">
+                <div className="flex items-center gap-2" aria-label="Slide headline">
+                  {heroSlides.map((slide, idx) => {
+                    const active = idx === heroSlideIdx;
+                    return (
+                      <button
+                        key={slide.fullText}
+                        type="button"
+                        onClick={() => setHeroSlideIdx(idx)}
+                        aria-label={`Slide ${idx + 1}`}
+                        aria-current={active ? 'true' : undefined}
+                        className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                          active
+                            ? 'w-8 bg-[var(--green)]'
+                            : 'w-2.5 bg-[var(--line)] hover:bg-[var(--muted)]/50'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              <motion.p
+                initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.36, delay: reducedMotion ? 0 : 0.72, ease: EASINGS.easeOut }}
+                className="text-[16px] sm:text-[17px] text-[var(--muted)] leading-relaxed max-w-xl"
+              >
                 {t.heroSubtitle}
-              </p>
+              </motion.p>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              <motion.div
+                initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.36, delay: reducedMotion ? 0 : 0.85, ease: EASINGS.easeOut }}
+                className="flex flex-wrap items-center gap-3 pt-1"
+              >
                 <Link to="/dashboard">
-                  <Button variant="primary" size="lg" rightIcon={<ArrowRight className="w-4 h-4" />}>
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    rightIcon={
+                      <motion.span
+                        className="inline-flex"
+                        animate={reducedMotion ? undefined : { x: [0, 4, 0] }}
+                        transition={reducedMotion ? undefined : { duration: 0.65, delay: 1.25 }}
+                      >
+                        <ArrowRight className="w-4 h-4" />
+                      </motion.span>
+                    }
+                  >
                     {t.heroPrimaryCta}
                   </Button>
                 </Link>
@@ -137,12 +261,24 @@ export function LandingPage() {
                     {t.heroSecondaryCta}
                   </Button>
                 </a>
-              </div>
+              </motion.div>
 
-              <p className="text-[13px] font-medium text-[var(--muted)]">{t.heroTrustNote}</p>
+              <motion.p
+                initial={reducedMotion ? { opacity: 1 } : { opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.32, delay: reducedMotion ? 0 : 0.95 }}
+                className="text-[13px] font-medium text-[var(--muted)]"
+              >
+                {t.heroTrustNote}
+              </motion.p>
             </div>
 
-            <div className="lg:col-span-6">
+            <motion.div
+              initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 18, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.45, delay: reducedMotion ? 0 : 0.35, ease: EASINGS.easeOut }}
+              className="lg:col-span-6"
+            >
               <Card padding="sm" className="shadow-[var(--shadow-soft)]">
                 <div className="aspect-[4/3] w-full overflow-hidden rounded-[14px] bg-[var(--soft)]">
                   <img
@@ -170,20 +306,27 @@ export function LandingPage() {
                   </span>
                 </div>
               </Card>
-            </div>
+            </motion.div>
           </div>
         </section>
 
         {/* 2. THREE KEY BENEFITS */}
-        <section id="benefits" className="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16">
-          <div className="max-w-2xl mb-8">
+        <motion.section
+          id="benefits"
+          initial={reducedMotion ? undefined : 'hidden'}
+          whileInView={reducedMotion ? undefined : 'visible'}
+          viewport={{ once: true, amount: 0.25 }}
+          variants={stagger(0.08)}
+          className="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16"
+        >
+          <motion.div variants={fadeUp} className="max-w-2xl mb-8">
             <p className="text-[13px] font-semibold uppercase tracking-wider text-[var(--green)]">
               {t.benefitsEyebrow}
             </p>
             <h2 className="font-display text-2xl sm:text-4xl font-semibold text-[var(--ink)] mt-1.5">
               {t.benefitsTitle}
             </h2>
-          </div>
+          </motion.div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {t.benefits.map((item, idx) => {
@@ -194,38 +337,48 @@ export function LandingPage() {
                 'bg-[var(--blue-light)] text-[var(--blue)]',
               ];
               return (
-                <Card key={item.title} padding="lg" className="flex flex-col justify-between gap-4">
-                  <div>
-                    <div
-                      className={`w-12 h-12 rounded-[14px] flex items-center justify-center ${
-                        accents[idx % accents.length]
-                      }`}
-                    >
-                      <Icon className="w-6 h-6" />
+                <motion.div key={item.title} variants={fadeUp} className="flex">
+                  <Card padding="lg" hoverable className="flex flex-col justify-between gap-4 w-full">
+                    <div>
+                      <div
+                        className={`w-12 h-12 rounded-[14px] flex items-center justify-center ${
+                          accents[idx % accents.length]
+                        }`}
+                      >
+                        <Icon className="w-6 h-6" />
+                      </div>
+                      <h3 className="font-display text-[20px] font-semibold text-[var(--ink)] mt-4">
+                        {item.title}
+                      </h3>
+                      <p className="text-[14px] text-[var(--muted)] mt-2 leading-relaxed">
+                        {item.desc}
+                      </p>
                     </div>
-                    <h3 className="font-display text-[20px] font-semibold text-[var(--ink)] mt-4">
-                      {item.title}
-                    </h3>
-                    <p className="text-[14px] text-[var(--muted)] mt-2 leading-relaxed">
-                      {item.desc}
-                    </p>
-                  </div>
-                </Card>
+                  </Card>
+                </motion.div>
               );
             })}
           </div>
-        </section>
+        </motion.section>
 
         {/* 3. INTERACTIVE APP PREVIEW SHOWCASE */}
-        <section id="preview" className="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16">
+        <section id="preview" className="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16 overflow-hidden">
           <Card padding="lg" className="sm:p-8 lg:p-10">
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6">
               <div>
                 <p className="text-[13px] font-semibold uppercase tracking-wider text-[var(--green)]">
                   {t.previewEyebrow}
                 </p>
-                <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--ink)] mt-1">
-                  {t.previewTitle}
+                <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--ink)] mt-1 leading-snug">
+                  <AnimatedText
+                    variant="assemble"
+                    fullText={t.previewTitle}
+                    assemblePhrase={isEn ? 'Everything You Need' : 'Semua Alat Belajar'}
+                    restPhrase={
+                      isEn ? 'in One Clean Workspace' : 'dalam Satu Tempat yang Rapi'
+                    }
+                    shineWord={isEn ? 'Clean' : 'Rapi'}
+                  />
                 </h2>
                 <p className="text-[14px] text-[var(--muted)] mt-1 max-w-xl">
                   {t.previewSubtitle}
@@ -233,24 +386,40 @@ export function LandingPage() {
               </div>
 
               <div className="flex flex-wrap gap-1.5 p-1 rounded-[14px] bg-[var(--soft)] border border-[var(--line)]">
-                {t.previewTabs.map((tab, idx) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setPreviewIdx(idx)}
-                    className={`min-h-[38px] px-3.5 py-2 rounded-[10px] text-[13px] font-semibold transition-colors cursor-pointer ${
-                      previewIdx === idx
-                        ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-card)]'
-                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+                {t.previewTabs.map((tab, idx) => {
+                  const isActive = previewIdx === idx;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setPreviewIdx(idx)}
+                      className={`relative min-h-[38px] px-3.5 py-2 rounded-[10px] text-[13px] font-semibold transition-colors cursor-pointer ${
+                        isActive ? 'text-[var(--ink)]' : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="landing-preview-tab"
+                          transition={reducedMotion ? { duration: 0.01 } : EASINGS.spring}
+                          className="absolute inset-0 rounded-[10px] bg-[var(--surface)] shadow-[var(--shadow-card)]"
+                        />
+                      )}
+                      <span className="relative z-10">{tab.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeTab.id}
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: EASINGS.easeOut }}
+                className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
+              >
               <div className="lg:col-span-5 space-y-4">
                 <h3 className="font-display text-xl sm:text-2xl font-semibold text-[var(--ink)]">
                   {activeTab.headline}
@@ -370,38 +539,63 @@ export function LandingPage() {
                   </Card>
                 )}
               </div>
-            </div>
+              </motion.div>
+            </AnimatePresence>
           </Card>
         </section>
 
         {/* 4. TESTIMONIALS */}
-        <section className="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16">
+        <motion.section
+          initial={reducedMotion ? undefined : 'hidden'}
+          whileInView={reducedMotion ? undefined : 'visible'}
+          viewport={{ once: true, amount: 0.25 }}
+          variants={stagger(0.08)}
+          className="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16"
+        >
           <div className="max-w-2xl mb-8">
             <p className="text-[13px] font-semibold uppercase tracking-wider text-[var(--green)]">
               {t.testimonialsEyebrow}
             </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--ink)] mt-1.5">
-              {t.testimonialsTitle}
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--ink)] mt-1.5 leading-snug">
+              <AnimatedText
+                variant="stickers"
+                fullText={t.testimonialsTitle}
+                introPhrase={isEn ? 'Trusted for' : 'Dipakai'}
+                stickers={
+                  isEn
+                    ? ['Midterms,', 'Finals,', 'Daily Study']
+                    : ['Pelajar', 'Mahasiswa', 'Setiap Hari']
+                }
+              />
             </h2>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {t.testimonials.map((item) => (
-              <Card key={item.name} padding="lg" className="flex flex-col justify-between gap-5">
-                <p className="text-[15px] text-[var(--ink)] leading-relaxed">“{item.quote}”</p>
-                <footer className="pt-4 border-t border-[var(--line)]">
-                  <p className="font-display text-[15px] font-semibold text-[var(--ink)]">
-                    {item.name}
-                  </p>
-                  <p className="text-[13px] text-[var(--muted)] mt-0.5">{item.role}</p>
-                </footer>
-              </Card>
+              <motion.div key={item.name} variants={fadeUp} className="flex">
+                <Card padding="lg" hoverable className="flex flex-col justify-between gap-5 w-full">
+                  <p className="text-[15px] text-[var(--ink)] leading-relaxed">“{item.quote}”</p>
+                  <footer className="pt-4 border-t border-[var(--line)]">
+                    <p className="font-display text-[15px] font-semibold text-[var(--ink)]">
+                      {item.name}
+                    </p>
+                    <p className="text-[13px] text-[var(--muted)] mt-0.5">{item.role}</p>
+                  </footer>
+                </Card>
+              </motion.div>
             ))}
           </div>
-        </section>
+        </motion.section>
 
         {/* 5. PRICING */}
-        <section id="pricing" className="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16">
+        <motion.section
+          id="pricing"
+          initial={reducedMotion ? undefined : 'hidden'}
+          whileInView={reducedMotion ? undefined : 'visible'}
+          viewport={{ once: true, amount: 0.2 }}
+          variants={fadeUp}
+          className="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16"
+        >
           <div className="text-center max-w-2xl mx-auto mb-10">
             <p className="text-[13px] font-semibold uppercase tracking-wider text-[var(--green)]">
               {t.pricingEyebrow}
@@ -507,7 +701,7 @@ export function LandingPage() {
               </Link>
             </Card>
           </div>
-        </section>
+        </motion.section>
       </main>
 
       <footer className="border-t border-[var(--line)] bg-[var(--surface)]">

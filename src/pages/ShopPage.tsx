@@ -2,10 +2,11 @@ import React, { useState } from 'react';
 import { Coins, Check, ShoppingBag, RotateCcw } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useApp } from '../context/AppContext';
+import { useReducedMotionPref } from '../context/MotionPreferencesContext';
 import { ShopCategory, ShopItemData } from '../types';
 import { FrogyMascot, ShopItemPreview } from '../components/FrogyMascot';
 import { APP_COPY, localizeShopItem } from '../lib/i18n';
-import { Badge, Button, Card, PageHeader } from '../components/ui';
+import { Badge, Button, Card, PageHeader, Skeleton } from '../components/ui';
 
 export function ShopPage() {
   const {
@@ -17,6 +18,7 @@ export function ShopPage() {
     equipShopItem,
     showToast,
   } = useApp();
+  const reducedMotion = useReducedMotionPref();
   const t = APP_COPY[language].shop;
   const categoryLabels: Record<'ALL' | ShopCategory, string> = t.categories;
 
@@ -35,15 +37,17 @@ export function ShopPage() {
     try {
       await buyShopItem(item);
       pulseCelebrate();
-      try {
-        confetti({
-          particleCount: 55,
-          spread: 60,
-          origin: { y: 0.65 },
-          colors: ['#EC5F8C', '#2F9E6B', '#FDE8EF', '#E3F4EA'],
-        });
-      } catch {
-        // ignore
+      if (!reducedMotion) {
+        try {
+          confetti({
+            particleCount: 55,
+            spread: 60,
+            origin: { y: 0.65 },
+            colors: ['#EC5F8C', '#2F9E6B', '#FDE8EF', '#E3F4EA'],
+          });
+        } catch {
+          // ignore
+        }
       }
     } catch (err: any) {
       showToast(t.buyFail, err.message, 'error');
@@ -211,9 +215,9 @@ export function ShopPage() {
 
       {/* Wardrobe Catalog Grid */}
       {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 animate-pulse">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {[1, 2, 3, 4, 5, 6].map((n) => (
-            <div key={n} className="h-64 rounded-[20px] bg-[var(--soft)]" />
+            <Skeleton key={n} className="h-64 rounded-[20px]" />
           ))}
         </div>
       ) : (

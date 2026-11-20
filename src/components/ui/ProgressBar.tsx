@@ -1,4 +1,7 @@
 import React from 'react';
+import { motion } from 'motion/react';
+import { useReducedMotionPref } from '../../context/MotionPreferencesContext';
+import { EASINGS } from '../../lib/motion';
 
 export interface ProgressBarProps {
   value: number;
@@ -29,8 +32,10 @@ export function ProgressBar({
   ariaLabel = 'Progres belajar',
   className = '',
 }: ProgressBarProps) {
+  const reducedMotion = useReducedMotionPref();
   const safeMax = max <= 0 ? 100 : max;
   const pct = Math.max(0, Math.min(100, Math.round((value / safeMax) * 100)));
+  const scale = pct / 100;
 
   return (
     <div
@@ -41,9 +46,11 @@ export function ProgressBar({
       aria-valuenow={pct}
       className={`w-full rounded-full bg-[var(--soft)] overflow-hidden ${HEIGHT_CLASSES[height]} ${className}`}
     >
-      <div
-        className={`h-full rounded-full transition-all duration-200 ${TONE_FILL[tone]}`}
-        style={{ width: `${pct}%` }}
+      <motion.div
+        className={`h-full w-full rounded-full origin-left ${TONE_FILL[tone]}`}
+        initial={false}
+        animate={{ scaleX: scale }}
+        transition={reducedMotion ? { duration: 0.01 } : EASINGS.gentleSpring}
       />
     </div>
   );

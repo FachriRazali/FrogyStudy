@@ -15,8 +15,11 @@ import {
   Target,
   UploadCloud,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { formatRelativeDate } from '../lib/api';
+import { fadeUp, stagger } from '../lib/motion';
 import { useApp } from '../context/AppContext';
+import { useReducedMotionPref } from '../context/MotionPreferencesContext';
 import { StudyFile } from '../types';
 import { FrogyMascot } from '../components/FrogyMascot';
 import { OnboardingTour } from '../components/OnboardingTour';
@@ -27,6 +30,7 @@ import {
   EmptyState,
   PageHeader,
   ProgressBar,
+  Skeleton,
 } from '../components/ui';
 
 function getGreeting(name: string, language: 'id' | 'en'): string {
@@ -120,6 +124,7 @@ export function DashboardPage() {
   } = useApp();
 
   const navigate = useNavigate();
+  const reducedMotion = useReducedMotionPref();
   const [tipIndex, setTipIndex] = useState(0);
 
   const tips = language === 'en' ? FROGY_TIPS_EN : FROGY_TIPS_ID;
@@ -146,20 +151,20 @@ export function DashboardPage() {
 
   if (loadingUser || !user) {
     return (
-      <div className="space-y-6 animate-pulse">
-        <div className="h-14 w-2/3 rounded-[16px] bg-[var(--soft)]" />
+      <div className="space-y-6">
+        <Skeleton className="h-14 w-2/3 rounded-[16px]" />
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-8 space-y-5">
-            <div className="h-56 rounded-[20px] bg-[var(--soft)]" />
+            <Skeleton className="h-56 rounded-[20px]" />
             <div className="grid grid-cols-3 gap-4">
-              <div className="h-28 rounded-[20px] bg-[var(--soft)]" />
-              <div className="h-28 rounded-[20px] bg-[var(--soft)]" />
-              <div className="h-28 rounded-[20px] bg-[var(--soft)]" />
+              <Skeleton className="h-28 rounded-[20px]" />
+              <Skeleton className="h-28 rounded-[20px]" />
+              <Skeleton className="h-28 rounded-[20px]" />
             </div>
           </div>
           <div className="lg:col-span-4 space-y-5">
-            <div className="h-48 rounded-[20px] bg-[var(--soft)]" />
-            <div className="h-36 rounded-[20px] bg-[var(--soft)]" />
+            <Skeleton className="h-48 rounded-[20px]" />
+            <Skeleton className="h-36 rounded-[20px]" />
           </div>
         </div>
       </div>
@@ -261,9 +266,17 @@ export function DashboardPage() {
       )}
 
       {/* Main 2-Column Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <motion.div
+        variants={reducedMotion ? undefined : stagger(0.06)}
+        initial={reducedMotion ? false : 'hidden'}
+        animate="visible"
+        className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+      >
         {/* Left Main Column */}
-        <div className="lg:col-span-8 space-y-6 min-w-0">
+        <motion.div
+          variants={reducedMotion ? undefined : fadeUp}
+          className="lg:col-span-8 space-y-6 min-w-0"
+        >
           {/* 1. Hero Card: LANJUTKAN BELAJAR or Friendly Empty State */}
           {lastMaterial ? (
             <Card tone="green" padding="lg">
@@ -487,10 +500,13 @@ export function DashboardPage() {
               </div>
             )}
           </Card>
-        </div>
+        </motion.div>
 
         {/* Right Side Column */}
-        <div className="lg:col-span-4 space-y-5 min-w-0">
+        <motion.div
+          variants={reducedMotion ? undefined : fadeUp}
+          className="lg:col-span-4 space-y-5 min-w-0"
+        >
           {/* Today's Target Card */}
           <Card padding="md">
             <div className="flex items-center justify-between gap-2">
@@ -569,8 +585,8 @@ export function DashboardPage() {
               </div>
             </div>
           </Card>
-        </div>
-      </div>
+        </motion.div>
+      </motion.div>
     </div>
   );
 }

@@ -3,7 +3,7 @@ import { Flame, Trophy, BookCheck, GraduationCap, Users, Check, Globe } from 'lu
 import { useApp } from '../context/AppContext';
 import { FrogyMascot } from '../components/FrogyMascot';
 import { APP_COPY } from '../lib/i18n';
-import { Badge, Button, Card, EmptyState, PageHeader, SegmentedControl } from '../components/ui';
+import { Badge, Button, Card, EmptyState, PageHeader, SegmentedControl, Skeleton } from '../components/ui';
 
 type LeaderboardFilter = 'all' | 'campus' | 'class';
 
@@ -137,9 +137,9 @@ export function LeaderboardPage() {
 
       {/* Top 3 Podium */}
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 animate-pulse">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {[1, 2, 3].map((n) => (
-            <div key={n} className="h-56 rounded-[20px] bg-[var(--soft)]" />
+            <Skeleton key={n} className="h-56 rounded-[20px]" />
           ))}
         </div>
       ) : filteredEntries.length === 0 ? (

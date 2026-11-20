@@ -16,10 +16,13 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
+import { useReward } from '../context/RewardContext';
+import { useReducedMotionPref } from '../context/MotionPreferencesContext';
+import { useMascot } from '../context/MascotContext';
 import { APP_COPY, localizeQuestTitle } from '../lib/i18n';
 import { DailyQuestItem } from '../types';
 import { FrogyMascot } from './FrogyMascot';
-import { Button, ProgressBar } from './ui';
+import { AnimatedCheck, Button, ProgressBar } from './ui';
 
 function getQuestMeta(
   questKey: string,
@@ -82,7 +85,11 @@ export function MissionDrawer() {
     setUploadModalOpen,
     language,
   } = useApp();
+  const { reward } = useReward();
+  const reducedMotion = useReducedMotionPref();
+  const { triggerReaction } = useMascot();
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [flippedKey, setFlippedKey] = useState<string | null>(null);
   const navigate = useNavigate();
   const t = APP_COPY[language].missions;
 
@@ -94,10 +101,24 @@ export function MissionDrawer() {
     .filter((q) => !q.isCompleted)
     .reduce((acc, q) => acc + q.coinReward, 0);
 
-  const handleDirectClaim = async (questKey: 'daily_checkin' | 'focus_sprint') => {
-    setBusyKey(questKey);
+  const handleDirectClaim = async (
+    quest: DailyQuestItem,
+    fromEl: HTMLElement | null
+  ) => {
+    setBusyKey(quest.questKey);
     try {
-      await triggerMission(questKey);
+      await triggerMission(quest.questKey as 'daily_checkin' | 'focus_sprint');
+      if (!reducedMotion) {
+        setFlippedKey(quest.questKey);
+        window.setTimeout(() => setFlippedKey(null), 900);
+      }
+      reward({
+        coins: quest.coinReward,
+        xp: quest.xpReward,
+        fromElement: fromEl,
+        withSmallConfetti: true,
+      });
+      triggerReaction('happy', 1600);
     } catch (err: any) {
       showToast(t.cannotProcess, err.message, 'error');
     } finally {
@@ -105,9 +126,9 @@ export function MissionDrawer() {
     }
   };
 
-  const handleDoQuest = (quest: DailyQuestItem) => {
+  const handleDoQuest = (quest: DailyQuestItem, e: React.MouseEvent<HTMLButtonElement>) => {
     if (quest.questKey === 'daily_checkin') {
-      handleDirectClaim('daily_checkin');
+      void handleDirectClaim(quest, e.currentTarget);
       return;
     }
     if (quest.questKey === 'focus_sprint') {
@@ -144,9 +165,9 @@ export function MissionDrawer() {
           />
 
           <motion.aside
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
+            initial={reducedMotion ? { opacity: 0 } : { x: '100%' }}
+            animate={reducedMotion ? { opacity: 1 } : { x: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { x: '100%' }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             aria-label={t.title}
             className="relative z-10 w-full max-w-md h-full bg-[var(--bg)] border-l border-[var(--line)] flex flex-col shadow-2xl"
@@ -193,15 +214,18 @@ export function MissionDrawer() {
             </div>
 
             {/* Mission List */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+            <div className="flex-1 overflow-y-auto p-5 space-y-3 perspective-1000">
               {sortedQuests.map((quest) => {
                 const meta = getQuestMeta(quest.questKey, t.categories);
                 const Icon = meta.icon;
+                const isFlipping = flippedKey === quest.questKey && !reducedMotion;
 
                 return (
-                  <div
+                  <motion.div
                     key={quest.id}
-                    className={`rounded-[18px] border p-4 transition-colors ${
+                    animate={isFlipping ? { rotateY: [0, 180, 360], scale: [1, 1.03, 1] } : { rotateY: 0, scale: 1 }}
+                    transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+                    className={`rounded-[18px] border p-4 transition-colors preserve-3d ${
                       quest.isCompleted
                         ? 'border-[var(--green)]/30 bg-[var(--green-light)]/50'
                         : 'border-[var(--line)] bg-[var(--surface)]'
@@ -212,7 +236,7 @@ export function MissionDrawer() {
                         className={`w-10 h-10 rounded-[12px] flex items-center justify-center shrink-0 ${meta.accentBg}`}
                       >
                         {quest.isCompleted ? (
-                          <CheckCircle2 className="w-5 h-5" />
+                          <AnimatedCheck checked size={20} />
                         ) : (
                           <Icon className="w-5 h-5" />
                         )}
@@ -262,7 +286,7 @@ export function MissionDrawer() {
                               variant={quest.questKey === 'daily_checkin' ? 'primary' : 'soft'}
                               size="sm"
                               disabled={busyKey === quest.questKey}
-                              onClick={() => handleDoQuest(quest)}
+                              onClick={(e) => handleDoQuest(quest, e)}
                               rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
                             >
                               {busyKey === quest.questKey
@@ -277,7 +301,7 @@ export function MissionDrawer() {
                         </div>
                       </div>
                     </div>
-                  </div>
+                  </motion.div>
                 );
               })}
             </div>

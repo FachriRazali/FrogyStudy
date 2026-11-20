@@ -6,6 +6,7 @@ import {
   LofiTrackId,
   LofiTrackMeta,
 } from '../lib/lofiAudioEngine';
+import { SFX_PREF_EVENT } from './MotionPreferencesContext';
 import { TownWeather, TownZoneId } from '../types';
 
 export type AtmospherePresetId = 'rain' | 'cafe' | 'park' | 'silent';
@@ -127,14 +128,27 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  useEffect(() => {
+    const onSfxSync = (e: Event) => {
+      const detail = (e as CustomEvent<{ enabled?: boolean }>).detail;
+      if (typeof detail?.enabled === 'boolean') {
+        setSfxMuted(!detail.enabled);
+      }
+    };
+    window.addEventListener(SFX_PREF_EVENT, onSfxSync);
+    return () => window.removeEventListener(SFX_PREF_EVENT, onSfxSync);
+  }, []);
+
   const toggleSfxMuted = useCallback(() => {
     setSfxMuted((prev) => {
       const next = !prev;
       try {
         localStorage.setItem('animalstudy_sfx_muted_v1', String(next));
+        localStorage.setItem('frogystudy_sfx_muted_v1', String(next));
       } catch {
         // ignore
       }
+      window.dispatchEvent(new CustomEvent(SFX_PREF_EVENT, { detail: { enabled: !next } }));
       return next;
     });
   }, []);

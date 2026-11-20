@@ -304,15 +304,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const triggerReward = useCallback(
     (reward: RewardEvent, customTitle?: string) => {
       const tt = APP_COPY[language].toasts;
-      try {
-        confetti({
-          particleCount: reward.leveledUp ? 110 : 65,
-          spread: 72,
-          origin: { y: 0.68 },
-          colors: ['#FF4081', '#839174', '#E59524', '#2B8A9E', '#7C5CBF'],
-        });
-      } catch {
-        // ignore
+      const isReduced =
+        typeof document !== 'undefined' &&
+        (document.documentElement.dataset.reducedMotion === 'true' ||
+          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+      if (!isReduced) {
+        try {
+          confetti({
+            particleCount: reward.leveledUp ? 110 : 65,
+            spread: 72,
+            origin: { y: 0.68 },
+            colors: ['#FF4081', '#839174', '#E59524', '#2B8A9E', '#7C5CBF'],
+          });
+        } catch {
+          // ignore
+        }
       }
 
       if (reward.leveledUp) {

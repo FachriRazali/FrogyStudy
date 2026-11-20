@@ -28,10 +28,15 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { AtmospherePresetId, useLofiAudio } from '../context/AudioContext';
+import { useReward } from '../context/RewardContext';
+import { useReducedMotionPref } from '../context/MotionPreferencesContext';
+import { useMascot } from '../context/MascotContext';
+import { sfx } from '../lib/sfx';
+import { AmbientFocusCanvas } from '../components/AmbientFocusCanvas';
 import { FocusTownCanvas, TOWN_ZONES, localizeTownZone } from '../components/FocusTownCanvas';
 import { LofiMixerContent } from '../components/LofiPlayerDock';
 import { FrogyMascot } from '../components/FrogyMascot';
-import { Button, Card, PageHeader, SegmentedControl, Badge } from '../components/ui';
+import { Button, Card, PageHeader, SegmentedControl, Badge, Skeleton } from '../components/ui';
 import { TownPresenceEntry, TownWeather, TownZoneId } from '../types';
 import { APP_COPY } from '../lib/i18n';
 
@@ -132,6 +137,9 @@ export function LobbyPage() {
   } = useLofiAudio();
 
   const navigate = useNavigate();
+  const { reward } = useReward();
+  const reducedMotion = useReducedMotionPref();
+  const { setActivityState, triggerReaction } = useMascot();
 
   const [weather, setWeather] = useState<TownWeather>('night');
   const [selectedZone, setSelectedZone] = useState<TownZoneId>('library');
@@ -146,8 +154,15 @@ export function LobbyPage() {
   const [claimingFocus, setClaimingFocus] = useState<boolean>(false);
   const [mixerModalOpen, setMixerModalOpen] = useState<boolean>(false);
   const townSectionRef = useRef<HTMLElement | null>(null);
+  const timerCardRef = useRef<HTMLDivElement | null>(null);
 
   const hydratedInitialRef = useRef(false);
+
+  // Put Frogy into calm reading mode while focus timer is active
+  useEffect(() => {
+    setActivityState(timerRunning ? 'read' : null);
+    return () => setActivityState(null);
+  }, [timerRunning, setActivityState]);
 
   useEffect(() => {
     if (!activeFileId && files.length > 0) {
@@ -281,15 +296,32 @@ export function LobbyPage() {
   useEffect(() => {
     if (timerRunning && secondsLeft === 0) {
       setTimerRunning(false);
+      sfx.play('success');
+      triggerReaction('happy', 2200);
+      reward({
+        coins: 25,
+        xp: 40,
+        fromElement: timerCardRef.current,
+        withSmallConfetti: true,
+      });
       void logFocusMinutes(focusMinutes, selectedFile?.folderName || 'Ruang Fokus');
     }
-  }, [timerRunning, secondsLeft, focusMinutes, selectedFile?.folderName, logFocusMinutes]);
+  }, [timerRunning, secondsLeft, focusMinutes, selectedFile?.folderName, logFocusMinutes, reward, triggerReaction]);
 
-  const handleCompleteFocusSprint = async () => {
+  const handleCompleteFocusSprint = async (e?: React.MouseEvent<HTMLButtonElement>) => {
+    const fromEl = e?.currentTarget ?? timerCardRef.current;
     setClaimingFocus(true);
     try {
       await logFocusMinutes(focusMinutes, selectedFile?.folderName || 'Ruang Fokus');
       await triggerMission('focus_sprint');
+      sfx.play('success');
+      triggerReaction('happy', 2200);
+      reward({
+        coins: 25,
+        xp: 40,
+        fromElement: fromEl,
+        withSmallConfetti: true,
+      });
       setTimerRunning(false);
       setSecondsLeft(focusMinutes * 60);
     } catch (err: any) {
@@ -307,9 +339,9 @@ export function LobbyPage() {
 
   if (!user) {
     return (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-pulse">
-        <div className="lg:col-span-7 h-[460px] rounded-[20px] bg-[var(--soft)]" />
-        <div className="lg:col-span-5 h-[460px] rounded-[20px] bg-[var(--soft)]" />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <Skeleton className="lg:col-span-7 h-[460px] rounded-[20px]" />
+        <Skeleton className="lg:col-span-5 h-[460px] rounded-[20px]" />
       </div>
     );
   }
@@ -383,36 +415,47 @@ export function LobbyPage() {
 
       {/* Main 12-Col Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left 7 Cols: Circular Focus Timer */}
-        <Card padding="lg" className="lg:col-span-7 flex flex-col items-center text-center">
-          {/* Circular Ring Timer */}
-          <div className="relative w-[224px] h-[224px] sm:w-[248px] sm:h-[248px] flex items-center justify-center my-2">
-            <svg
-              viewBox="0 0 240 240"
-              className="w-full h-full -rotate-90"
-              aria-hidden="true"
-            >
-              <circle
-                cx="120"
-                cy="120"
-                r={ringRadius}
-                fill="none"
-                stroke="var(--soft)"
-                strokeWidth="12"
-              />
-              <circle
-                cx="120"
-                cy="120"
-                r={ringRadius}
-                fill="none"
-                stroke="var(--green)"
-                strokeWidth="12"
-                strokeLinecap="round"
-                strokeDasharray={ringCircumference}
-                strokeDashoffset={ringOffset}
-                className="transition-[stroke-dashoffset] duration-500 ease-out"
-              />
-            </svg>
+        {/* Left 7 Cols: Circular Focus Timer with Ambient Backdrop */}
+        <Card
+          padding="lg"
+          className="lg:col-span-7 relative overflow-hidden flex flex-col items-center text-center"
+        >
+          <AmbientFocusCanvas mood={activeAtmosphere} />
+          <div ref={timerCardRef} className="relative z-10 w-full flex flex-col items-center">
+            {/* Circular Ring Timer */}
+            <div className="relative w-[224px] h-[224px] sm:w-[248px] sm:h-[248px] flex items-center justify-center my-2">
+              <svg
+                viewBox="0 0 240 240"
+                className="w-full h-full -rotate-90"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="120"
+                  cy="120"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="var(--soft)"
+                  strokeWidth="12"
+                />
+                <circle
+                  cx="120"
+                  cy="120"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="var(--green)"
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringOffset}
+                  className={
+                    reducedMotion
+                      ? ''
+                      : timerRunning
+                        ? 'transition-[stroke-dashoffset] duration-1000 linear'
+                        : 'transition-[stroke-dashoffset] duration-300 ease-out'
+                  }
+                />
+              </svg>
 
             <div className="absolute inset-0 flex flex-col items-center justify-center px-4">
               <span
@@ -495,12 +538,13 @@ export function LobbyPage() {
                 variant="soft"
                 size="sm"
                 disabled={claimingFocus}
-                onClick={handleCompleteFocusSprint}
+                onClick={(e) => void handleCompleteFocusSprint(e)}
                 leftIcon={<Sparkles className="w-4 h-4 text-[var(--pink)]" />}
               >
                 {claimingFocus ? t.claiming : t.finishFocusBtn}
               </Button>
             )}
+          </div>
           </div>
         </Card>
 

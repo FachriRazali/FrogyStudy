@@ -21,9 +21,11 @@ import {
   LogIn,
   ExternalLink,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { useApp } from '../../context/AppContext';
+import { useReducedMotionPref } from '../../context/MotionPreferencesContext';
 import { APP_COPY } from '../../lib/i18n';
+import { EASINGS } from '../../lib/motion';
 import { FrogyLogo } from '../FrogyLogo';
 import { FrogyMascot } from '../FrogyMascot';
 
@@ -48,6 +50,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
   } = useApp();
   const location = useLocation();
   const navigate = useNavigate();
+  const reducedMotion = useReducedMotionPref();
   const t = APP_COPY[language].nav;
 
   const completedMissions = quests.filter((q) => q.isCompleted).length;
@@ -119,7 +122,8 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
   };
 
   const renderSidebarBody = (isMobileDrawer: boolean) => (
-    <div className="flex flex-col h-full bg-[var(--surface)] select-none">
+    <LayoutGroup id={isMobileDrawer ? 'sidebar-mobile-group' : 'sidebar-desktop-group'}>
+      <div className="flex flex-col h-full bg-[var(--surface)] select-none">
       {/* Header: Logo + optional Mobile Close */}
       <div className="px-5 pt-5 pb-4 flex items-center justify-between gap-2">
         <NavLink
@@ -161,21 +165,35 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
               to={to}
               onClick={handleNavClick}
               className={({ isActive }) =>
-                `flex items-center gap-3 min-h-[44px] px-3.5 rounded-[14px] text-[15px] transition-colors duration-150 ${
+                `relative flex items-center gap-3 min-h-[44px] px-3.5 rounded-[14px] text-[15px] transition-colors duration-150 ${
                   isActive
-                    ? 'bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#7CE0B0] font-semibold'
+                    ? 'text-[var(--green-dark)] dark:text-[#7CE0B0] font-semibold'
                     : 'text-[var(--muted)] hover:bg-[var(--soft)] hover:text-[var(--ink)] font-medium'
                 }`
               }
             >
               {({ isActive }) => (
                 <>
+                  {isActive &&
+                    (reducedMotion ? (
+                      <span
+                        className="absolute inset-0 rounded-[14px] bg-[var(--green-light)]"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <motion.span
+                        layoutId={isMobileDrawer ? 'sidebar-pill-mobile' : 'sidebar-pill-desktop'}
+                        transition={EASINGS.spring}
+                        className="absolute inset-0 rounded-[14px] bg-[var(--green-light)]"
+                        aria-hidden="true"
+                      />
+                    ))}
                   <Icon
-                    className={`w-5 h-5 shrink-0 ${
+                    className={`relative z-10 w-5 h-5 shrink-0 ${
                       isActive ? 'text-[var(--green)]' : 'text-[var(--muted)]'
                     }`}
                   />
-                  <span className="truncate">{label}</span>
+                  <span className="relative z-10 truncate">{label}</span>
                 </>
               )}
             </NavLink>
@@ -227,21 +245,37 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
                         to={to}
                         onClick={handleNavClick}
                         className={({ isActive }) =>
-                          `flex items-center gap-2.5 min-h-[40px] px-3 rounded-[12px] text-[14px] transition-colors ${
+                          `relative flex items-center gap-2.5 min-h-[40px] px-3 rounded-[12px] text-[14px] transition-colors ${
                             isActive
-                              ? 'bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#7CE0B0] font-semibold'
+                              ? 'text-[var(--green-dark)] dark:text-[#7CE0B0] font-semibold'
                               : 'text-[var(--muted)] hover:bg-[var(--soft)] hover:text-[var(--ink)] font-medium'
                           }`
                         }
                       >
                         {({ isActive }) => (
                           <>
+                            {isActive &&
+                              (reducedMotion ? (
+                                <span
+                                  className="absolute inset-0 rounded-[12px] bg-[var(--green-light)]"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <motion.span
+                                  layoutId={
+                                    isMobileDrawer ? 'sidebar-pill-mobile' : 'sidebar-pill-desktop'
+                                  }
+                                  transition={EASINGS.spring}
+                                  className="absolute inset-0 rounded-[12px] bg-[var(--green-light)]"
+                                  aria-hidden="true"
+                                />
+                              ))}
                             <Icon
-                              className={`w-4 h-4 shrink-0 ${
+                              className={`relative z-10 w-4 h-4 shrink-0 ${
                                 isActive ? 'text-[var(--green)]' : 'text-[var(--muted)]'
                               }`}
                             />
-                            <span className="truncate">{label}</span>
+                            <span className="relative z-10 truncate">{label}</span>
                           </>
                         )}
                       </NavLink>
@@ -295,21 +329,37 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
                         to={to}
                         onClick={handleNavClick}
                         className={({ isActive }) =>
-                          `flex items-center gap-2.5 min-h-[40px] px-3 rounded-[12px] text-[14px] transition-colors ${
+                          `relative flex items-center gap-2.5 min-h-[40px] px-3 rounded-[12px] text-[14px] transition-colors ${
                             isActive
-                              ? 'bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#7CE0B0] font-semibold'
+                              ? 'text-[var(--green-dark)] dark:text-[#7CE0B0] font-semibold'
                               : 'text-[var(--muted)] hover:bg-[var(--soft)] hover:text-[var(--ink)] font-medium'
                           }`
                         }
                       >
                         {({ isActive }) => (
                           <>
+                            {isActive &&
+                              (reducedMotion ? (
+                                <span
+                                  className="absolute inset-0 rounded-[12px] bg-[var(--green-light)]"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <motion.span
+                                  layoutId={
+                                    isMobileDrawer ? 'sidebar-pill-mobile' : 'sidebar-pill-desktop'
+                                  }
+                                  transition={EASINGS.spring}
+                                  className="absolute inset-0 rounded-[12px] bg-[var(--green-light)]"
+                                  aria-hidden="true"
+                                />
+                              ))}
                             <Icon
-                              className={`w-4 h-4 shrink-0 ${
+                              className={`relative z-10 w-4 h-4 shrink-0 ${
                                 isActive ? 'text-[var(--green)]' : 'text-[var(--muted)]'
                               }`}
                             />
-                            <span className="truncate">{label}</span>
+                            <span className="relative z-10 truncate">{label}</span>
                           </>
                         )}
                       </NavLink>
@@ -378,21 +428,37 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
                       to="/settings"
                       onClick={handleNavClick}
                       className={({ isActive }) =>
-                        `flex items-center gap-2.5 min-h-[40px] px-3 rounded-[12px] text-[14px] transition-colors ${
+                        `relative flex items-center gap-2.5 min-h-[40px] px-3 rounded-[12px] text-[14px] transition-colors ${
                           isActive
-                            ? 'bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#7CE0B0] font-semibold'
+                            ? 'text-[var(--green-dark)] dark:text-[#7CE0B0] font-semibold'
                             : 'text-[var(--muted)] hover:bg-[var(--soft)] hover:text-[var(--ink)] font-medium'
                         }`
                       }
                     >
                       {({ isActive }) => (
                         <>
+                          {isActive &&
+                            (reducedMotion ? (
+                              <span
+                                className="absolute inset-0 rounded-[12px] bg-[var(--green-light)]"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <motion.span
+                                layoutId={
+                                  isMobileDrawer ? 'sidebar-pill-mobile' : 'sidebar-pill-desktop'
+                                }
+                                transition={EASINGS.spring}
+                                className="absolute inset-0 rounded-[12px] bg-[var(--green-light)]"
+                                aria-hidden="true"
+                              />
+                            ))}
                           <Settings
-                            className={`w-4 h-4 shrink-0 ${
+                            className={`relative z-10 w-4 h-4 shrink-0 ${
                               isActive ? 'text-[var(--green)]' : 'text-[var(--muted)]'
                             }`}
                           />
-                          <span className="truncate">{t.settings}</span>
+                          <span className="relative z-10 truncate">{t.settings}</span>
                         </>
                       )}
                     </NavLink>
@@ -478,7 +544,8 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
           <LogIn className="w-4 h-4 text-[var(--green)] shrink-0" />
         </button>
       </div>
-    </div>
+      </div>
+    </LayoutGroup>
   );
 
   return (

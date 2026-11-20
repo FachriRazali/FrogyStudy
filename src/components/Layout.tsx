@@ -3,7 +3,9 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { X, CheckCircle2, AlertCircle, Menu } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
+import { useReducedMotionPref } from '../context/MotionPreferencesContext';
 import { APP_COPY } from '../lib/i18n';
+import { EASINGS } from '../lib/motion';
 import { AuthModal } from './AuthModal';
 import { UploadModal } from './UploadModal';
 import { MissionDrawer } from './MissionDrawer';
@@ -16,6 +18,7 @@ import { Sidebar, BottomTabBar } from './ui';
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { user, isFirebaseMode, language, toast, dismissToast, setAuthModalOpen } = useApp();
+  const reducedMotion = useReducedMotionPref();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const location = useLocation();
   const isLanding = location.pathname === '/';
@@ -31,10 +34,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <AnimatePresence>
         {toast && (
           <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.96 }}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 20, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.96 }}
-            transition={{ duration: 0.18 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.96 }}
+            transition={reducedMotion ? { duration: 0.14 } : EASINGS.toastSpring}
             className="fixed bottom-24 lg:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-50 sm:max-w-sm sm:w-full rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 shadow-[var(--shadow-soft)] flex items-start gap-3"
           >
             {toast.tone === 'error' ? (
