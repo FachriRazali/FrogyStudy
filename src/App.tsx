@@ -35,13 +35,12 @@ function AnimatedRoutes() {
   return (
     <motion.div
       key={location.pathname}
-      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
       transition={{
-        duration: reducedMotion ? 0.12 : 0.2,
+        duration: reducedMotion ? 0.12 : 0.18,
         ease: EASINGS.easeOut,
       }}
-      style={{ willChange: 'transform, opacity' }}
     >
       <Routes location={location}>
         <Route path="/" element={<LandingPage />} />

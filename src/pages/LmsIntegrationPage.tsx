@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import DOMPurify from 'dompurify';
 import {
@@ -4763,18 +4764,20 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       )}
 
       {/* ASSIGNMENT SUBMISSION MODAL */}
-      {submissionModalAssign && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="lms-submit-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !submittingAssign) {
-              setSubmissionModalAssign(null);
-            }
-          }}
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
-        >
+      {submissionModalAssign &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="lms-submit-modal-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !submittingAssign) {
+                setSubmissionModalAssign(null);
+              }
+            }}
+            className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          >
           <div className="w-full max-w-xl rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
@@ -5051,8 +5054,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               </>
             )}
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 }
