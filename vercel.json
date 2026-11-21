@@ -34,83 +34,79 @@
   "rewrites": [
     {
       "source": "/api/lms/:slug*",
-      "destination": "/api/lms/handler?slug=:slug*"
-    },
-    {
-      "source": "/api/health",
-      "destination": "/api/app/handler?__route=health"
+      "destination": "/api/lms/handler.mjs?slug=:slug*"
     },
     {
       "source": "/api/demo",
-      "destination": "/api/app/handler?__route=demo"
+      "destination": "/api/app/handler.mjs?__route=demo"
     },
     {
       "source": "/api/demo/:slug*",
-      "destination": "/api/app/handler?__route=demo/:slug*"
+      "destination": "/api/app/handler.mjs?__route=demo/:slug*"
     },
     {
       "source": "/api/auth/:slug*",
-      "destination": "/api/app/handler?__route=auth/:slug*"
+      "destination": "/api/app/handler.mjs?__route=auth/:slug*"
     },
     {
       "source": "/api/account",
-      "destination": "/api/app/handler?__route=account"
+      "destination": "/api/app/handler.mjs?__route=account"
     },
     {
       "source": "/api/account/:slug*",
-      "destination": "/api/app/handler?__route=account/:slug*"
+      "destination": "/api/app/handler.mjs?__route=account/:slug*"
     },
     {
       "source": "/api/dashboard",
-      "destination": "/api/app/handler?__route=dashboard"
+      "destination": "/api/app/handler.mjs?__route=dashboard"
     },
     {
       "source": "/api/folders",
-      "destination": "/api/app/handler?__route=folders"
+      "destination": "/api/app/handler.mjs?__route=folders"
     },
     {
       "source": "/api/folders/:slug*",
-      "destination": "/api/app/handler?__route=folders/:slug*"
+      "destination": "/api/app/handler.mjs?__route=folders/:slug*"
     },
     {
       "source": "/api/files",
-      "destination": "/api/app/handler?__route=files"
+      "destination": "/api/app/handler.mjs?__route=files"
     },
     {
       "source": "/api/files/:slug*",
-      "destination": "/api/app/handler?__route=files/:slug*"
+      "destination": "/api/app/handler.mjs?__route=files/:slug*"
     },
     {
       "source": "/api/shop",
-      "destination": "/api/app/handler?__route=shop"
+      "destination": "/api/app/handler.mjs?__route=shop"
     },
     {
       "source": "/api/shop/:slug*",
-      "destination": "/api/app/handler?__route=shop/:slug*"
+      "destination": "/api/app/handler.mjs?__route=shop/:slug*"
     },
     {
       "source": "/api/quests",
-      "destination": "/api/app/handler?__route=quests"
+      "destination": "/api/app/handler.mjs?__route=quests"
     },
     {
       "source": "/api/quests/:slug*",
-      "destination": "/api/app/handler?__route=quests/:slug*"
+      "destination": "/api/app/handler.mjs?__route=quests/:slug*"
     },
     {
       "source": "/api/focus/:slug*",
-      "destination": "/api/app/handler?__route=focus/:slug*"
+      "destination": "/api/app/handler.mjs?__route=focus/:slug*"
     },
     {
       "source": "/api/leaderboard",
-      "destination": "/api/app/handler?__route=leaderboard"
+      "destination": "/api/app/handler.mjs?__route=leaderboard"
     },
     {
       "source": "/api/arena/reward",
-      "destination": "/api/app/handler?__route=arena/reward"
+      "destination": "/api/app/handler.mjs?__route=arena/reward"
     },
     {
       "source": "/api/lobby/:slug*",
-      "destination": "/api/app/handler?__route=lobby/:slug*"
+      "destination": "/api/app/handler.mjs?__route=lobby/:slug*"
     },
     {
       "source": "/((?!api/).*)",
