@@ -1,14 +1,14 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { requireUser } from '../_lib/auth';
-import { enforceRateLimit } from '../_lib/rateLimit';
+import { requireUser } from '../_lib/auth.js';
+import { enforceRateLimit } from '../_lib/rateLimit.js';
 import {
   applyApiSecurityHeaders,
   logSecurityEvent,
   PROMPT_INJECTION_GUARD,
   sendSafeError,
   wrapUntrustedMaterial,
-} from '../_lib/security';
-import { ArenaGenerateSchema, parseWithSchema } from '../_lib/validate';
+} from '../_lib/security.js';
+import { ArenaGenerateSchema, parseWithSchema } from '../_lib/validate.js';
 
 const FOCUS_LENSES = [
   'conceptual application, real-world scenarios, and cause-and-effect reasoning',

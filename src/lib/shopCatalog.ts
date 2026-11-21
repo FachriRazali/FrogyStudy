@@ -1,4 +1,4 @@
-import { ShopCategory } from '../types';
+import type { ShopCategory } from '../types.js';
 
 export interface ShopCatalogItem {
   id: string;

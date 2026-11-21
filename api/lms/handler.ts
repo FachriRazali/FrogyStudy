@@ -1,7 +1,7 @@
-import { requireUser } from '../_lib/auth';
-import { enforceRateLimit } from '../_lib/rateLimit';
-import { applyApiSecurityHeaders, logSecurityEvent, sendSafeError } from '../_lib/security';
-import { decryptEnvelopeObject, encryptEnvelopeObject, EncryptedEnvelope } from '../../lib/crypto';
+import { requireUser } from '../_lib/auth.js';
+import { enforceRateLimit } from '../_lib/rateLimit.js';
+import { applyApiSecurityHeaders, logSecurityEvent, sendSafeError } from '../_lib/security.js';
+import { decryptEnvelopeObject, encryptEnvelopeObject, EncryptedEnvelope } from '../../lib/crypto.js';
 import {
   assertSafeMoodleUrl,
   autoCheckInMoodleAttendance,
@@ -25,7 +25,7 @@ import {
   submitMoodleAssignment,
   submitMoodleAttendance,
   validateMoodleToken,
-} from '../../lib/moodle';
+} from '../../lib/moodle.js';
 
 const LMS_COOKIE_NAME = 'frogy_lms_session';
 const MAX_PROXY_FILE_BYTES = 20 * 1024 * 1024; // 20 MB

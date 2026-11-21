@@ -1,6 +1,6 @@
 import crypto from 'crypto';
-import { ApiAuthError } from './auth';
-import { ValidationError } from './validate';
+import { ApiAuthError } from './auth.js';
+import { ValidationError } from './validate.js';
 
 export function makeRequestId(): string {
   try {

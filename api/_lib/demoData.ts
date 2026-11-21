@@ -1,4 +1,4 @@
-import { SHOP_CATALOG } from '../../src/lib/shopCatalog';
+import { SHOP_CATALOG } from '../../src/lib/shopCatalog.js';
 
 const nowIso = () => new Date().toISOString();
 

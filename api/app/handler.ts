@@ -1,9 +1,9 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { SHOP_CATALOG } from '../../src/lib/shopCatalog';
-import { requireUser, VerifiedUser } from '../_lib/auth';
-import { getDemoBundle } from '../_lib/demoData';
+import { SHOP_CATALOG } from '../../src/lib/shopCatalog.js';
+import { requireUser, VerifiedUser } from '../_lib/auth.js';
+import { getDemoBundle } from '../_lib/demoData.js';
 import {
   calcLevel,
   computeServerArenaReward,
@@ -14,14 +14,14 @@ import {
   MAX_DAILY_ARENA_XP,
   MAX_DAILY_FOCUS_REWARDS,
   QUEST_REWARD_CONFIG,
-} from '../_lib/economy';
-import { enforceRateLimit, extractClientIp } from '../_lib/rateLimit';
+} from '../_lib/economy.js';
+import { enforceRateLimit, extractClientIp } from '../_lib/rateLimit.js';
 import {
   applyApiSecurityHeaders,
   logSecurityEvent,
   sendSafeError,
-} from '../_lib/security';
-import { MAX_UPLOAD_BYTES, validateUploadedFile } from '../_lib/uploadSecurity';
+} from '../_lib/security.js';
+import { MAX_UPLOAD_BYTES, validateUploadedFile } from '../_lib/uploadSecurity.js';
 import {
   ArenaRewardSchema,
   FileMoveFolderSchema,
@@ -38,7 +38,7 @@ import {
   ShopEquipSchema,
   ValidationError,
   WorkspaceSaveSchema,
-} from '../_lib/validate';
+} from '../_lib/validate.js';
 
 const PERSIST_FILE = path.join('/tmp', 'animalstudy-serverless-v2.json');
 const PRIVATE_UPLOAD_ROOT = path.join('/tmp', 'animalstudy-private-uploads');

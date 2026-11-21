@@ -1,14 +1,14 @@
 import { GoogleGenAI } from '@google/genai';
-import { requireUser } from '../_lib/auth';
-import { enforceRateLimit } from '../_lib/rateLimit';
+import { requireUser } from '../_lib/auth.js';
+import { enforceRateLimit } from '../_lib/rateLimit.js';
 import {
   applyApiSecurityHeaders,
   logSecurityEvent,
   PROMPT_INJECTION_GUARD,
   sendSafeError,
   wrapUntrustedMaterial,
-} from '../_lib/security';
-import { FrogyTipSchema, parseWithSchema } from '../_lib/validate';
+} from '../_lib/security.js';
+import { FrogyTipSchema, parseWithSchema } from '../_lib/validate.js';
 
 type FrogyModelId = 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
 
