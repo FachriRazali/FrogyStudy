@@ -44,7 +44,7 @@
     "katex": "^0.19.1",
     "lucide-react": "^0.546.0",
     "mammoth": "^1.13.0",
-    "motion": "^12.23.24",
+    "motion": "^14.14.0",
     "multer": "^2.5.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
