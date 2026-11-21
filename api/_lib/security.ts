@@ -58,10 +58,10 @@ export function isAllowedOrigin(origin: string | undefined, hostHeader?: string)
     if (hostHeader && parsed.host.toLowerCase() === hostHeader.toLowerCase()) {
       return true;
     }
-    const appUrl = process.env.APP_URL?.trim();
-    if (appUrl) {
+    const rawAppUrl = process.env.APP_URL?.trim().replace(/^["']+|["']+$/g, '').trim();
+    if (rawAppUrl) {
       try {
-        if (new URL(appUrl).origin === parsed.origin) return true;
+        if (new URL(rawAppUrl).origin === parsed.origin) return true;
       } catch {
         // Ignore malformed APP_URL
       }
@@ -84,19 +84,21 @@ export function isAllowedOrigin(origin: string | undefined, hostHeader?: string)
 
 export function applyApiSecurityHeaders(
   req: { headers?: Record<string, string | string[] | undefined> },
-  res: { setHeader: (k: string, v: string) => void }
+  res: { setHeader?: (k: string, v: string) => void }
 ): string {
   const requestId = makeRequestId();
-  res.setHeader('X-Request-Id', requestId);
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Cache-Control', 'no-store');
+  if (typeof res?.setHeader === 'function') {
+    res.setHeader('X-Request-Id', requestId);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+  }
 
-  const rawOrigin = req.headers?.origin;
+  const rawOrigin = req?.headers?.origin;
   const origin = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
-  const rawHost = req.headers?.host;
+  const rawHost = req?.headers?.host;
   const host = Array.isArray(rawHost) ? rawHost[0] : rawHost;
 
-  if (origin && isAllowedOrigin(origin, host)) {
+  if (origin && isAllowedOrigin(origin, host) && typeof res?.setHeader === 'function') {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -107,16 +109,32 @@ export function applyApiSecurityHeaders(
   return requestId;
 }
 
+function writeSafeJsonResponse(res: any, status: number, body: unknown) {
+  if (typeof res?.status === 'function' && typeof res?.json === 'function') {
+    return res.status(status).json(body);
+  }
+  if (typeof res?.setHeader === 'function') {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  }
+  if (res) {
+    res.statusCode = status;
+  }
+  if (typeof res?.end === 'function') {
+    res.end(JSON.stringify(body));
+  }
+  return undefined;
+}
+
 export function sendSafeError(
-  res: { status: (code: number) => { json: (body: unknown) => unknown } },
+  res: any,
   err: unknown,
   requestId: string
 ) {
   if (err instanceof ApiAuthError) {
-    return res.status(err.statusCode).json({ error: err.message, requestId });
+    return writeSafeJsonResponse(res, err.statusCode, { error: err.message, requestId });
   }
   if (err instanceof ValidationError) {
-    return res.status(err.statusCode).json({ error: err.message, requestId });
+    return writeSafeJsonResponse(res, err.statusCode, { error: err.message, requestId });
   }
 
   const anyErr = err as { statusCode?: number; status?: number; message?: string; name?: string };
@@ -133,13 +151,17 @@ export function sendSafeError(
       status,
       errName: anyErr?.name || 'Error',
     });
-    return res.status(status).json({
-      error: 'Terjadi kesalahan pada server. Silakan coba lagi beberapa saat.',
+    const safeConfigHint =
+      typeof anyErr?.message === 'string' && anyErr.message.includes('LMS_ENCRYPTION_KEY')
+        ? anyErr.message
+        : 'Terjadi kesalahan pada server. Silakan coba lagi beberapa saat.';
+    return writeSafeJsonResponse(res, status, {
+      error: safeConfigHint,
       requestId,
     });
   }
 
-  return res.status(status).json({
+  return writeSafeJsonResponse(res, status, {
     error:
       typeof anyErr?.message === 'string' && anyErr.message.trim() && anyErr.message.length < 240
         ? anyErr.message

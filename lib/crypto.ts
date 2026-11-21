@@ -23,7 +23,7 @@ function isProductionEnv(): boolean {
 function getMasterKey(): Buffer {
   if (cachedMasterKey) return cachedMasterKey;
 
-  const raw = process.env.LMS_ENCRYPTION_KEY?.trim();
+  const raw = process.env.LMS_ENCRYPTION_KEY?.trim().replace(/^["']+|["']+$/g, '').trim();
   if (raw && raw !== 'replace-with-strong-32-byte-secret-key' && raw.length >= 16) {
     cachedMasterKey = /^[0-9a-fA-F]{64}$/.test(raw)
       ? Buffer.from(raw, 'hex')

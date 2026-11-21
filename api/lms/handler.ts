@@ -68,6 +68,10 @@ async function readJsonBody(req: any): Promise<Record<string, any>> {
     }
   }
 
+  if (req.readableEnded) {
+    return {};
+  }
+
   return await new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (chunk: any) => {
@@ -116,6 +120,11 @@ function resolveSubRoute(req: any): string {
   }
   if (typeof slugParam === 'string' && slugParam.trim() && slugParam.trim() !== 'handler') {
     return slugParam.trim().replace(/^\/+|\/+$/g, '');
+  }
+
+  const querySlug = getQueryString(req, 'slug').trim().replace(/^\/+|\/+$/g, '');
+  if (querySlug && querySlug !== 'handler') {
+    return querySlug;
   }
 
   const candidateUris = [
@@ -345,15 +354,17 @@ async function fetchAndBuildState(
 }
 
 export default async function handler(req: any, res: any) {
-  const requestId = applyApiSecurityHeaders(req, res);
-
-  if (req.method === 'OPTIONS') {
-    res.statusCode = 204;
-    res.end();
-    return;
-  }
+  let requestId = 'unknown';
 
   try {
+    requestId = applyApiSecurityHeaders(req, res);
+
+    if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+
     const user = await requireUser(req);
     const method = String(req.method || 'GET').toUpperCase();
     const subRoute = resolveSubRoute(req);

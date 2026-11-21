@@ -1,6 +1,7 @@
 import { getApp, getApps, initializeApp, App } from 'firebase-admin/app';
 import { getAuth, DecodedIdToken } from 'firebase-admin/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+
+const DEFAULT_FIREBASE_PROJECT_ID = 'gen-lang-client-0203251550';
 
 export interface VerifiedUser {
   uid: string;
@@ -20,10 +21,14 @@ export class ApiAuthError extends Error {
 
 let cachedApp: App | null = null;
 
+function cleanEnvValue(raw?: string): string {
+  return (raw || '').trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
 function getFirebaseAdminApp(): App {
   if (cachedApp) return cachedApp;
   const projectId =
-    process.env.FIREBASE_PROJECT_ID?.trim() || firebaseConfig.projectId;
+    cleanEnvValue(process.env.FIREBASE_PROJECT_ID) || DEFAULT_FIREBASE_PROJECT_ID;
   cachedApp = getApps().length ? getApp() : initializeApp({ projectId });
   return cachedApp;
 }

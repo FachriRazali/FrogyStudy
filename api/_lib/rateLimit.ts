@@ -63,9 +63,9 @@ let upstashRedis: Redis | null | undefined;
 const upstashLimiters = new Map<RateBucket, Ratelimit>();
 
 function getUpstashLimiter(bucket: RateBucket): Ratelimit | null {
-  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
-  if (!url || !token) return null;
+  const url = process.env.UPSTASH_REDIS_REST_URL?.trim().replace(/^["']+|["']+$/g, '').trim();
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim().replace(/^["']+|["']+$/g, '').trim();
+  if (!url || !token || !url.startsWith('https://')) return null;
 
   if (upstashRedis === undefined) {
     try {
@@ -165,17 +165,28 @@ export async function checkRateLimit(bucket: RateBucket, identifier: string): Pr
 export async function enforceRateLimit(
   bucket: RateBucket,
   identifier: string,
-  res: {
-    setHeader: (name: string, val: string) => void;
-    status: (code: number) => { json: (body: unknown) => unknown };
-  }
+  res: any
 ): Promise<boolean> {
   const result = await checkRateLimit(bucket, identifier);
-  res.setHeader('X-RateLimit-Limit', String(result.limit));
-  res.setHeader('X-RateLimit-Remaining', String(result.remaining));
+  if (typeof res?.setHeader === 'function') {
+    res.setHeader('X-RateLimit-Limit', String(result.limit));
+    res.setHeader('X-RateLimit-Remaining', String(result.remaining));
+  }
   if (!result.allowed) {
-    res.setHeader('Retry-After', String(result.retryAfterSeconds));
-    res.status(429).json({ error: result.message });
+    if (typeof res?.setHeader === 'function') {
+      res.setHeader('Retry-After', String(result.retryAfterSeconds));
+    }
+    if (typeof res?.status === 'function' && typeof res?.json === 'function') {
+      res.status(429).json({ error: result.message });
+    } else if (res) {
+      if (typeof res.setHeader === 'function') {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      }
+      res.statusCode = 429;
+      if (typeof res.end === 'function') {
+        res.end(JSON.stringify({ error: result.message }));
+      }
+    }
     return false;
   }
   return true;
