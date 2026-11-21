@@ -1,5 +1,36 @@
 {
   "installCommand": "npm install --legacy-peer-deps",
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy-Report-Only",
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.googleusercontent.com https://lh3.googleusercontent.com https://www.gstatic.com; connect-src 'self' https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+        },
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin-allow-popups"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/lms/:slug*",
@@ -10,8 +41,24 @@
       "destination": "/api/app/handler?__route=health"
     },
     {
+      "source": "/api/demo",
+      "destination": "/api/app/handler?__route=demo"
+    },
+    {
+      "source": "/api/demo/:slug*",
+      "destination": "/api/app/handler?__route=demo/:slug*"
+    },
+    {
       "source": "/api/auth/:slug*",
       "destination": "/api/app/handler?__route=auth/:slug*"
+    },
+    {
+      "source": "/api/account",
+      "destination": "/api/app/handler?__route=account"
+    },
+    {
+      "source": "/api/account/:slug*",
+      "destination": "/api/app/handler?__route=account/:slug*"
     },
     {
       "source": "/api/dashboard",
@@ -48,6 +95,10 @@
     {
       "source": "/api/quests/:slug*",
       "destination": "/api/app/handler?__route=quests/:slug*"
+    },
+    {
+      "source": "/api/focus/:slug*",
+      "destination": "/api/app/handler?__route=focus/:slug*"
     },
     {
       "source": "/api/leaderboard",

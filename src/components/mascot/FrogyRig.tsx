@@ -14,6 +14,7 @@ export type FrogyRigState =
   | 'sleep'
   | 'read'
   | 'celebrate'
+  | 'love'
   | 'appear';
 
 export interface FrogyRigProps {
@@ -196,7 +197,8 @@ export function FrogyRig({
   const isWalking = effectiveState === 'walk';
   const isRunning = effectiveState === 'run';
   const isHopping = effectiveState === 'hop' || effectiveState === 'appear';
-  const isCelebrating = effectiveState === 'celebrate' || effectiveState === 'happy';
+  const isLoving = effectiveState === 'love';
+  const isCelebrating = effectiveState === 'celebrate' || effectiveState === 'happy' || isLoving;
   const isSleeping = state === 'sleep';
   const isReading = state === 'read';
   const isSad = state === 'sad';
@@ -205,6 +207,12 @@ export function FrogyRig({
   const bodyAnim = (() => {
     if (reducedMotion) return {};
     if (isDragging) return { y: [-2, 2, -2], rotate: [-4, 4, -4], scaleY: 0.98 };
+    if (isLoving)
+      return {
+        y: [0, -8, 0],
+        scaleX: [1, 1.05, 0.97, 1],
+        scaleY: [1, 0.96, 1.05, 1],
+      };
     if (isCelebrating)
       return {
         y: [0, -14, 0, -7, 0],
@@ -222,6 +230,7 @@ export function FrogyRig({
 
   const bodyTransition = (() => {
     if (reducedMotion) return { duration: 0.01 };
+    if (isLoving) return { duration: 0.6, repeat: Infinity, ease: 'easeInOut' as const };
     if (isCelebrating)
       return { duration: 0.72, repeat: Infinity, repeatDelay: 0.15, ease: 'easeInOut' as const };
     if (isHopping) return { duration: 0.42, ease: [0.22, 1, 0.36, 1] as const };
@@ -604,8 +613,30 @@ export function FrogyRig({
               )}
 
               {/* Cheek Blush */}
-              <ellipse cx="36" cy="52" rx="5.5" ry="3.2" fill={p.cheek} opacity="0.68" />
-              <ellipse cx="84" cy="52" rx="5.5" ry="3.2" fill={p.cheek} opacity="0.68" />
+              <ellipse
+                cx="36"
+                cy="52"
+                rx={isLoving ? 7 : 5.5}
+                ry={isLoving ? 4.2 : 3.2}
+                fill={p.cheek}
+                opacity={isLoving ? 0.9 : 0.68}
+              />
+              <ellipse
+                cx="84"
+                cy="52"
+                rx={isLoving ? 7 : 5.5}
+                ry={isLoving ? 4.2 : 3.2}
+                fill={p.cheek}
+                opacity={isLoving ? 0.9 : 0.68}
+              />
+
+              {/* Cute floating cheek hearts during 'love' */}
+              {isLoving && (
+                <g fill="#FF5C8D">
+                  <path d="M 18 39 C 18 36 14 35 14 38 C 14 41 18 44 18 44 C 18 44 22 41 22 38 C 22 35 18 36 18 39 Z" />
+                  <path d="M 102 39 C 102 36 98 35 98 38 C 98 41 102 44 102 44 C 102 44 106 41 106 38 C 106 35 102 36 102 39 Z" />
+                </g>
+              )}
 
               {/* Left Eye */}
               <g>

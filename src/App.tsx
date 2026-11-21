@@ -26,6 +26,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { StudyRoomPage } from './pages/StudyRoomPage';
 import { StatsPage } from './pages/StatsPage';
 import { CalendarPage } from './pages/CalendarPage';
+import { PrivacyPage } from './pages/PrivacyPage';
 
 function AnimatedRoutes() {
   const location = useLocation();
@@ -65,6 +66,8 @@ function AnimatedRoutes() {
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/integrations/lms" element={<LmsIntegrationPage />} />
         <Route path="/spectrum" element={<LmsIntegrationPage />} />
+        <Route path="/privasi" element={<PrivacyPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </motion.div>

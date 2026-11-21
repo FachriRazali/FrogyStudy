@@ -3,38 +3,41 @@ import fs from 'fs';
 import path from 'path';
 
 const ALGORITHM = 'aes-256-gcm';
-const V1_PREFIX = 'v1';
-const V2_PREFIX = 'v2';
+const KEY_VERSION = 1;
 const LOCAL_KEY_FILE = path.resolve(process.cwd(), 'data', '.lms-master.key');
-const LEGACY_DEFAULT_SEED = 'frogystudy-local-dev-secret-2026';
+
+export interface EncryptedEnvelope {
+  keyVersion: number;
+  iv: string;
+  authTag: string;
+  ciphertext: string;
+}
 
 let cachedMasterKey: Buffer | null = null;
-let warnedFallback = false;
+let warnedDevKey = false;
+
+function isProductionEnv(): boolean {
+  return process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+}
 
 function getMasterKey(): Buffer {
   if (cachedMasterKey) return cachedMasterKey;
 
   const raw = process.env.LMS_ENCRYPTION_KEY?.trim();
-  if (raw && raw !== 'replace-with-strong-32-byte-secret-key') {
+  if (raw && raw !== 'replace-with-strong-32-byte-secret-key' && raw.length >= 16) {
     cachedMasterKey = /^[0-9a-fA-F]{64}$/.test(raw)
       ? Buffer.from(raw, 'hex')
       : crypto.createHash('sha256').update(raw, 'utf8').digest();
     return cachedMasterKey;
   }
 
-  const jwtSecret = process.env.JWT_SECRET?.trim();
-  if (jwtSecret && jwtSecret !== 'change-me-in-production' && jwtSecret !== LEGACY_DEFAULT_SEED) {
-    if (!warnedFallback) {
-      warnedFallback = true;
-      console.warn(
-        '[FrogyStudy Crypto] LMS_ENCRYPTION_KEY belum diatur. Menurunkan kunci AES-256-GCM via HKDF dari JWT_SECRET.'
-      );
-    }
-    cachedMasterKey = crypto.createHash('sha256').update(`lms-master:${jwtSecret}`, 'utf8').digest();
-    return cachedMasterKey;
+  if (isProductionEnv()) {
+    throw new Error(
+      'Konfigurasi enkripsi server (LMS_ENCRYPTION_KEY) belum diatur. Hubungi administrator aplikasi.'
+    );
   }
 
-  // Generate or load a CSPRNG 256-bit key in data/.lms-master.key so no static fallback string is relied upon
+  // Non-production dev fallback: generate/persist a random 256-bit key outside source control (data/.lms-master.key is gitignored)
   try {
     if (fs.existsSync(LOCAL_KEY_FILE)) {
       const hex = fs.readFileSync(LOCAL_KEY_FILE, 'utf8').trim();
@@ -49,10 +52,10 @@ function getMasterKey(): Buffer {
     cachedMasterKey = freshKey;
     return cachedMasterKey;
   } catch {
-    if (!warnedFallback) {
-      warnedFallback = true;
+    if (!warnedDevKey) {
+      warnedDevKey = true;
       console.warn(
-        '[FrogyStudy Crypto] Menggunakan kunci sementara di memori (atur LMS_ENCRYPTION_KEY di production).'
+        '[AnimalStudy Crypto] Menggunakan kunci sementara di memori untuk dev lokal (atur LMS_ENCRYPTION_KEY di production).'
       );
     }
     cachedMasterKey = crypto.randomBytes(32);
@@ -60,84 +63,113 @@ function getMasterKey(): Buffer {
   }
 }
 
-function derivePurposeKey(purpose: string): Buffer {
+function derivePurposeKey(purpose: string, _keyVersion = KEY_VERSION): Buffer {
   const master = getMasterKey();
   return Buffer.from(
     crypto.hkdfSync(
       'sha256',
       master,
       Buffer.from('animalstudy-hkdf-salt-v2', 'utf8'),
-      Buffer.from(`animalstudy:${purpose}`, 'utf8'),
+      Buffer.from(`animalstudy:${purpose}:kv${_keyVersion}`, 'utf8'),
       32
     )
   );
 }
 
-function getLegacyV1Key(): Buffer {
-  const raw = process.env.LMS_ENCRYPTION_KEY?.trim();
-  if (!raw || raw === 'replace-with-strong-32-byte-secret-key') {
-    const fallbackSeed = process.env.JWT_SECRET || LEGACY_DEFAULT_SEED;
-    return crypto.createHash('sha256').update(`lms-key:${fallbackSeed}`).digest();
+export function encryptEnvelopeObject(plaintext: string, purpose = 'lms-token'): EncryptedEnvelope {
+  if (!plaintext) {
+    throw new Error('Data tidak boleh kosong untuk dienkripsi.');
   }
-  if (/^[0-9a-fA-F]{64}$/.test(raw)) {
-    return Buffer.from(raw, 'hex');
+  const key = derivePurposeKey(purpose, KEY_VERSION);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
+  cipher.setAAD(Buffer.from(`animalstudy:${purpose}:kv${KEY_VERSION}`, 'utf8'));
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return {
+    keyVersion: KEY_VERSION,
+    iv: iv.toString('base64'),
+    authTag: authTag.toString('base64'),
+    ciphertext: encrypted.toString('base64'),
+  };
+}
+
+export function decryptEnvelopeObject(envelope: EncryptedEnvelope, purpose = 'lms-token'): string {
+  if (
+    !envelope ||
+    typeof envelope.iv !== 'string' ||
+    typeof envelope.authTag !== 'string' ||
+    typeof envelope.ciphertext !== 'string'
+  ) {
+    throw new Error('Format payload terenkripsi tidak valid.');
   }
-  return crypto.createHash('sha256').update(raw, 'utf8').digest();
+  const kv = typeof envelope.keyVersion === 'number' ? envelope.keyVersion : KEY_VERSION;
+  const key = derivePurposeKey(purpose, kv);
+  const iv = Buffer.from(envelope.iv, 'base64');
+  const authTag = Buffer.from(envelope.authTag, 'base64');
+  const encrypted = Buffer.from(envelope.ciphertext, 'base64');
+
+  const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+  decipher.setAAD(Buffer.from(`animalstudy:${purpose}:kv${kv}`, 'utf8'));
+  decipher.setAuthTag(authTag);
+  const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+  return decrypted.toString('utf8');
 }
 
 export function encryptToken(plaintext: string, purpose = 'lms-token'): string {
-  if (!plaintext) {
-    throw new Error('Token tidak boleh kosong untuk dienkripsi.');
-  }
-  const key = derivePurposeKey(purpose);
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
-  cipher.setAAD(Buffer.from(`animalstudy:${purpose}:v2`, 'utf8'));
-  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  const authTag = cipher.getAuthTag();
-  return `${V2_PREFIX}:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
+  const env = encryptEnvelopeObject(plaintext, purpose);
+  return JSON.stringify(env);
 }
 
-export function decryptToken(ciphertext: string, purpose = 'lms-token'): string {
-  if (!ciphertext || typeof ciphertext !== 'string') {
+export function decryptToken(stored: string, purpose = 'lms-token'): string {
+  if (!stored || typeof stored !== 'string') {
     throw new Error('Token terenkripsi tidak valid.');
   }
-  const parts = ciphertext.split(':');
-  if (parts.length !== 4) {
-    throw new Error('Format token terenkripsi tidak dikenali.');
+
+  const trimmed = stored.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as EncryptedEnvelope;
+      return decryptEnvelopeObject(parsed, purpose);
+    } catch {
+      throw new Error('Gagal mendekripsi kredensial tersimpan.');
+    }
   }
 
-  const [version, ivHex, tagHex, dataHex] = parts;
-  const iv = Buffer.from(ivHex, 'hex');
-  const authTag = Buffer.from(tagHex, 'hex');
-  const encrypted = Buffer.from(dataHex, 'hex');
-
-  if (version === V2_PREFIX) {
-    const key = derivePurposeKey(purpose);
-    const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+  // Backward-compatible read for v2 hex colon format generated in prior sessions (no legacy static seed!)
+  if (trimmed.startsWith('v2:')) {
+    const parts = trimmed.split(':');
+    if (parts.length !== 4) {
+      throw new Error('Format token terenkripsi tidak dikenali.');
+    }
+    const [, ivHex, tagHex, dataHex] = parts;
+    const master = getMasterKey();
+    const key = Buffer.from(
+      crypto.hkdfSync(
+        'sha256',
+        master,
+        Buffer.from('animalstudy-hkdf-salt-v2', 'utf8'),
+        Buffer.from(`animalstudy:${purpose}`, 'utf8'),
+        32
+      )
+    );
+    const decipher = crypto.createDecipheriv(ALGORITHM, key, Buffer.from(ivHex, 'hex'));
     decipher.setAAD(Buffer.from(`animalstudy:${purpose}:v2`, 'utf8'));
-    decipher.setAuthTag(authTag);
-    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const decrypted = Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]);
     return decrypted.toString('utf8');
   }
 
-  if (version === V1_PREFIX) {
-    const key = getLegacyV1Key();
-    const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
-    decipher.setAuthTag(authTag);
-    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
-    return decrypted.toString('utf8');
-  }
-
-  throw new Error('Versi enkripsi token tidak didukung.');
+  throw new Error('Versi enkripsi tidak didukung.');
 }
 
 export function isEncryptedPayload(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    (value.startsWith(`${V2_PREFIX}:`) || value.startsWith(`${V1_PREFIX}:`)) &&
-    value.split(':').length === 4
-  );
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (trimmed.startsWith('{') && trimmed.includes('"ciphertext"') && trimmed.includes('"authTag"')) {
+    return true;
+  }
+  return trimmed.startsWith('v2:') && trimmed.split(':').length === 4;
 }
 
 export function encryptSensitiveData(plaintext: string, purpose = 'app-data'): string {

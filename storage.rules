@@ -1,0 +1,31 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function isAllowedStudyContentType() {
+      return request.resource.contentType.matches(
+        '^(application/pdf|application/vnd\\.openxmlformats-officedocument\\.(wordprocessingml\\.document|presentationml\\.presentation)|application/msword|application/vnd\\.ms-powerpoint|image/(png|jpeg|webp)|text/(plain|markdown))$'
+      );
+    }
+
+    // Strict private owner-scoped study file path (<= 20 MB, safe study formats only)
+    match /users/{uid}/files/{fileId} {
+      allow read: if isOwner(uid);
+      allow write: if isOwner(uid)
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 20 * 1024 * 1024
+        && isAllowedStudyContentType();
+      allow delete: if isOwner(uid);
+    }
+
+    // Default-deny all other paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

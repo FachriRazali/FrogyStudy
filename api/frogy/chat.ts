@@ -1,32 +1,16 @@
 import { GoogleGenAI } from '@google/genai';
+import { requireUser } from '../_lib/auth';
+import { enforceRateLimit } from '../_lib/rateLimit';
+import {
+  applyApiSecurityHeaders,
+  logSecurityEvent,
+  PROMPT_INJECTION_GUARD,
+  sendSafeError,
+  wrapUntrustedMaterial,
+} from '../_lib/security';
+import { FrogyChatSchema, parseWithSchema } from '../_lib/validate';
 
 type FrogyModelId = 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
-
-interface FrogyChatTurn {
-  role: 'user' | 'model';
-  text: string;
-}
-
-interface FrogyContextPayload {
-  userName?: string;
-  streakCount?: number;
-  fileTitle?: string;
-  fileType?: string;
-  materialExcerpt?: string;
-  notesExcerpt?: string;
-  materialImage?: {
-    base64: string;
-    mimeType: string;
-  } | null;
-  isCompleted?: boolean;
-  activityHint?: string;
-  preferredLanguage?: 'id' | 'en';
-}
-
-const ALLOWED_MODELS = new Set<FrogyModelId>([
-  'gemini-4-hydrogen',
-  'gemini-3.1-flash-lite',
-]);
 
 function sendJson(res: any, status: number, payload: unknown) {
   if (typeof res?.status === 'function' && typeof res?.json === 'function') {
@@ -52,7 +36,7 @@ async function readJsonBody(req: any): Promise<Record<string, any>> {
     let raw = '';
     req.on('data', (chunk: any) => {
       raw += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
-      if (raw.length > 5 * 1024 * 1024) {
+      if (raw.length > 7 * 1024 * 1024) {
         reject(new Error('Ukuran permintaan terlalu besar.'));
       }
     });
@@ -67,7 +51,18 @@ async function readJsonBody(req: any): Promise<Record<string, any>> {
   });
 }
 
-function buildSystemInstruction(ctx: FrogyContextPayload): string {
+function buildSystemInstruction(ctx: {
+  userName?: string;
+  streakCount?: number;
+  fileTitle?: string;
+  fileType?: string;
+  materialExcerpt?: string;
+  notesExcerpt?: string;
+  materialImage?: { base64: string; mimeType: string } | null;
+  isCompleted?: boolean;
+  activityHint?: string;
+  preferredLanguage?: 'id' | 'en';
+}): string {
   const studentName = ctx.userName?.trim() || 'teman belajar';
   const streak = typeof ctx.streakCount === 'number' ? ctx.streakCount : 0;
   const title = ctx.fileTitle?.trim() || 'Materi Belajar';
@@ -78,6 +73,7 @@ function buildSystemInstruction(ctx: FrogyContextPayload): string {
   const prefLang = ctx.preferredLanguage === 'en' ? 'en' : 'id';
 
   return [
+    PROMPT_INJECTION_GUARD,
     'Kamu adalah Frogy, tutor AI & maskot belajar yang cerdas, hangat, sistematis, dan sangat membantu di aplikasi belajar FrogyStudy.',
     'Peran utamamu saat ini adalah mendampingi pengguna melalui panel penuh di sisi kanan layar untuk merangkum, membedah konsep, menjawab pertanyaan mendalam, serta melatih pemahaman materi secara lengkap.',
     '',
@@ -104,23 +100,27 @@ function buildSystemInstruction(ctx: FrogyContextPayload): string {
     'Konteks Sesi Belajar Saat Ini:',
     `- Nama pelajar: ${studentName}`,
     `- Streak belajar: ${streak} hari`,
-    `- Judul materi: "${title}" (Format: ${fileType})`,
+    `- Judul materi: ${wrapUntrustedMaterial('document_title', title)} (Format: ${fileType})`,
     `- Status materi: ${ctx.isCompleted ? 'Sudah ditandai tuntas' : 'Sedang aktif dipelajari'}`,
     ctx.activityHint ? `- Aktivitas saat ini: ${ctx.activityHint}` : '',
     materialExcerpt
-      ? `\nIsi / Kutipan File Materi "${title}":\n"""\n${materialExcerpt}\n"""`
+      ? `\nIsi / Kutipan File Materi:\n${wrapUntrustedMaterial('document_content', materialExcerpt)}`
       : hasImage
         ? '\n(File materi dilampirkan sebagai gambar visual — baca teks/diagram di gambar tersebut.)'
         : '\n(Kutipan teks materi tidak tersedia — mungkin file belum selesai dimuat atau berupa dokumen kosong.)',
     notesExcerpt
-      ? `\nCatatan pribadi pelajar saat ini:\n"""\n${notesExcerpt}\n"""`
+      ? `\nCatatan pribadi pelajar saat ini:\n${wrapUntrustedMaterial('student_notes', notesExcerpt)}`
       : '',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-function extractErrorMessage(err: any): { statusCode: number; message: string; isTransientCapacity: boolean } {
+function extractErrorMessage(err: any): {
+  statusCode: number;
+  message: string;
+  isTransientCapacity: boolean;
+} {
   const statusCode =
     typeof err?.statusCode === 'number'
       ? err.statusCode
@@ -128,7 +128,8 @@ function extractErrorMessage(err: any): { statusCode: number; message: string; i
         ? err.status
         : 500;
 
-  let rawMsg = typeof err?.message === 'string' ? err.message : 'Gagal menghubungi layanan Gemini AI.';
+  let rawMsg =
+    typeof err?.message === 'string' ? err.message : 'Gagal menghubungi layanan Gemini AI.';
 
   if (rawMsg.trim().startsWith('{')) {
     try {
@@ -160,7 +161,7 @@ function extractErrorMessage(err: any): { statusCode: number; message: string; i
   if (lower.includes('api key') || lower.includes('permission') || statusCode === 401 || statusCode === 403) {
     return {
       statusCode: 500,
-      message: 'GEMINI_API_KEY tidak valid atau belum memiliki akses. Periksa pengaturan Environment Variables di Vercel/Secrets.',
+      message: 'Layanan AI belum dikonfigurasi dengan benar di server.',
       isTransientCapacity: false,
     };
   }
@@ -169,6 +170,8 @@ function extractErrorMessage(err: any): { statusCode: number; message: string; i
 }
 
 export default async function handler(req: any, res: any) {
+  const requestId = applyApiSecurityHeaders(req, res);
+
   if (req.method === 'OPTIONS') {
     sendJson(res, 200, { ok: true });
     return;
@@ -180,50 +183,41 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
+    const user = await requireUser(req);
+
+    const hourlyOk = await enforceRateLimit('ai', user.uid, res);
+    if (!hourlyOk) {
+      logSecurityEvent('rate_limited', { requestId, uid: user.uid, route: '/api/frogy/chat' });
+      return;
+    }
+    const dailyOk = await enforceRateLimit('aiDaily', user.uid, res);
+    if (!dailyOk) {
+      logSecurityEvent('rate_limited', { requestId, uid: user.uid, route: '/api/frogy/chat:daily' });
+      return;
+    }
+
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
       sendJson(res, 500, {
-        error:
-          'GEMINI_API_KEY belum dikonfigurasi di Environment Variables server/Vercel. Tambahkan GEMINI_API_KEY agar Frogy AI dapat menjawab.',
+        error: 'Layanan AI belum dikonfigurasi di server.',
+        requestId,
       });
       return;
     }
 
-    const body = await readJsonBody(req);
-    const { message, history, model, context } = body as {
-      message?: string;
-      history?: FrogyChatTurn[];
-      model?: string;
-      context?: FrogyContextPayload;
-    };
+    const rawBody = await readJsonBody(req);
+    const body = parseWithSchema(FrogyChatSchema, rawBody);
+    const requestedModel: FrogyModelId = body.model || 'gemini-4-hydrogen';
+    const ctx = body.context || {};
+    const systemInstruction = buildSystemInstruction({
+      ...ctx,
+      userName: ctx.userName || user.name,
+    });
 
-    const trimmedMessage = message?.trim();
-    if (!trimmedMessage) {
-      sendJson(res, 400, { error: 'Pesan tidak boleh kosong.' });
-      return;
-    }
-
-    const requestedModel: FrogyModelId =
-      model && ALLOWED_MODELS.has(model as FrogyModelId)
-        ? (model as FrogyModelId)
-        : 'gemini-4-hydrogen';
-
-    const ctx = context || {};
-    const systemInstruction = buildSystemInstruction(ctx);
-
-    const safeHistory = (Array.isArray(history) ? history : [])
-      .filter(
-        (turn): turn is FrogyChatTurn =>
-          Boolean(turn) &&
-          (turn.role === 'user' || turn.role === 'model') &&
-          typeof turn.text === 'string' &&
-          turn.text.trim().length > 0
-      )
-      .slice(-16)
-      .map((turn) => ({
-        role: turn.role,
-        parts: [{ text: turn.text.trim() }],
-      }));
+    const safeHistory = (body.history || []).slice(-16).map((turn) => ({
+      role: turn.role,
+      parts: [{ text: turn.text.trim() }],
+    }));
 
     const userMessageParts =
       ctx.materialImage?.base64 && ctx.materialImage?.mimeType
@@ -234,9 +228,9 @@ export default async function handler(req: any, res: any) {
                 data: ctx.materialImage.base64,
               },
             },
-            { text: trimmedMessage },
+            { text: body.message },
           ]
-        : trimmedMessage;
+        : body.message;
 
     const ai = new GoogleGenAI({
       apiKey,
@@ -258,6 +252,14 @@ export default async function handler(req: any, res: any) {
         err.statusCode = 502;
         throw err;
       }
+      logSecurityEvent('ai_usage', {
+        requestId,
+        uid: user.uid,
+        route: '/api/frogy/chat',
+        model: modelId,
+        excerptChars: (ctx.materialExcerpt || '').length,
+        outputChars: reply.length,
+      });
       return { reply, model: modelId };
     };
 
@@ -271,10 +273,9 @@ export default async function handler(req: any, res: any) {
         sendJson(res, 200, fallbackResult);
         return;
       }
-      sendJson(res, info.statusCode, { error: info.message });
+      sendJson(res, info.statusCode, { error: info.message, requestId });
     }
   } catch (error: any) {
-    const info = extractErrorMessage(error);
-    sendJson(res, info.statusCode, { error: info.message });
+    sendSafeError(res, error, requestId);
   }
 }

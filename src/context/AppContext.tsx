@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import confetti from 'canvas-confetti';
 import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
-import { apiRequest, setStoredToken } from '../lib/api';
+import { apiRequest, registerUnauthorizedHandler, setStoredToken } from '../lib/api';
 import { readEncryptedStorage, writeEncryptedStorage } from '../lib/clientCrypto';
 import {
   auth,
@@ -27,8 +27,10 @@ import {
   fsDeleteFile,
   fsDeleteFolder,
   fsDeleteReminder,
+  fsDeleteUserAccountData,
   fsEnsureReferralCode,
   fsEquipShopItem,
+  fsExportUserData,
   fsJoinStudyRoomByCode,
   fsJoinStudyRoomById,
   fsLeaveStudyRoom,
@@ -170,7 +172,19 @@ interface AppContextValue {
   }) => Promise<void>;
   leaveTownPresence: () => Promise<void>;
   cheerTownBuddy: (targetUid: string) => Promise<void>;
-  awardArenaReward: (xpGained: number, coinsGained: number, customTitle: string) => Promise<void>;
+  awardArenaReward: (
+    xpGained: number,
+    coinsGained: number,
+    customTitle: string,
+    arenaMeta?: {
+      mode: 'flashcards' | 'quiz' | 'boss';
+      totalItems: number;
+      correctCount: number;
+      bossDefeated?: boolean;
+    }
+  ) => Promise<void>;
+  exportAccountData: () => Promise<void>;
+  deleteAccountData: () => Promise<void>;
   // Phase 4 actions
   updateCampusProfile: (campus: string | null, classGroup: string | null) => Promise<void>;
   logFocusMinutes: (minutes: number, subjectName?: string) => Promise<void>;
@@ -468,38 +482,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return finalUser;
   }, []);
 
-  // Local Express fallback fetcher (only active when NOT signed in with Firebase)
+  // Isolated public demo fetcher (strictly read-only /api/demo, never touches real user DB)
   const loadLocalBackend = useCallback(async () => {
     if (firebaseUser) return;
+    setLocalBackendAvailable(false);
+    setIsExpressRealtime(false);
     try {
-      const [meRes, questRes, folderRes, fileRes, shopRes, lbRes] = await Promise.all([
-        apiRequest<{ user: UserProfile; serverless?: boolean }>('/api/auth/me'),
-        apiRequest<{ quests: DailyQuestItem[] }>('/api/quests'),
-        apiRequest<{ folders: FolderItem[] }>('/api/folders'),
-        apiRequest<{ files: StudyFile[] }>('/api/files'),
-        apiRequest<{ items: ShopItemData[] }>('/api/shop'),
-        apiRequest<{ entries: LeaderboardEntry[] }>('/api/leaderboard'),
-      ]);
-      if (!meRes?.user) throw new Error('BACKEND_UNAVAILABLE');
-      setLocalBackendAvailable(true);
-      setIsExpressRealtime(!Boolean(meRes.serverless));
-      const hydratedUser = await hydratePreviewPhase4(meRes.user);
+      const demoRes = await apiRequest<{
+        isDemo?: boolean;
+        user: UserProfile;
+        quests: DailyQuestItem[];
+        folders: FolderItem[];
+        files: StudyFile[];
+        shopItems: ShopItemData[];
+        leaderboard: LeaderboardEntry[];
+        lobbyPresence?: TownPresenceEntry[];
+      }>('/api/demo');
+      if (!demoRes?.user) throw new Error('DEMO_UNAVAILABLE');
+      const hydratedUser = await hydratePreviewPhase4(demoRes.user);
       setUser(hydratedUser);
-      setQuests(questRes.quests);
-      setRawFolders(folderRes.folders);
-      setRawFiles(fileRes.files);
-      setRawShopItems(shopRes.items);
-      setLeaderboard(lbRes.entries);
-      try {
-        const lobbyRes = await apiRequest<{ entries: TownPresenceEntry[] }>('/api/lobby/presence');
-        setTownPresence(lobbyRes.entries || []);
-      } catch {
-        // ignore
+      setQuests(demoRes.quests || []);
+      setRawFolders(demoRes.folders || []);
+      setRawFiles(demoRes.files || []);
+      setRawShopItems(demoRes.shopItems || []);
+      setLeaderboard(demoRes.leaderboard || []);
+      if (Array.isArray(demoRes.lobbyPresence)) {
+        setTownPresence(demoRes.lobbyPresence);
       }
     } catch {
-      // Static / serverless deployment fallback: hydrate instant preview state cleanly
-      setLocalBackendAvailable(false);
-      setIsExpressRealtime(false);
+      // Static / offline deployment fallback: hydrate instant read-only preview state
       const preview = getStaticPreviewData();
       const hydratedUser = await hydratePreviewPhase4(preview.user);
       setUser((prev) => prev || hydratedUser);
@@ -512,6 +523,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setLoadingUser(false);
     }
   }, [firebaseUser, hydratePreviewPhase4]);
+
+  useEffect(() => {
+    registerUnauthorizedHandler(() => {
+      setAuthModalOpen(true);
+      showToast(
+        language === 'en' ? 'Please sign in first' : 'Silakan masuk terlebih dahulu',
+        language === 'en'
+          ? 'Sign in with Google to use cloud features, AI, and Campus LMS.'
+          : 'Masuk dengan Google untuk memakai fitur cloud, AI, dan LMS Kampus.',
+        'error'
+      );
+    });
+    return () => registerUnauthorizedHandler(null);
+  }, [language, showToast]);
 
   // Attach real-time Firestore onSnapshot listeners when authenticated with Firebase
   useEffect(() => {
@@ -711,20 +736,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => unsubClaims();
   }, [firebaseUser, activeReferralCode, completedFilesForRefSync]);
 
-  // Local SSE listener only when an actual Express backend is running (disabled on serverless)
-  useEffect(() => {
-    if (firebaseUser || !localBackendAvailable || !isExpressRealtime) return;
-    const es = new EventSource('/api/events');
-    const onSync = () => {
-      setSyncTick((t) => t + 1);
-      loadLocalBackend();
-    };
-    es.addEventListener('sync', onSync);
-    return () => {
-      es.removeEventListener('sync', onSync);
-      es.close();
-    };
-  }, [firebaseUser, localBackendAvailable, isExpressRealtime, loadLocalBackend]);
+  // Real-time sync is provided by Firestore onSnapshot listeners when authenticated
 
   // Derived hydrated folders & files with folderName/color
   const files = useMemo<StudyFile[]>(() => {
@@ -1579,7 +1591,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const awardArenaReward = useCallback(
-    async (xpGained: number, coinsGained: number, customTitle: string) => {
+    async (
+      xpGained: number,
+      coinsGained: number,
+      customTitle: string,
+      arenaMeta?: {
+        mode: 'flashcards' | 'quiz' | 'boss';
+        totalItems: number;
+        correctCount: number;
+        bossDefeated?: boolean;
+      }
+    ) => {
       const safeXp = Math.max(0, Math.min(250, Math.round(xpGained)));
       const safeCoins = Math.max(0, Math.min(150, Math.round(coinsGained)));
       if (safeXp === 0 && safeCoins === 0) return;
@@ -1616,9 +1638,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      const payload = arenaMeta || {
+        mode: 'quiz' as const,
+        totalItems: 5,
+        correctCount: 5,
+      };
       const res = await apiRequest<{ user: UserProfile; reward: RewardEvent }>('/api/arena/reward', {
         method: 'POST',
-        body: JSON.stringify({ xpGained: safeXp, coinsGained: safeCoins }),
+        body: JSON.stringify(payload),
       });
       setUser(res.user);
       triggerReward(res.reward, customTitle);
@@ -1626,6 +1653,87 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [firebaseUser, user, completedFilesCount, localBackendAvailable, triggerReward, loadLocalBackend]
   );
+
+  const exportAccountData = useCallback(async () => {
+    if (!firebaseUser) {
+      setAuthModalOpen(true);
+      showToast(
+        language === 'en' ? 'Sign in required' : 'Perlu masuk akun',
+        language === 'en' ? 'Sign in to export your cloud account data.' : 'Masuk dengan Google untuk mengekspor data akunmu.',
+        'error'
+      );
+      return;
+    }
+    const firestoreDump = await fsExportUserData(firebaseUser.uid);
+    let serverDump: Record<string, unknown> | null = null;
+    try {
+      serverDump = await apiRequest<Record<string, unknown>>('/api/account/export');
+    } catch {
+      serverDump = null;
+    }
+    const exportPayload = {
+      exportedAt: new Date().toISOString(),
+      app: 'AnimalStudy',
+      firestore: firestoreDump,
+      ...(serverDump ? { server: serverDump } : {}),
+    };
+    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `animalstudy-data-${getTodayStr()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast(
+      language === 'en' ? 'Data exported!' : 'Data berhasil diekspor!',
+      language === 'en' ? 'Your JSON archive has been downloaded.' : 'Arsip JSON datamu telah diunduh.',
+      'sage'
+    );
+  }, [firebaseUser, language, showToast]);
+
+  const deleteAccountData = useCallback(async () => {
+    if (!firebaseUser) {
+      setAuthModalOpen(true);
+      return;
+    }
+    const targetUid = firebaseUser.uid;
+    try {
+      await apiRequest('/api/lms/connection', { method: 'DELETE' });
+    } catch {
+      // Ignore if no LMS connection exists
+    }
+    try {
+      await apiRequest('/api/account', { method: 'DELETE' });
+    } catch {
+      // Ignore if serverless/no server DB row
+    }
+    await fsDeleteUserAccountData(targetUid);
+    try {
+      await firebaseUser.delete();
+    } catch {
+      await signOut(auth);
+    }
+    setStoredToken(null);
+    try {
+      Object.keys(window.localStorage).forEach((k) => {
+        if (k.startsWith('frogystudy_') || k.startsWith('animalstudy_lms_')) {
+          window.localStorage.removeItem(k);
+        }
+      });
+    } catch {
+      // Ignore storage errors
+    }
+    await loadLocalBackend();
+    showToast(
+      language === 'en' ? 'Account deleted' : 'Akun berhasil dihapus',
+      language === 'en' ? 'All your personal data has been removed.' : 'Seluruh data pribadimu telah dihapus permanen.',
+      'sage'
+    );
+  }, [firebaseUser, language, loadLocalBackend, showToast]);
 
   // --- PHASE 4 ACTIONS ---
 
@@ -2073,6 +2181,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         leaveTownPresence,
         cheerTownBuddy,
         awardArenaReward,
+        exportAccountData,
+        deleteAccountData,
         updateCampusProfile,
         logFocusMinutes,
         ensureReferralCode,

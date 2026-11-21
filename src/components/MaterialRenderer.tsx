@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import DOMPurify from 'dompurify';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   Bold,
@@ -1843,7 +1844,13 @@ export function MaterialRenderer({
             <div className="relative rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-6 sm:p-8 shadow-[0_1px_4px_rgba(31,42,36,0.04)] min-h-[540px]">
               <div
                 className="prose prose-sm max-w-none text-[var(--ink)] [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-lg [&_h1]:font-display [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:mb-3 [&_h2]:font-display [&_h2]:text-base [&_h2]:font-semibold [&_h2]:mt-5 [&_h2]:mb-2 [&_p]:mb-2.5 [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:ml-5 [&_ul]:mb-3 [&_ol]:list-decimal [&_ol]:ml-5 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-[var(--line)] [&_td]:p-2 [&_th]:border [&_th]:border-[var(--line)] [&_th]:p-2"
-                dangerouslySetInnerHTML={{ __html: htmlContent }}
+                dangerouslySetInnerHTML={{
+                  __html: DOMPurify.sanitize(htmlContent, {
+                    USE_PROFILES: { html: true },
+                    FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
+                    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
+                  }),
+                }}
               />
               <div
                 className={`absolute inset-0 ${

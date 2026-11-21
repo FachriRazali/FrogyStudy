@@ -29,6 +29,8 @@ import {
   ChevronDown,
   Check,
   SlidersHorizontal,
+  BookText,
+  Sparkles,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { apiRequest, formatFileSize } from '../lib/api';
@@ -250,6 +252,7 @@ export function ViewerPage() {
   const [materialReloadTick, setMaterialReloadTick] = useState(0);
   const [completing, setCompleting] = useState(false);
   const [frogyOpen, setFrogyOpen] = useState(false);
+  const [frogyPendingPrompt, setFrogyPendingPrompt] = useState<string | null>(null);
 
   const hydratedFileIdRef = useRef<string | null>(null);
   const lastSavedNotesRef = useRef<string>('');
@@ -1137,29 +1140,53 @@ export function ViewerPage() {
             </div>
           </div>
 
-          {/* Right: Ask Frogy + Desktop Mode Switcher + Lainnya (⋯) + Tandai Selesai */}
+          {/* Right: Ask Frogy + 1-Click Summary + Desktop Mode Switcher + Lainnya (⋯) + Tandai Selesai */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setFrogyOpen((v) => !v)}
-              aria-expanded={frogyOpen}
-              aria-label={APP_COPY[language].frogy.askFrogyTopBtn}
-              className={`inline-flex items-center gap-2 min-h-[44px] px-3 sm:px-3.5 rounded-[14px] border text-[14px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                frogyOpen
-                  ? 'bg-[var(--green)] text-white border-[var(--green)] shadow-[0_2px_8px_rgba(47,158,107,0.25)]'
-                  : 'bg-[var(--green-light)] hover:bg-[var(--green)]/20 text-[var(--green-dark)] dark:text-[#7CE0B0] border-[var(--green)]/35 shadow-[0_1px_4px_rgba(47,158,107,0.12)]'
-              }`}
-            >
-              <FrogyMascot
-                size="xs"
-                mood={isCompleted ? 'celebrating' : 'studying'}
-                equippedMascot={user?.equippedMascot}
-                equippedHat={user?.equippedHat}
-                equippedGlasses={user?.equippedGlasses}
-                className="!w-6 !h-6 shrink-0"
-              />
-              <span>{APP_COPY[language].frogy.askFrogyTopBtn}</span>
-            </button>
+            <div className="inline-flex items-stretch gap-1.5">
+              <button
+                type="button"
+                onClick={() => setFrogyOpen((v) => !v)}
+                aria-expanded={frogyOpen}
+                aria-label={APP_COPY[language].frogy.askFrogyTopBtn}
+                className={`group inline-flex items-center gap-2 min-h-[44px] px-3 sm:px-3.5 rounded-[14px] border text-[14px] font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
+                  frogyOpen
+                    ? 'bg-[var(--green)] text-white border-[var(--green)] shadow-[0_6px_16px_rgba(47,158,107,0.28)]'
+                    : 'bg-gradient-to-br from-[#E6F7EE] to-[#D4F0E1] dark:from-[#1B3A2C] dark:to-[#162F24] hover:border-[var(--green)] text-[var(--green-dark)] dark:text-[#86E6B8] border-[var(--green)]/40 shadow-[0_3px_10px_rgba(47,158,107,0.14)]'
+                }`}
+              >
+                <span className="transition-transform duration-200 group-hover:rotate-[-6deg] group-hover:scale-110">
+                  <FrogyMascot
+                    size="xs"
+                    mood={isCompleted ? 'celebrating' : frogyOpen ? 'happy' : 'studying'}
+                    equippedMascot={user?.equippedMascot}
+                    equippedHat={user?.equippedHat}
+                    equippedGlasses={user?.equippedGlasses}
+                    className="!w-7 !h-7 shrink-0"
+                  />
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                  <span>{APP_COPY[language].frogy.askFrogyTopBtn}</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const summaryPrompt = APP_COPY[language].frogy.quickPrompts[0]?.prompt;
+                  if (summaryPrompt) {
+                    setFrogyPendingPrompt(summaryPrompt);
+                  }
+                  setFrogyOpen(true);
+                }}
+                title={language === 'en' ? '1-click AI summary of this material' : 'Rangkum materi ini 1 klik'}
+                aria-label={language === 'en' ? 'Quick Summary' : 'Ringkas'}
+                className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)] hover:bg-[var(--green-light)]/50 text-[var(--ink)] hover:text-[var(--green-dark)] dark:hover:text-[#86E6B8] text-[13px] font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 shadow-[0_2px_6px_rgba(0,0,0,0.04)]"
+              >
+                <BookText className="w-4 h-4 text-[var(--green)] shrink-0" />
+                <span className="hidden sm:inline">{language === 'en' ? 'Summarize' : 'Ringkas'}</span>
+              </button>
+            </div>
 
             <div className="hidden lg:block">
               <SegmentedControl<ViewerFocusMode>
@@ -1965,6 +1992,8 @@ export function ViewerPage() {
         activityHint={activeHintForAi}
         open={frogyOpen}
         onOpenChange={setFrogyOpen}
+        pendingPrompt={frogyPendingPrompt}
+        onPendingPromptConsumed={() => setFrogyPendingPrompt(null)}
         hideFloatingButton
       />
     </div>

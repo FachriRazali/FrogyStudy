@@ -1,24 +1,29 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import {
   BellRing,
   CalendarClock,
   CheckCircle2,
   Cloud,
   Compass,
+  Download,
   GraduationCap,
   Languages,
   Moon,
   Settings,
+  ShieldCheck,
   Smartphone,
   Sun,
+  Trash2,
+  Unlink,
 } from 'lucide-react';
+import { apiRequest } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { useLofiAudio } from '../context/AudioContext';
 import { useMotionPreferences } from '../context/MotionPreferencesContext';
 import { APP_COPY } from '../lib/i18n';
 import { LmsIntegrationPage } from './LmsIntegrationPage';
-import { resetOnboardingTour } from '../components/OnboardingTour';
+import { openOnboardingTour } from '../components/OnboardingTour';
 import { FrogyMascot } from '../components/FrogyMascot';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import {
@@ -42,6 +47,8 @@ export function SettingsPage() {
     setLanguage,
     setAuthModalOpen,
     showToast,
+    exportAccountData,
+    deleteAccountData,
   } = useApp();
   const { sfxMuted, toggleSfxMuted } = useLofiAudio();
   const {
@@ -53,7 +60,6 @@ export function SettingsPage() {
     toggleShowFrogy,
     osReducedMotion,
   } = useMotionPreferences();
-  const navigate = useNavigate();
 
   const isEn = language === 'en';
   const t = APP_COPY[language].settings;
@@ -62,6 +68,58 @@ export function SettingsPage() {
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [notifPrefs, setNotifPrefs] = useState(() => getNotificationPrefs());
   const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
+  const [exportingData, setExportingData] = useState(false);
+  const [disconnectingLms, setDisconnectingLms] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+
+  const handleExportMyData = async () => {
+    setExportingData(true);
+    try {
+      await exportAccountData();
+    } catch (err: any) {
+      showToast(isEn ? 'Export failed' : 'Gagal mengekspor data', err?.message, 'error');
+    } finally {
+      setExportingData(false);
+    }
+  };
+
+  const handleQuickDisconnectLms = async () => {
+    if (!isFirebaseMode) {
+      setAuthModalOpen(true);
+      return;
+    }
+    setDisconnectingLms(true);
+    try {
+      await apiRequest('/api/lms/connection', { method: 'DELETE' });
+      showToast(
+        isEn ? 'LMS disconnected' : 'Koneksi LMS diputus',
+        isEn ? 'Stored Moodle tokens were permanently deleted.' : 'Token LMS tersimpan telah dihapus permanen.',
+        'sage'
+      );
+    } catch (err: any) {
+      showToast(isEn ? 'Failed to disconnect LMS' : 'Gagal memutus LMS', err?.message, 'error');
+    } finally {
+      setDisconnectingLms(false);
+    }
+  };
+
+  const expectedDeleteWord = isEn ? 'DELETE' : 'HAPUS';
+  const handleConfirmDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (deleteConfirmText.trim().toUpperCase() !== expectedDeleteWord) return;
+    setDeletingAccount(true);
+    try {
+      await deleteAccountData();
+      setDeleteConfirmOpen(false);
+      setDeleteConfirmText('');
+    } catch (err: any) {
+      showToast(isEn ? 'Account deletion failed' : 'Gagal menghapus akun', err?.message, 'error');
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
 
   const handleEnableNotifications = async () => {
     const res = await requestStudyNotificationPermission();
@@ -92,8 +150,7 @@ export function SettingsPage() {
   };
 
   const handleReplayTour = () => {
-    resetOnboardingTour();
-    navigate('/dashboard');
+    openOnboardingTour();
   };
 
   return (
@@ -449,6 +506,125 @@ export function SettingsPage() {
                   </label>
                 </div>
               </div>
+            )}
+          </Card>
+
+          {/* Data Sovereignty & Privacy Card */}
+          <Card padding="lg" className="lg:col-span-12 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-[17px] font-semibold text-[var(--ink)] flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[var(--green)]" />
+                  <span>{isEn ? 'Privacy & Account Data Control' : 'Privasi & Kontrol Data Akun'}</span>
+                </h2>
+                <p className="text-[13px] text-[var(--muted)] mt-0.5 leading-relaxed">
+                  {isEn
+                    ? 'Export your personal data anytime, disconnect Campus LMS tokens, or permanently delete your account.'
+                    : 'Ekspor arsip data pribadimu kapan saja, putuskan token LMS Kampus, atau hapus akun secara permanen.'}
+                </p>
+              </div>
+              <Link
+                to="/privasi"
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-[11px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--green-dark)] dark:text-[#7CE0B0] hover:bg-[var(--line)]/50 transition-colors"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Privacy Policy' : 'Kebijakan Privasi'}</span>
+              </Link>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-[var(--line)]">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleExportMyData}
+                disabled={exportingData}
+                leftIcon={<Download className="w-4 h-4 text-[var(--green)]" />}
+              >
+                {exportingData
+                  ? isEn
+                    ? 'Exporting...'
+                    : 'Mengekspor...'
+                  : isEn
+                    ? 'Export Data (JSON)'
+                    : 'Ekspor Data Saya (JSON)'}
+              </Button>
+
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleQuickDisconnectLms}
+                disabled={disconnectingLms}
+                leftIcon={<Unlink className="w-4 h-4 text-[var(--blue)]" />}
+              >
+                {disconnectingLms
+                  ? isEn
+                    ? 'Disconnecting...'
+                    : 'Memutus...'
+                  : isEn
+                    ? 'Disconnect LMS'
+                    : 'Putuskan koneksi LMS'}
+              </Button>
+
+              {isFirebaseMode && (
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-[12px] border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-[13px] font-semibold text-rose-700 dark:text-rose-300 transition-colors cursor-pointer sm:ml-auto"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>{isEn ? 'Delete Account' : 'Hapus Akun'}</span>
+                </button>
+              )}
+            </div>
+
+            {isFirebaseMode && deleteConfirmOpen && (
+              <form
+                onSubmit={handleConfirmDeleteAccount}
+                className="rounded-[16px] border border-rose-500/40 bg-rose-500/10 p-4 space-y-3"
+              >
+                <p className="text-[13px] font-semibold text-rose-700 dark:text-rose-300">
+                  {isEn
+                    ? `Permanent action: type "${expectedDeleteWord}" below to permanently delete your profile, files, notes, and LMS tokens.`
+                    : `Tindakan permanen: ketik "${expectedDeleteWord}" di bawah ini untuk menghapus akun, materi, catatan, dan token LMS secara permanen.`}
+                </p>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                  <input
+                    type="text"
+                    value={deleteConfirmText}
+                    onChange={(e) => setDeleteConfirmText(e.target.value)}
+                    placeholder={expectedDeleteWord}
+                    className="flex-1 min-h-[42px] px-3.5 py-2 rounded-[12px] border border-rose-500/40 bg-[var(--surface)] text-[14px] text-[var(--ink)] focus:outline-none focus:border-rose-500"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={
+                        deletingAccount ||
+                        deleteConfirmText.trim().toUpperCase() !== expectedDeleteWord
+                      }
+                      className="min-h-[42px] px-4 py-2 rounded-[12px] bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 text-white text-[13px] font-semibold cursor-pointer transition-colors"
+                    >
+                      {deletingAccount
+                        ? isEn
+                          ? 'Deleting...'
+                          : 'Menghapus...'
+                        : isEn
+                          ? 'Confirm Permanent Delete'
+                          : 'Hapus Permanen'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteConfirmOpen(false);
+                        setDeleteConfirmText('');
+                      }}
+                      className="min-h-[42px] px-3.5 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      {isEn ? 'Cancel' : 'Batal'}
+                    </button>
+                  </div>
+                </div>
+              </form>
             )}
           </Card>
         </div>

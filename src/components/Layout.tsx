@@ -14,6 +14,7 @@ import { CelebrationOverlay } from './CelebrationOverlay';
 import { FrogyLogo } from './FrogyLogo';
 import { FrogyMascot } from './FrogyMascot';
 import { OfflineIndicator } from './OfflineIndicator';
+import { OnboardingTour } from './OnboardingTour';
 import { Sidebar, BottomTabBar } from './ui';
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -74,6 +75,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <AuthModal />
       <UploadModal />
       <OfflineIndicator />
+      {!isLanding && <OnboardingTour />}
     </>
   );
 

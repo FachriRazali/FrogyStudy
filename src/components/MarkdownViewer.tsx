@@ -4,8 +4,36 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import 'katex/dist/katex.min.css';
 import 'highlight.js/styles/github.css';
+
+const MARKDOWN_SANITIZE_SCHEMA = {
+  ...defaultSchema,
+  attributes: {
+    ...defaultSchema.attributes,
+    code: [...(defaultSchema.attributes?.code || []), ['className']],
+    span: [...(defaultSchema.attributes?.span || []), ['className'], ['style']],
+    div: [...(defaultSchema.attributes?.div || []), ['className']],
+    math: [['xmlns']],
+    annotation: [['encoding']],
+  },
+};
+
+function sanitizeMarkdownUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '#';
+  if (trimmed.startsWith('/') || trimmed.startsWith('#')) return trimmed;
+  try {
+    const parsed = new URL(trimmed, 'https://animalstudy.local');
+    if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) {
+      return trimmed;
+    }
+  } catch {
+    return '#';
+  }
+  return '#';
+}
 
 interface MarkdownErrorState {
   hasError: boolean;
@@ -62,7 +90,9 @@ export function MarkdownViewer({ content, compact = false, className = '' }: Mar
       <MarkdownErrorBoundary fallback={safeContent}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkMath]}
+          urlTransform={sanitizeMarkdownUrl}
           rehypePlugins={[
+            [rehypeSanitize, MARKDOWN_SANITIZE_SCHEMA],
             [rehypeKatex, { throwOnError: false, strict: 'ignore' }],
             [rehypeHighlight, { ignoreMissing: true }],
           ]}
@@ -138,16 +168,19 @@ export function MarkdownViewer({ content, compact = false, className = '' }: Mar
               </blockquote>
             ),
             hr: () => <hr className="border-[var(--line)] my-4" />,
-            a: ({ href, children }) => (
-              <a
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[var(--green-dark)] dark:text-[#7CE0B0] underline underline-offset-2 hover:opacity-80"
-              >
-                {children}
-              </a>
-            ),
+            a: ({ href, children }) => {
+              const safeHref = href ? sanitizeMarkdownUrl(href) : '#';
+              return (
+                <a
+                  href={safeHref}
+                  target={safeHref.startsWith('#') ? undefined : '_blank'}
+                  rel="noopener noreferrer"
+                  className="text-[var(--green-dark)] dark:text-[#7CE0B0] underline underline-offset-2 hover:opacity-80"
+                >
+                  {children}
+                </a>
+              );
+            },
             table: ({ children }) => (
               <div className="overflow-x-auto my-2 rounded-[14px] border border-[var(--line)]">
                 <table className="w-full text-left border-collapse text-[14px]">{children}</table>

@@ -1,10 +1,28 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
+import {
+  Cookie,
+  Disc3,
+  EyeOff,
+  Heart,
+  Lightbulb,
+  Moon,
+  MousePointer2,
+  PartyPopper,
+  ShoppingBag,
+  Sun,
+  Swords,
+  Target,
+  Timer,
+  X,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { useLofiAudio } from '../../context/AudioContext';
 import { useMotionPreferences, useReducedMotionPref } from '../../context/MotionPreferencesContext';
 import { useMascot } from '../../context/MascotContext';
 import { sfx } from '../../lib/sfx';
+import { getMascotDisplayName } from '../FrogyMascot';
 import { FrogyRig, FrogyRigState } from './FrogyRig';
 
 const SPEECH_COOLDOWN_KEY = 'animalstudy_frogy_last_speech_v1';
@@ -25,10 +43,52 @@ const FROGY_QUIPS_EN = [
   'Don’t forget a short breather if you need one.',
 ];
 
+const PET_LINES_ID = [
+  'Hehe, nyaman banget dielus! ❤️',
+  'Makasih ya udah nemenin belajar! 💚',
+  'Ribbit~ rasanya makin semangat! ✨',
+];
+
+const PET_LINES_EN = [
+  'Hehe, that feels so cozy! ❤️',
+  'Thanks for keeping me company! 💚',
+  'Ribbit~ feeling super energized! ✨',
+];
+
+const CHEER_LINES_ID = [
+  'Yeay! Kamu pasti bisa taklukkan materi ini! 🎉',
+  'Waktunya cetak skor terbaik hari ini! 🔥',
+  'Ayo lanjut, aku dukung terus dari sini! ⭐',
+];
+
+const CHEER_LINES_EN = [
+  'Woohoo! You’ve totally got this! 🎉',
+  'Time to set a new personal best today! 🔥',
+  'Keep going, I’m cheering right beside you! ⭐',
+];
+
+const TREAT_LINES_ID = [
+  'Nyam nyam~ enak banget stroberinya! 🍓',
+  'Makasih cemilannya! Energi langsung penuh 100%! 🍪',
+  'Yummy! Siap lanjut kejar target belajar! 💚',
+];
+
+const TREAT_LINES_EN = [
+  'Nom nom~ this strawberry snack is delicious! 🍓',
+  'Thanks for the treat! Energy is back at 100%! 🍪',
+  'Yummy! Ready to crush the next study goal! 💚',
+];
+
 interface SavedMascotPos {
   x: number;
   y: number;
   pinned: boolean;
+}
+
+interface FloatingEmote {
+  id: number;
+  emoji: string;
+  dx: number;
 }
 
 function readSavedPos(): SavedMascotPos | null {
@@ -54,7 +114,8 @@ function writeSavedPos(pos: SavedMascotPos): void {
 }
 
 export function MascotCompanion() {
-  const { user, language } = useApp();
+  const { user, language, setMissionDrawerOpen } = useApp();
+  const { isPlaying: isLofiPlaying, togglePlay: toggleLofiPlay } = useLofiAudio();
   const { showFrogy } = useMotionPreferences();
   const reducedMotion = useReducedMotionPref();
   const {
@@ -69,9 +130,11 @@ export function MascotCompanion() {
     dismissSpeech,
   } = useMascot();
 
+  const navigate = useNavigate();
   const location = useLocation();
   const isViewer = location.pathname.startsWith('/viewer');
   const isLanding = location.pathname === '/';
+  const isEn = language === 'en';
 
   // Remember user visibility before auto-minimizing inside /viewer/*
   const preViewerHiddenRef = useRef<boolean | null>(null);
@@ -200,6 +263,7 @@ export function MascotCompanion() {
   const lastInputTimeRef = useRef<number>(Date.now());
   const rafRef = useRef<number | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const mascotWrapRef = useRef<HTMLDivElement | null>(null);
 
   const [posX, setPosX] = useState<number>(startClamped.x);
   const [posY, setPosY] = useState<number>(startClamped.y);
@@ -210,8 +274,13 @@ export function MascotCompanion() {
   const [isSleeping, setIsSleeping] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [mobileRouteRunIn, setMobileRouteRunIn] = useState<boolean>(false);
+  const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const [floatingEmotes, setFloatingEmotes] = useState<FloatingEmote[]>([]);
 
   const isDraggingRef = useRef(false);
+  const menuOpenRef = useRef(false);
+  menuOpenRef.current = menuOpen;
+
   const dragStartRef = useRef<{
     clientX: number;
     clientY: number;
@@ -220,8 +289,32 @@ export function MascotCompanion() {
     downAt: number;
     moved: boolean;
   } | null>(null);
-  const lastTapTimeRef = useRef<number>(0);
   const hideTimeoutRef = useRef<number | null>(null);
+
+  // Close pet interaction menu on route change or outside tap / Esc
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutsidePointer = (e: PointerEvent) => {
+      if (mascotWrapRef.current && !mascotWrapRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handleOutsidePointer, true);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsidePointer, true);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [menuOpen]);
 
   // Re-ensure initial spot avoids LofiPlayerDock / BottomTabBar on mount or route change
   useEffect(() => {
@@ -263,12 +356,12 @@ export function MascotCompanion() {
       } catch {
         // Ignore storage errors
       }
-      const list = language === 'en' ? FROGY_QUIPS_EN : FROGY_QUIPS_ID;
+      const list = isEn ? FROGY_QUIPS_EN : FROGY_QUIPS_ID;
       const quote = list[Math.floor(Math.random() * list.length)];
       say(quote, 4200);
     }, 6500);
     return () => window.clearTimeout(timer);
-  }, [location.pathname, showFrogy, isHidden, isViewer, activityState, language, say]);
+  }, [location.pathname, showFrogy, isHidden, isViewer, activityState, isEn, say]);
 
   // Sleep checker (60s idle)
   useEffect(() => {
@@ -277,7 +370,7 @@ export function MascotCompanion() {
       return;
     }
     const interval = window.setInterval(() => {
-      if (activityState === 'read') {
+      if (activityState === 'read' || menuOpenRef.current) {
         setIsSleeping(false);
         return;
       }
@@ -289,7 +382,7 @@ export function MascotCompanion() {
     return () => window.clearInterval(interval);
   }, [showFrogy, isHidden, reducedMotion, activityState]);
 
-  // Desktop horizontal roaming loop (when NOT pinned by user drag)
+  // Desktop horizontal roaming loop (paused when menu is open or pinned by user drag)
   const startLoop = useCallback(() => {
     if (
       rafRef.current !== null ||
@@ -297,7 +390,8 @@ export function MascotCompanion() {
       isTouchDevice ||
       isHidden ||
       !showFrogy ||
-      pinnedRef.current
+      pinnedRef.current ||
+      menuOpenRef.current
     ) {
       return;
     }
@@ -309,8 +403,10 @@ export function MascotCompanion() {
         !showFrogy ||
         reducedMotion ||
         isTouchDevice ||
-        pinnedRef.current
+        pinnedRef.current ||
+        menuOpenRef.current
       ) {
+        setLocomotionState('idle');
         rafRef.current = null;
         return;
       }
@@ -358,7 +454,7 @@ export function MascotCompanion() {
   // React to programmatic hopToElement (only roam horizontally if not user-pinned)
   useEffect(() => {
     if (!hopTarget || reducedMotion || isTouchDevice || isHidden || !showFrogy) return;
-    if (!pinnedRef.current) {
+    if (!pinnedRef.current && !menuOpenRef.current) {
       targetXRef.current = clampCoords(hopTarget.x - mascotSize / 2, yRef.current, true).x;
       startLoop();
     }
@@ -366,7 +462,7 @@ export function MascotCompanion() {
     setIsSleeping(false);
   }, [hopTarget, clampCoords, mascotSize, reducedMotion, isTouchDevice, isHidden, showFrogy, startLoop]);
 
-  // Pointer & activity listeners (eye tracking always works; walking only when unpinned)
+  // Pointer & activity listeners (eye tracking always works; walking only when unpinned & menu closed)
   useEffect(() => {
     if (!showFrogy || isHidden || reducedMotion) return;
 
@@ -384,7 +480,7 @@ export function MascotCompanion() {
 
       if (!isDraggingRef.current) {
         const desired = clampCoords(e.clientX - mascotSize / 2, yRef.current, true).x;
-        if (!pinnedRef.current && Math.abs(desired - xRef.current) > 48) {
+        if (!pinnedRef.current && !menuOpenRef.current && Math.abs(desired - xRef.current) > 48) {
           targetXRef.current = desired;
           startLoop();
         } else {
@@ -440,6 +536,119 @@ export function MascotCompanion() {
     };
   }, []);
 
+  const spawnEmotes = useCallback(
+    (emojis: string[]) => {
+      if (reducedMotion) return;
+      const batch = emojis.map((emoji, idx) => ({
+        id: Date.now() + Math.random() + idx,
+        emoji,
+        dx: (idx - (emojis.length - 1) / 2) * 18 + (Math.random() * 8 - 4),
+      }));
+      setFloatingEmotes((prev) => [...prev.slice(-6), ...batch]);
+      window.setTimeout(() => {
+        const ids = new Set(batch.map((b) => b.id));
+        setFloatingEmotes((prev) => prev.filter((item) => !ids.has(item.id)));
+      }, 950);
+    },
+    [reducedMotion]
+  );
+
+  // Interactive Pet Menu Action Handlers
+  const handlePetAction = () => {
+    lastInputTimeRef.current = Date.now();
+    setIsSleeping(false);
+    sfx.play('coin');
+    triggerReaction('happy', 1500);
+    spawnEmotes(['💚', '❤️', '✨']);
+    const lines = isEn ? PET_LINES_EN : PET_LINES_ID;
+    say(lines[Math.floor(Math.random() * lines.length)], 3200);
+  };
+
+  const handleTreatAction = () => {
+    lastInputTimeRef.current = Date.now();
+    setIsSleeping(false);
+    sfx.play('coin');
+    triggerReaction('love', 1800);
+    spawnEmotes(['🍓', '🍪', '💚']);
+    const lines = isEn ? TREAT_LINES_EN : TREAT_LINES_ID;
+    say(lines[Math.floor(Math.random() * lines.length)], 3400);
+  };
+
+  const handleCheerAction = () => {
+    lastInputTimeRef.current = Date.now();
+    setIsSleeping(false);
+    sfx.play('hop');
+    triggerReaction('celebrate', 1650);
+    spawnEmotes(['🎉', '⭐', '🐸']);
+    const lines = isEn ? CHEER_LINES_EN : CHEER_LINES_ID;
+    say(lines[Math.floor(Math.random() * lines.length)], 3400);
+  };
+
+  const handleSleepToggle = () => {
+    lastInputTimeRef.current = Date.now();
+    if (isSleeping) {
+      setIsSleeping(false);
+      sfx.play('hop');
+      triggerReaction('hop', 700);
+      say(isEn ? 'Wide awake and ready! ☀️' : 'Sudah bangun! Ayo lanjut belajar! ☀️', 2800);
+    } else {
+      setIsSleeping(true);
+      sfx.play('pop');
+      say(isEn ? 'Zzz... quick power nap~ 💤' : 'Zzz... tidur sebentar dulu ya~ 💤', 2800);
+    }
+  };
+
+  const handleTipAction = () => {
+    lastInputTimeRef.current = Date.now();
+    setIsSleeping(false);
+    sfx.play('pop');
+    triggerReaction('hop', 650);
+    const list = isEn ? FROGY_QUIPS_EN : FROGY_QUIPS_ID;
+    const quote = list[Math.floor(Math.random() * list.length)];
+    say(quote, 4200);
+  };
+
+  const handleQuickNav = (path: string, react: FrogyRigState, message: string) => {
+    setMenuOpen(false);
+    lastInputTimeRef.current = Date.now();
+    setIsSleeping(false);
+    sfx.play('hop');
+    triggerReaction(react, 800);
+    say(message, 2600);
+    navigate(path);
+  };
+
+  const handleToggleFollowMode = () => {
+    setMenuOpen(false);
+    pinnedRef.current = false;
+    setIsPinned(false);
+    const def = getDefaultCoords();
+    const safe = adjustForAvoidRects(def.x, def.y, true);
+    xRef.current = safe.x;
+    yRef.current = safe.y;
+    targetXRef.current = safe.x;
+    setPosX(Math.round(safe.x));
+    setPosY(Math.round(safe.y));
+    writeSavedPos({ x: Math.round(safe.x), y: Math.round(safe.y), pinned: false });
+    sfx.play('hop');
+    triggerReaction('happy', 650);
+    say(isEn ? 'Following your cursor again!' : 'Oke, aku ikuti kursor lagi!', 2400);
+  };
+
+  const handleHideToLilyPad = () => {
+    setMenuOpen(false);
+    sfx.play('pop');
+    if (reducedMotion) {
+      setHidden(true, true);
+      return;
+    }
+    triggerReaction('wave', 420);
+    hideTimeoutRef.current = window.setTimeout(() => {
+      setHidden(true, true);
+      hideTimeoutRef.current = null;
+    }, 260);
+  };
+
   // Free 2D Drag & Tap handlers on Mascot (works on BOTH desktop & touch, even in reduced motion)
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -469,6 +678,7 @@ export function MascotCompanion() {
       dragStartRef.current.moved = true;
       isDraggingRef.current = true;
       setIsDragging(true);
+      setMenuOpen(false);
       setLocomotionState('idle');
     }
 
@@ -520,41 +730,15 @@ export function MascotCompanion() {
       // Ignore
     }
 
-    // Double-tap / double-click unpins on desktop so it can follow cursor again
-    const now = Date.now();
-    if (!isTouchDevice && isPinned && now - lastTapTimeRef.current < 320) {
-      if (hideTimeoutRef.current) {
-        window.clearTimeout(hideTimeoutRef.current);
-        hideTimeoutRef.current = null;
-      }
-      lastTapTimeRef.current = 0;
-      pinnedRef.current = false;
-      setIsPinned(false);
-      const def = getDefaultCoords();
-      const safe = adjustForAvoidRects(def.x, def.y, true);
-      xRef.current = safe.x;
-      yRef.current = safe.y;
-      targetXRef.current = safe.x;
-      setPosX(Math.round(safe.x));
-      setPosY(Math.round(safe.y));
-      writeSavedPos({ x: Math.round(safe.x), y: Math.round(safe.y), pinned: false });
-      sfx.play('hop');
-      triggerReaction('happy', 600);
-      return;
-    }
-    lastTapTimeRef.current = now;
-
-    // Short tap: wave briefly & minimize to lily-pad
+    // Short tap: toggle interactive pet action menu!
     sfx.play('pop');
-    if (reducedMotion) {
-      setHidden(true, true);
-      return;
-    }
-    triggerReaction('wave', 420);
-    hideTimeoutRef.current = window.setTimeout(() => {
-      setHidden(true, true);
-      hideTimeoutRef.current = null;
-    }, 260);
+    setMenuOpen((prev) => {
+      const next = !prev;
+      if (next && !reducedMotion) {
+        triggerReaction('wave', 550);
+      }
+      return next;
+    });
   };
 
   const handleRestoreFromLilyPad = () => {
@@ -575,7 +759,7 @@ export function MascotCompanion() {
     activeRigState = reaction.state;
   } else if (isTouchDevice && mobileRouteRunIn) {
     activeRigState = 'walk';
-  } else if (!isTouchDevice && !isPinned && locomotionState !== 'idle') {
+  } else if (!isTouchDevice && !isPinned && !menuOpen && locomotionState !== 'idle') {
     activeRigState = locomotionState;
   } else if (activityState === 'read') {
     activeRigState = 'read';
@@ -591,15 +775,19 @@ export function MascotCompanion() {
       : 'bottom-24 left-4 lg:bottom-5 lg:left-[264px]';
 
   const bubbleBelow = posY < 96;
-  const companionHint =
-    language === 'en'
-      ? isPinned && !isTouchDevice
-        ? 'Drag to move • Tap to hide • Double-click to follow cursor'
-        : 'Drag to move anywhere • Tap to hide'
-      : isPinned && !isTouchDevice
-        ? 'Geser untuk pindah • Klik untuk sembunyikan • Klik 2x untuk mode ikuti'
-        : 'Geser ke mana saja • Klik untuk sembunyikan';
-  const callLabel = language === 'en' ? 'Call Mascot' : 'Panggil Maskot';
+  const companionHint = isEn
+    ? 'Tap to interact • Drag to move anywhere'
+    : 'Ketuk untuk berinteraksi • Geser untuk pindah';
+  const callLabel = isEn ? 'Call Mascot' : 'Panggil Maskot';
+  const mascotName = getMascotDisplayName(user?.equippedMascot);
+
+  // Viewport-safe popover placement relative to the mascot wrapper
+  const menuWidth = typeof window !== 'undefined' && window.innerWidth < 400 ? 248 : 268;
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+  const desiredMenuLeft = posX + mascotSize / 2 - menuWidth / 2;
+  const clampedMenuLeft = Math.max(12, Math.min(vw - menuWidth - 12, desiredMenuLeft));
+  const menuOffsetX = clampedMenuLeft - posX;
+  const showMenuAbove = posY > 280;
 
   return (
     <div
@@ -637,6 +825,7 @@ export function MascotCompanion() {
           </motion.button>
         ) : (
           <motion.div
+            ref={mascotWrapRef}
             key="frogy-companion"
             initial={
               reducedMotion
@@ -655,8 +844,225 @@ export function MascotCompanion() {
             style={{ top: 0, left: 0, willChange: 'transform, opacity' }}
             className="fixed flex flex-col items-center"
           >
-            {/* Optional Speech Bubble above mascot (or below if near top edge) */}
-            {!bubbleBelow && (
+            {/* Floating heart / sparkle emotes when interacting */}
+            <div className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 z-20">
+              <AnimatePresence>
+                {floatingEmotes.map((item) => (
+                  <motion.span
+                    key={item.id}
+                    initial={{ opacity: 0, y: 8, x: item.dx, scale: 0.6 }}
+                    animate={{ opacity: [0, 1, 1, 0], y: -38, x: item.dx * 1.4, scale: [0.7, 1.15, 1] }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.9, ease: 'easeOut' }}
+                    className="absolute left-0 top-0 text-[18px] select-none"
+                  >
+                    {item.emoji}
+                  </motion.span>
+                ))}
+              </AnimatePresence>
+            </div>
+
+            {/* Interactive Pet Action Menu (on tap) */}
+            <AnimatePresence>
+              {menuOpen && (
+                <motion.div
+                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, y: showMenuAbove ? 8 : -8 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, y: showMenuAbove ? 6 : -6 }}
+                  transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                  style={{ width: menuWidth, left: menuOffsetX }}
+                  className={`pointer-events-auto absolute z-30 rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-3 shadow-[0_14px_34px_rgba(31,42,36,0.16)] space-y-2.5 ${
+                    showMenuAbove ? 'bottom-full mb-2.5' : 'top-full mt-2.5'
+                  }`}
+                  role="menu"
+                  aria-label={mascotName}
+                >
+                  {/* Header: Pet Name + Level & Streak + Close */}
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--line)]">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-[13px] font-semibold text-[var(--ink)] truncate">
+                          {mascotName}
+                        </p>
+                        <span className="shrink-0 text-[11px] font-semibold px-1.5 py-0.5 rounded-[8px] bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#86E6B8] tabular-nums">
+                          Lv.{user?.level ?? 1} · 🔥{user?.streakCount ?? 0}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--muted)] truncate mt-0.5">
+                        {isEn ? 'Tap an action or drag me anywhere!' : 'Pilih aksi seru atau geser posisiku!'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMenuOpen(false)}
+                      className="w-7 h-7 flex items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer shrink-0"
+                      aria-label={isEn ? 'Close menu' : 'Tutup menu'}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Playful Pet Reactions (4 interactive buttons) */}
+                  <div className="grid grid-cols-4 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handlePetAction}
+                      className="flex flex-col items-center justify-center gap-1 min-h-[52px] px-1 py-1.5 rounded-[12px] bg-[var(--pink-light)]/75 hover:bg-[var(--pink-light)] text-[#A82D57] dark:text-[#FF95B8] text-[11px] font-semibold transition-colors cursor-pointer"
+                    >
+                      <Heart className="w-4 h-4 shrink-0" />
+                      <span>{isEn ? 'Pet' : 'Elus'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleTreatAction}
+                      className="flex flex-col items-center justify-center gap-1 min-h-[52px] px-1 py-1.5 rounded-[12px] bg-[var(--green-light)]/75 hover:bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#7CE0B0] text-[11px] font-semibold transition-colors cursor-pointer"
+                    >
+                      <Cookie className="w-4 h-4 shrink-0" />
+                      <span>{isEn ? 'Treat' : 'Cemilan'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCheerAction}
+                      className="flex flex-col items-center justify-center gap-1 min-h-[52px] px-1 py-1.5 rounded-[12px] bg-[var(--yellow-light)]/85 hover:bg-[var(--yellow-light)] text-[#8A580F] dark:text-[#F6C873] text-[11px] font-semibold transition-colors cursor-pointer"
+                    >
+                      <PartyPopper className="w-4 h-4 shrink-0" />
+                      <span>{isEn ? 'Cheer' : 'Joget'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleSleepToggle}
+                      className="flex flex-col items-center justify-center gap-1 min-h-[52px] px-1 py-1.5 rounded-[12px] bg-[var(--soft)] hover:bg-[var(--line)]/60 text-[var(--ink)] text-[11px] font-semibold transition-colors cursor-pointer"
+                    >
+                      {isSleeping ? (
+                        <Sun className="w-4 h-4 text-[var(--yellow)] shrink-0" />
+                      ) : (
+                        <Moon className="w-4 h-4 text-[var(--blue)] shrink-0" />
+                      )}
+                      <span>{isSleeping ? (isEn ? 'Wake' : 'Bangun') : isEn ? 'Nap' : 'Tidur'}</span>
+                    </button>
+                  </div>
+
+                  {/* Quick Study & Dress-up Shortcuts */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        lastInputTimeRef.current = Date.now();
+                        setIsSleeping(false);
+                        sfx.play('pop');
+                        triggerReaction('happy', 700);
+                        setMissionDrawerOpen(true);
+                      }}
+                      className="flex items-center justify-center gap-1.5 min-h-[38px] px-2 rounded-[11px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[12px] font-semibold text-[var(--ink)] transition-colors cursor-pointer"
+                    >
+                      <Target className="w-3.5 h-3.5 text-[var(--pink)] shrink-0" />
+                      <span>{isEn ? 'Missions' : 'Misi'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleQuickNav(
+                          '/lobby',
+                          'hop',
+                          isEn ? 'Off to Focus Room! 🎯' : 'Yuk ke Ruang Fokus! 🎯'
+                        )
+                      }
+                      className="flex items-center justify-center gap-1.5 min-h-[38px] px-2 rounded-[11px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[12px] font-semibold text-[var(--ink)] transition-colors cursor-pointer"
+                    >
+                      <Timer className="w-3.5 h-3.5 text-[var(--green)] shrink-0" />
+                      <span>{isEn ? 'Focus' : 'Fokus'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleQuickNav(
+                          '/arena',
+                          'celebrate',
+                          isEn ? 'Quiz time! ⚡' : 'Ayo latihan kuis! ⚡'
+                        )
+                      }
+                      className="flex items-center justify-center gap-1.5 min-h-[38px] px-2 rounded-[11px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[12px] font-semibold text-[var(--ink)] transition-colors cursor-pointer"
+                    >
+                      <Swords className="w-3.5 h-3.5 text-[var(--yellow)] shrink-0" />
+                      <span>{isEn ? 'Quiz' : 'Kuis'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleQuickNav(
+                          '/shop',
+                          'happy',
+                          isEn ? 'Pick a cute outfit! 🛍️' : 'Pilih gaya baru yuk! 🛍️'
+                        )
+                      }
+                      className="flex items-center justify-center gap-1.5 min-h-[38px] px-2 rounded-[11px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[12px] font-semibold text-[var(--ink)] transition-colors cursor-pointer"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5 text-[var(--blue)] shrink-0" />
+                      <span>{isEn ? 'Outfit' : 'Gaya'}</span>
+                    </button>
+                  </div>
+
+                  {/* Utility Footer: Lo-Fi Toggle + Motivation Tip + Follow Cursor + Hide */}
+                  <div className="pt-1.5 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        lastInputTimeRef.current = Date.now();
+                        sfx.play('pop');
+                        toggleLofiPlay();
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-[10px] text-[11.5px] font-semibold transition-colors cursor-pointer ${
+                        isLofiPlaying
+                          ? 'bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#7CE0B0]'
+                          : 'text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)]'
+                      }`}
+                    >
+                      <Disc3 className={`w-3.5 h-3.5 shrink-0 ${isLofiPlaying ? 'animate-spin' : ''}`} />
+                      <span>{isLofiPlaying ? (isEn ? 'Lo-Fi On' : 'Musik On') : 'Lo-Fi'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleTipAction}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-[10px] text-[11.5px] font-semibold text-[var(--green-dark)] dark:text-[#7CE0B0] hover:bg-[var(--green-light)]/60 transition-colors cursor-pointer"
+                    >
+                      <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isEn ? 'Pep Talk' : 'Semangat'}</span>
+                    </button>
+
+                    {!isTouchDevice && isPinned && (
+                      <button
+                        type="button"
+                        onClick={handleToggleFollowMode}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-[10px] text-[11.5px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
+                      >
+                        <MousePointer2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isEn ? 'Follow' : 'Ikuti'}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleHideToLilyPad}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-[10px] text-[11.5px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer ml-auto"
+                    >
+                      <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isEn ? 'Hide' : 'Sembunyi'}</span>
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Optional Speech Bubble above mascot (when menu is closed) */}
+            {!bubbleBelow && !menuOpen && (
               <AnimatePresence>
                 {speechBubble && !isViewer && activityState !== 'read' && (
                   <motion.button
@@ -690,13 +1096,18 @@ export function MascotCompanion() {
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
                   e.preventDefault();
-                  sfx.play('pop');
-                  setHidden(true, true);
+                  if (menuOpen) {
+                    setMenuOpen(false);
+                  } else {
+                    sfx.play('pop');
+                    setHidden(true, true);
+                  }
                 }
               }}
+              aria-expanded={menuOpen}
               aria-label={companionHint}
               title={companionHint}
-              className="pointer-events-auto rounded-2xl focus:outline-none focus:ring-2 focus:ring-[var(--green)] cursor-grab active:cursor-grabbing touch-none"
+              className="pointer-events-auto rounded-2xl focus:outline-none focus:ring-2 focus:ring-[var(--green)] cursor-pointer active:cursor-grabbing touch-none"
             >
               <FrogyRig
                 state={activeRigState}
@@ -710,7 +1121,7 @@ export function MascotCompanion() {
               />
             </button>
 
-            {bubbleBelow && (
+            {bubbleBelow && !menuOpen && (
               <AnimatePresence>
                 {speechBubble && !isViewer && activityState !== 'read' && (
                   <motion.button

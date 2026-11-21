@@ -49,7 +49,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { getStoredToken } from '../lib/api';
+import { apiFetchBlob, getFreshIdToken } from '../lib/api';
 import { APP_COPY } from '../lib/i18n';
 import { clearLmsCalendarSnapshot, saveLmsCalendarSnapshot } from '../lib/lmsSyncHelper';
 import { readEncryptedStorage, writeEncryptedStorage } from '../lib/clientCrypto';
@@ -117,34 +117,24 @@ interface SyncedAnnouncement {
 interface LmsState {
   connected: boolean;
   stateless?: boolean;
-  sessionToken?: string;
   connection: LmsConnection | null;
   courses: SyncedCourse[];
   assignments: SyncedAssignment[];
   announcements: SyncedAnnouncement[];
 }
 
-const STATELESS_STORAGE_PREFIX = 'frogystudy_lms_stateless_v1_';
-const STATELESS_LAST_KEY = 'frogystudy_lms_stateless_last_v1';
+const STATELESS_STORAGE_PREFIX = 'frogystudy_lms_cache_v2_';
 
-async function readStatelessLmsState(uid: string): Promise<LmsState | null> {
+async function readCachedLmsState(uid: string): Promise<LmsState | null> {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return null;
-    const primary = await readEncryptedStorage<LmsState>(
+    if (typeof window === 'undefined' || !window.localStorage || !uid || uid === 'guest') return null;
+    const parsed = await readEncryptedStorage<LmsState>(
       window.localStorage,
       `${STATELESS_STORAGE_PREFIX}${uid}`,
       'lms_stateless_state',
       uid
     );
-    const parsed =
-      primary ||
-      (await readEncryptedStorage<LmsState>(
-        window.localStorage,
-        STATELESS_LAST_KEY,
-        'lms_stateless_state',
-        'last_active'
-      ));
-    if (parsed && parsed.connected && parsed.connection && parsed.sessionToken) {
+    if (parsed && parsed.connected && parsed.connection) {
       return parsed;
     }
     return null;
@@ -153,25 +143,23 @@ async function readStatelessLmsState(uid: string): Promise<LmsState | null> {
   }
 }
 
-async function writeStatelessLmsState(uid: string, nextState: LmsState | null): Promise<void> {
+async function writeCachedLmsState(uid: string, nextState: LmsState | null): Promise<void> {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (typeof window === 'undefined' || !window.localStorage || !uid || uid === 'guest') return;
     const key = `${STATELESS_STORAGE_PREFIX}${uid}`;
-    if (!nextState || !nextState.connected || !nextState.sessionToken) {
+    if (!nextState || !nextState.connected) {
       window.localStorage.removeItem(key);
-      window.localStorage.removeItem(STATELESS_LAST_KEY);
       return;
     }
-    await Promise.all([
-      writeEncryptedStorage(window.localStorage, key, nextState, 'lms_stateless_state', uid),
-      writeEncryptedStorage(
-        window.localStorage,
-        STATELESS_LAST_KEY,
-        nextState,
-        'lms_stateless_state',
-        'last_active'
-      ),
-    ]);
+    const sanitizedState: LmsState = {
+      connected: nextState.connected,
+      stateless: nextState.stateless,
+      connection: nextState.connection,
+      courses: nextState.courses,
+      assignments: nextState.assignments,
+      announcements: nextState.announcements,
+    };
+    await writeEncryptedStorage(window.localStorage, key, sanitizedState, 'lms_stateless_state', uid);
   } catch {
     // ignore storage quota errors
   }
@@ -643,11 +631,11 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     createQuickNote,
     language,
     showToast,
+    setAuthModalOpen,
   } = useApp();
   const navigate = useNavigate();
   const t = APP_COPY[language].lms;
-  const activeUid = firebaseUser?.uid || user?.id || 'user_nadia_01';
-  const statelessSessionRef = React.useRef<string | null>(null);
+  const activeUid = firebaseUser?.uid || user?.id || 'guest';
   const stateRef = React.useRef<LmsState | null>(null);
 
   const lmsFetch = useCallback(
@@ -656,22 +644,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       if (!headers.has('Content-Type') && options.body) {
         headers.set('Content-Type', 'application/json');
       }
-      const token = getStoredToken();
+      const token = await getFreshIdToken();
       if (token) {
         headers.set('Authorization', `Bearer ${token}`);
       }
-      if (activeUid) {
-        headers.set('X-Frogy-User-Id', activeUid);
-      }
-      const fallbackSession =
-        statelessSessionRef.current ||
-        stateRef.current?.sessionToken ||
-        (await readStatelessLmsState(activeUid))?.sessionToken;
-      if (fallbackSession && !headers.has('X-Lms-Session')) {
-        headers.set('X-Lms-Session', fallbackSession);
-      }
 
-      const res = await fetch(url, { ...options, headers });
+      const res = await fetch(url, { ...options, headers, credentials: 'include' });
       const rawText = await res.text();
       let data: any = null;
       if (rawText.trim()) {
@@ -692,6 +670,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       }
 
       if (!res.ok) {
+        if (res.status === 401) {
+          setAuthModalOpen(true);
+        }
         const err = new Error(data?.error || t.requestFailedError(res.status)) as Error & {
           expired?: boolean;
           state?: LmsState;
@@ -702,7 +683,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       }
       return data as T;
     },
-    [activeUid, t]
+    [t, setAuthModalOpen]
   );
 
   const [state, setState] = useState<LmsState | null>(null);
@@ -720,10 +701,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const [discovery, setDiscovery] = useState<DiscoveryResponse | null>(null);
   const [wizardError, setWizardError] = useState<string | null>(null);
 
-  // Auth Step 2 inputs
+  // Auth Step 2 inputs (campus passwords are never stored client or server side)
   const [usernameInput, setUsernameInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
-  const [rememberCredentials, setRememberCredentials] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [ssoTokenInput, setSsoTokenInput] = useState('');
   const [showSsoToken, setShowSsoToken] = useState(false);
@@ -867,13 +847,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
   const applySyncedState = useCallback(
     (nextState: LmsState) => {
-      if (nextState.connected && nextState.sessionToken) {
-        statelessSessionRef.current = nextState.sessionToken;
-        writeStatelessLmsState(activeUid, nextState);
-      } else if (!nextState.connected) {
-        statelessSessionRef.current = null;
-      }
       if (nextState.connected) {
+        writeCachedLmsState(activeUid, nextState);
         syncCalendarCache(nextState);
       }
       setState(nextState);
@@ -886,9 +861,20 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   );
 
   const loadStatus = useCallback(async () => {
-    const savedLocal = await readStatelessLmsState(activeUid);
+    if (!firebaseUser) {
+      setState({
+        connected: false,
+        connection: null,
+        courses: [],
+        assignments: [],
+        announcements: [],
+      });
+      setLoadingInitial(false);
+      return;
+    }
+
+    const savedLocal = await readCachedLmsState(activeUid);
     if (savedLocal) {
-      statelessSessionRef.current = savedLocal.sessionToken || null;
       setState((prev) => prev ?? savedLocal);
       setLoadingInitial(false);
     } else {
@@ -897,47 +883,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
     try {
       const data = await lmsFetch<LmsState>('/api/lms/status');
-      if (data.connected) {
-        applySyncedState(data);
-        return;
-      }
-
-      if (savedLocal?.sessionToken) {
-        try {
-          const restored = await lmsFetch<LmsState>('/api/lms/restore', {
-            method: 'POST',
-            body: JSON.stringify({
-              sessionToken: savedLocal.sessionToken,
-              completedAssignIds: (savedLocal.assignments || [])
-                .filter((a) => a.isCompleted)
-                .map((a) => a.moodleAssignId),
-              hiddenCourseIds: (savedLocal.courses || [])
-                .filter((c) => c.isHidden)
-                .map((c) => c.moodleCourseId),
-            }),
-          });
-          applySyncedState(restored);
-          return;
-        } catch (restoreErr: any) {
-          // Keep cached data visible; only mark expired if Moodle rejected token & no refresh worked
-          if (restoreErr?.expired && savedLocal.connection) {
-            const expiredState: LmsState = {
-              ...savedLocal,
-              connection: { ...savedLocal.connection, status: 'expired' },
-            };
-            setState(expiredState);
-            writeStatelessLmsState(activeUid, expiredState);
-          } else {
-            setState(savedLocal);
-          }
-          return;
-        }
-      }
-
       applySyncedState(data);
     } catch (err: any) {
       if (savedLocal) {
-        statelessSessionRef.current = savedLocal.sessionToken || null;
         setState(savedLocal);
       } else {
         showToast(t.loadStatusErrToast, err?.message || t.tryAgainSub, 'error');
@@ -945,7 +893,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     } finally {
       setLoadingInitial(false);
     }
-  }, [activeUid, applySyncedState, lmsFetch, showToast, t]);
+  }, [firebaseUser, activeUid, applySyncedState, lmsFetch, showToast, t]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -1020,7 +968,6 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           universityName: universityNameInput.trim() || discovery.sitename,
           username: usernameInput.trim(),
           password: passwordInput,
-          rememberCredentials,
         }),
       });
       setPasswordInput('');
@@ -1080,21 +1027,17 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const handleSyncNow = async () => {
     setSyncing(true);
     try {
-      const activeSession = state?.sessionToken || statelessSessionRef.current;
-      const syncBody = activeSession
-        ? JSON.stringify({
-            sessionToken: activeSession,
-            completedAssignIds: (state?.assignments || [])
-              .filter((a) => a.isCompleted)
-              .map((a) => a.moodleAssignId),
-            hiddenCourseIds: (state?.courses || [])
-              .filter((c) => c.isHidden)
-              .map((c) => c.moodleCourseId),
-          })
-        : undefined;
+      const syncBody = JSON.stringify({
+        completedAssignIds: (state?.assignments || [])
+          .filter((a) => a.isCompleted)
+          .map((a) => a.moodleAssignId),
+        hiddenCourseIds: (state?.courses || [])
+          .filter((c) => c.isHidden)
+          .map((c) => c.moodleCourseId),
+      });
       const nextState = await lmsFetch<LmsState>('/api/lms/sync', {
         method: 'POST',
-        ...(syncBody ? { body: syncBody } : {}),
+        body: syncBody,
       });
       applySyncedState(nextState);
       showToast(
@@ -1108,13 +1051,13 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     } catch (err: any) {
       if (err?.expired && err?.state) {
         applySyncedState(err.state);
-      } else if (err?.expired && (state?.stateless || state?.sessionToken) && state.connection) {
+      } else if (err?.expired && state?.connection) {
         const expiredState: LmsState = {
           ...state,
           connection: { ...state.connection, status: 'expired' },
         };
         setState(expiredState);
-        writeStatelessLmsState(activeUid, expiredState);
+        writeCachedLmsState(activeUid, expiredState);
       }
       showToast(t.syncFailToast, err?.message || t.tryAgainSub, 'error');
     } finally {
@@ -1125,9 +1068,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const handleDisconnect = async () => {
     setDisconnecting(true);
     try {
-      await lmsFetch('/api/lms/disconnect', { method: 'POST' });
-      statelessSessionRef.current = null;
-      writeStatelessLmsState(activeUid, null);
+      await lmsFetch('/api/lms/connection', { method: 'DELETE' });
+      writeCachedLmsState(activeUid, null);
       clearLmsCalendarSnapshot(activeUid);
       setState({
         connected: false,
@@ -1158,8 +1100,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           a.id === assignment.id ? { ...a, isCompleted: nextCompleted } : a
         ),
       };
-      if (next.stateless && next.sessionToken) {
-        writeStatelessLmsState(activeUid, next);
+      if (next.stateless) {
+        writeCachedLmsState(activeUid, next);
       }
       syncCalendarCache(next);
       return next;
@@ -1179,8 +1121,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
             a.id === assignment.id ? { ...a, isCompleted: !nextCompleted } : a
           ),
         };
-        if (reverted.stateless && reverted.sessionToken) {
-          writeStatelessLmsState(activeUid, reverted);
+        if (reverted.stateless) {
+          writeCachedLmsState(activeUid, reverted);
         }
         syncCalendarCache(reverted);
         return reverted;
@@ -1516,7 +1458,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               : a
           ),
         };
-        if (next.stateless && next.sessionToken) writeStatelessLmsState(activeUid, next);
+        if (next.stateless) writeCachedLmsState(activeUid, next);
         syncCalendarCache(next);
         return next;
       });
@@ -1586,7 +1528,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               : a
           ),
         };
-        if (next.stateless && next.sessionToken) writeStatelessLmsState(activeUid, next);
+        if (next.stateless) writeCachedLmsState(activeUid, next);
         syncCalendarCache(next);
         return next;
       });
@@ -1857,11 +1799,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     setSavingFileKey(key);
     try {
       const proxyUrl = buildSecureProxyUrl(file.fileurl, true);
-      const res = await fetch(proxyUrl);
-      if (!res.ok) {
-        throw new Error(t.requestFailedError(res.status));
-      }
-      const blob = await res.blob();
+      const { blob } = await apiFetchBlob(proxyUrl);
       const fileObj = new File([blob], file.filename, {
         type: file.mimetype || blob.type || 'application/octet-stream',
       });
@@ -1903,7 +1841,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           c.id === course.id ? { ...c, isHidden: nextHidden } : c
         ),
       };
-      if (next.stateless && next.sessionToken) writeStatelessLmsState(activeUid, next);
+      if (next.stateless) writeCachedLmsState(activeUid, next);
       syncCalendarCache(next);
       return next;
     });
@@ -2252,14 +2190,30 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const buildSecureProxyUrl = (fileurl: string, download = false) => {
     const params = new URLSearchParams({
       url: fileurl,
-      uid: activeUid,
     });
-    const activeSession = state?.sessionToken || statelessSessionRef.current;
-    if (activeSession) {
-      params.set('session', activeSession);
-    }
     if (download) params.set('download', '1');
     return `/api/lms/file?${params.toString()}`;
+  };
+
+  const handleAccessLmsFile = async (fileurl: string, filename: string, download = false) => {
+    try {
+      const { blob } = await apiFetchBlob(buildSecureProxyUrl(fileurl, download));
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      if (download) {
+        a.download = filename || 'materi-lms';
+      } else {
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+      }
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (err: any) {
+      showToast(t.submitFailToast, err?.message || t.loadModulesErr, 'error');
+    }
   };
 
   if (loadingInitial) {
@@ -2517,16 +2471,6 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           </div>
                         </div>
                       </div>
-
-                      <label className="inline-flex items-center gap-2 text-[13px] font-medium text-[var(--ink)] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={rememberCredentials}
-                          onChange={(e) => setRememberCredentials(e.target.checked)}
-                          className="w-4 h-4 accent-[var(--green)] rounded cursor-pointer"
-                        />
-                        <span>{t.keepSessionLabel}</span>
-                      </label>
 
                       <p className="text-[13px] text-[var(--muted)] flex items-center gap-1.5">
                         <Lock className="w-3.5 h-3.5 text-[var(--green)] shrink-0" />
@@ -4316,6 +4260,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   {filteredAnnouncements.map((item) => {
                     const cleanHtml = DOMPurify.sanitize(item.message || '', {
                       USE_PROFILES: { html: true },
+                      FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
+                      FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
                     });
                     const isThreadOpen = expandedDiscussionId === item.moodleDiscussionId;
                     const posts = forumPostsByDiscussion[item.moodleDiscussionId] || [];
@@ -4382,6 +4328,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 {posts.slice(1).map((post) => {
                                   const postHtml = DOMPurify.sanitize(post.message || '', {
                                     USE_PROFILES: { html: true },
+                                    FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
+                                    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
                                   });
                                   return (
                                     <div
@@ -4683,24 +4631,27 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                                       <span>{t.saveToDriveBtn}</span>
                                                     </button>
                                                     <span className="text-[var(--line)]">·</span>
-                                                    <a
-                                                      href={buildSecureProxyUrl(file.fileurl, false)}
-                                                      target="_blank"
-                                                      rel="noopener noreferrer"
-                                                      className="inline-flex items-center gap-1 text-[var(--green-dark)] hover:underline"
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        handleAccessLmsFile(file.fileurl, file.filename, false)
+                                                      }
+                                                      className="inline-flex items-center gap-1 text-[var(--green-dark)] hover:underline cursor-pointer"
                                                     >
                                                       <ExternalLink className="w-3.5 h-3.5" />
                                                       <span>{t.openFile}</span>
-                                                    </a>
+                                                    </button>
                                                     <span className="text-[var(--line)]">·</span>
-                                                    <a
-                                                      href={buildSecureProxyUrl(file.fileurl, true)}
-                                                      download={file.filename}
-                                                      className="inline-flex items-center gap-1 text-[var(--ink)] hover:underline"
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        handleAccessLmsFile(file.fileurl, file.filename, true)
+                                                      }
+                                                      className="inline-flex items-center gap-1 text-[var(--ink)] hover:underline cursor-pointer"
                                                     >
                                                       <Download className="w-3.5 h-3.5" />
                                                       <span>{t.downloadFile}</span>
-                                                    </a>
+                                                    </button>
                                                   </div>
                                                 </div>
                                               ))}
@@ -4790,15 +4741,15 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         </p>
                         <div className="flex flex-wrap gap-2">
                           {submissionInfo.submittedFiles.map((sf, i) => (
-                            <a
+                            <button
                               key={i}
-                              href={buildSecureProxyUrl(sf.fileurl, true)}
-                              download={sf.filename}
-                              className="inline-flex items-center gap-1 text-[var(--blue)] hover:underline font-medium"
+                              type="button"
+                              onClick={() => handleAccessLmsFile(sf.fileurl, sf.filename, true)}
+                              className="inline-flex items-center gap-1 text-[var(--blue)] hover:underline font-medium cursor-pointer"
                             >
                               <FileText className="w-3.5 h-3.5" />
                               <span>{sf.filename}</span>
-                            </a>
+                            </button>
                           ))}
                         </div>
                       </div>
@@ -4814,6 +4765,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           dangerouslySetInnerHTML={{
                             __html: DOMPurify.sanitize(submissionInfo.feedbackHtml, {
                               USE_PROFILES: { html: true },
+                              FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
+                              FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
                             }),
                           }}
                         />

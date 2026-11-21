@@ -15,42 +15,10 @@ import {
 import { FrogyMascot } from './FrogyMascot';
 import { MarkdownViewer } from './MarkdownViewer';
 import { FrogyMood } from '../types';
-import { getStoredToken } from '../lib/api';
+import { apiRequest } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { APP_COPY } from '../lib/i18n';
 import { readEncryptedStorage, writeEncryptedStorage } from '../lib/clientCrypto';
-
-async function parseApiJson<T>(res: Response, lang: 'id' | 'en' = 'id'): Promise<T> {
-  const rawText = await res.text();
-  if (!rawText || !rawText.trim()) {
-    throw new Error(
-      lang === 'en'
-        ? `Assistant service returned an empty response (${res.status}). Please try again shortly.`
-        : `Layanan asisten sedang kosong (${res.status}). Coba kirim ulang sebentar lagi.`
-    );
-  }
-
-  let parsed: any;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    throw new Error(
-      lang === 'en'
-        ? `Invalid assistant response (${res.status}).`
-        : `Respons asisten tidak valid (${res.status}).`
-    );
-  }
-
-  if (!res.ok) {
-    throw new Error(
-      parsed?.error ||
-        (lang === 'en'
-          ? `Assistant request failed (${res.status}).`
-          : `Permintaan asisten gagal (${res.status}).`)
-    );
-  }
-  return parsed as T;
-}
 
 type FrogyModelId = 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
 
@@ -82,6 +50,8 @@ interface ViewerMascotBuddyProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   hideFloatingButton?: boolean;
+  pendingPrompt?: string | null;
+  onPendingPromptConsumed?: () => void;
 }
 
 function renderFormattedText(text: string, isUser = false): React.ReactNode {
@@ -114,6 +84,8 @@ export function ViewerMascotBuddy({
   open,
   onOpenChange,
   hideFloatingButton = false,
+  pendingPrompt = null,
+  onPendingPromptConsumed,
 }: ViewerMascotBuddyProps) {
   const { language, user, firebaseUser } = useApp();
   const copy = APP_COPY[language].frogy;
@@ -218,82 +190,100 @@ export function ViewerMascotBuddy({
     }
   }, [chatOpen, messages, sending]);
 
-  const buildRequestContext = () => ({
-    userName,
-    streakCount,
-    fileTitle,
-    fileType,
-    materialExcerpt: materialExcerpt.slice(0, 24000),
-    notesExcerpt: notesExcerpt.slice(0, 4000),
-    materialImage: materialImage || undefined,
-    isCompleted,
-    activityHint,
-    preferredLanguage: language,
-  });
+  const buildRequestContext = useCallback(
+    () => ({
+      userName,
+      streakCount,
+      fileTitle,
+      fileType,
+      materialExcerpt: materialExcerpt.slice(0, 24000),
+      notesExcerpt: notesExcerpt.slice(0, 4000),
+      materialImage: materialImage || undefined,
+      isCompleted,
+      activityHint,
+      preferredLanguage: language,
+    }),
+    [
+      userName,
+      streakCount,
+      fileTitle,
+      fileType,
+      materialExcerpt,
+      notesExcerpt,
+      materialImage,
+      isCompleted,
+      activityHint,
+      language,
+    ]
+  );
 
   const openFrogyPanel = () => {
     setChatOpen(true);
     window.setTimeout(() => inputRef.current?.focus(), 160);
   };
 
-  const handleSendMessage = async (overrideText?: string) => {
-    const trimmed = (overrideText ?? inputText).trim();
-    if (!trimmed || sending) return;
+  const handleSendMessage = useCallback(
+    async (overrideText?: string) => {
+      const trimmed = (overrideText ?? inputText).trim();
+      if (!trimmed || sending) return;
 
-    setChatError(null);
-    if (!overrideText) setInputText('');
+      setChatError(null);
+      if (!overrideText) setInputText('');
 
-    const userMsg: ChatMessage = {
-      id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      role: 'user',
-      text: trimmed,
-      createdAt: Date.now(),
-    };
-
-    const historyForApi = messages
-      .filter((m) => !m.id.startsWith('welcome-'))
-      .slice(-18)
-      .map((m) => ({ role: m.role, text: m.text }));
-
-    setMessages((prev) => [...prev, userMsg]);
-    setSending(true);
-
-    try {
-      const token = getStoredToken();
-      const res = await fetch('/api/frogy/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          message: trimmed,
-          history: historyForApi,
-          model: selectedModel,
-          context: buildRequestContext(),
-        }),
-      });
-      const data = await parseApiJson<{ reply: string; model?: FrogyModelId }>(res, language);
-
-      const modelMsg: ChatMessage = {
-        id: `model-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        role: 'model',
-        text: data.reply,
-        modelUsed: data.model || selectedModel,
+      const userMsg: ChatMessage = {
+        id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        role: 'user',
+        text: trimmed,
         createdAt: Date.now(),
       };
-      setMessages((prev) => [...prev, modelMsg]);
-    } catch (err: any) {
-      setChatError(
-        err?.message ||
-          (language === 'en'
-            ? 'Could not reach Frogy right now. Please try again.'
-            : 'Gagal menghubungi Frogy saat ini. Silakan coba lagi.')
-      );
-    } finally {
-      setSending(false);
-    }
-  };
+
+      const historyForApi = messages
+        .filter((m) => !m.id.startsWith('welcome-'))
+        .slice(-18)
+        .map((m) => ({ role: m.role, text: m.text }));
+
+      setMessages((prev) => [...prev, userMsg]);
+      setSending(true);
+
+      try {
+        const data = await apiRequest<{ reply: string; model?: FrogyModelId }>('/api/frogy/chat', {
+          method: 'POST',
+          body: JSON.stringify({
+            message: trimmed,
+            history: historyForApi,
+            model: selectedModel,
+            context: buildRequestContext(),
+          }),
+        });
+
+        const modelMsg: ChatMessage = {
+          id: `model-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          role: 'model',
+          text: data.reply,
+          modelUsed: data.model || selectedModel,
+          createdAt: Date.now(),
+        };
+        setMessages((prev) => [...prev, modelMsg]);
+      } catch (err: any) {
+        setChatError(
+          err?.message ||
+            (language === 'en'
+              ? 'Could not reach Frogy right now. Please try again.'
+              : 'Gagal menghubungi Frogy saat ini. Silakan coba lagi.')
+        );
+      } finally {
+        setSending(false);
+      }
+    },
+    [inputText, sending, messages, selectedModel, buildRequestContext, language]
+  );
+
+  useEffect(() => {
+    if (!chatOpen || !pendingPrompt || sending || !historyHydrated) return;
+    const promptToRun = pendingPrompt;
+    onPendingPromptConsumed?.();
+    void handleSendMessage(promptToRun);
+  }, [chatOpen, pendingPrompt, sending, historyHydrated, onPendingPromptConsumed, handleSendMessage]);
 
   const handleResetChat = () => {
     setChatError(null);
@@ -501,7 +491,7 @@ export function ViewerMascotBuddy({
                     type="button"
                     disabled={sending}
                     onClick={() => handleSendMessage(qp.prompt)}
-                    className={`shrink-0 inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
+                    className={`shrink-0 inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-[12px] text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
                       idx === 0
                         ? 'bg-[var(--green)] hover:bg-[var(--green-dark)] text-white'
                         : 'bg-[var(--surface)] border border-[var(--line)] hover:border-[var(--green)] text-[var(--ink)]'
@@ -559,7 +549,7 @@ export function ViewerMascotBuddy({
           type="button"
           onClick={openFrogyPanel}
           aria-label={fabLabel}
-          className="fixed bottom-24 lg:bottom-6 right-5 z-30 inline-flex items-center gap-2.5 min-h-[48px] pl-2 pr-4 py-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)] shadow-[var(--shadow-soft)] text-[14px] font-semibold text-[var(--ink)] transition-all duration-150 cursor-pointer"
+          className="fixed bottom-24 lg:bottom-6 right-5 z-30 inline-flex items-center gap-2.5 min-h-[48px] pl-2.5 pr-4 py-1.5 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)] shadow-[var(--shadow-soft)] text-[14px] font-semibold text-[var(--ink)] transition-all duration-150 cursor-pointer"
         >
           <FrogyMascot
             size="xs"

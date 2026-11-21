@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
@@ -17,12 +18,20 @@ import { FrogyMascot } from './FrogyMascot';
 import { Button, ProgressBar } from './ui';
 
 const ONBOARDING_STORAGE_KEY = 'frogystudy_onboarding_done_v1';
+const OPEN_ONBOARDING_EVENT = 'animalstudy:open-onboarding';
 
 export function resetOnboardingTour(): void {
   try {
     localStorage.removeItem(ONBOARDING_STORAGE_KEY);
   } catch {
     // ignore
+  }
+}
+
+export function openOnboardingTour(): void {
+  resetOnboardingTour();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OPEN_ONBOARDING_EVENT));
   }
 }
 
@@ -42,11 +51,12 @@ interface OnboardingTourProps {
 export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTourProps) {
   const { user, language, setUploadModalOpen } = useApp();
   const navigate = useNavigate();
+  const location = useLocation();
   const copy = APP_COPY[language].onboarding;
 
   const [open, setOpen] = useState<boolean>(() => {
     if (forceOpen) return true;
-    return !hasCompletedOnboardingTour();
+    return location.pathname === '/dashboard' && !hasCompletedOnboardingTour();
   });
   const [stepIdx, setStepIdx] = useState(0);
 
@@ -57,7 +67,25 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
     }
   }, [forceOpen]);
 
-  const finishTour = () => {
+  // Auto-open on /dashboard if tour hasn't been completed yet
+  useEffect(() => {
+    if (location.pathname === '/dashboard' && !hasCompletedOnboardingTour()) {
+      setStepIdx(0);
+      setOpen(true);
+    }
+  }, [location.pathname]);
+
+  // Listen to explicit Replay Quick Guide trigger from Settings or anywhere in the app
+  useEffect(() => {
+    const handleOpenEvent = () => {
+      setStepIdx(0);
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_ONBOARDING_EVENT, handleOpenEvent);
+    return () => window.removeEventListener(OPEN_ONBOARDING_EVENT, handleOpenEvent);
+  }, []);
+
+  const finishTour = useCallback(() => {
     try {
       localStorage.setItem(ONBOARDING_STORAGE_KEY, '1');
     } catch {
@@ -65,7 +93,24 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
     }
     setOpen(false);
     onCloseForce?.();
-  };
+  }, [onCloseForce]);
+
+  // Lock background scroll & support Esc key while modal is open
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        finishTour();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, finishTour]);
 
   const total = copy.steps.length;
   const current = copy.steps[stepIdx] || copy.steps[0];
@@ -75,7 +120,8 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
   const handleActionClick = () => {
     finishTour();
     if (stepIdx === 0) {
-      setUploadModalOpen(true);
+      navigate('/dashboard');
+      window.setTimeout(() => setUploadModalOpen(true), 60);
     } else if (stepIdx === 1) {
       navigate('/lobby');
     } else if (stepIdx === 2) {
@@ -85,11 +131,13 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
     }
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {open && (
         <div
-          className="fixed inset-0 z-50 overflow-y-auto overscroll-contain"
+          className="fixed inset-0 z-[80] overflow-y-auto overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-label={copy.badge}
@@ -99,33 +147,34 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={finishTour}
-            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-black/50 backdrop-blur-[3px]"
           />
 
-          <div className="flex min-h-full items-center justify-center p-3 sm:p-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]">
+          <div className="relative z-10 flex min-h-full items-center justify-center p-3.5 sm:p-6 pt-[max(0.875rem,env(safe-area-inset-top))] pb-[max(0.875rem,env(safe-area-inset-bottom))] pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))]">
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 14 }}
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              transition={{ duration: 0.18 }}
-              className="relative z-10 w-full max-w-[440px] sm:max-w-[540px] md:max-w-[580px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col overflow-hidden rounded-[22px] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-soft)]"
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[440px] sm:max-w-[540px] md:max-w-[560px] max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col overflow-hidden rounded-[22px] border border-[var(--line)] bg-[var(--surface)] shadow-[0_20px_50px_rgba(31,42,36,0.18)]"
             >
               {/* Pinned Header */}
-              <div className="shrink-0 px-4 pt-4 pb-3 sm:px-6 sm:pt-5 border-b border-[var(--line)]/60">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--green-dark)] dark:text-[#7CE0B0] min-w-0 truncate">
-                    <Sparkles className="w-4 h-4 shrink-0" />
+              <div className="shrink-0 px-5 pt-4 pb-3.5 sm:px-6 sm:pt-5 border-b border-[var(--line)] bg-[var(--surface)]">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--green-light)] text-[12px] sm:text-[13px] font-semibold text-[var(--green-dark)] dark:text-[#7CE0B0] min-w-0">
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{copy.badge}</span>
-                  </span>
+                  </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     <span className="text-[12px] sm:text-[13px] font-semibold text-[var(--muted)] tabular-nums whitespace-nowrap">
                       {copy.stepOf(stepIdx + 1, total)}
                     </span>
                     <button
                       type="button"
                       onClick={finishTour}
-                      className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
+                      className="w-9 h-9 flex items-center justify-center rounded-xl text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
                       aria-label={copy.skipBtn}
                     >
                       <X className="w-4 h-4" />
@@ -133,12 +182,12 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
                   </div>
                 </div>
 
-                <ProgressBar value={stepIdx + 1} max={total} height="sm" className="mt-2.5" />
+                <ProgressBar value={stepIdx + 1} max={total} height="sm" className="mt-3" />
               </div>
 
-              {/* Scrollable Body for small iPhone portrait/landscape & iPad Split View */}
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5 space-y-4">
-                <div className="flex flex-row items-center gap-3 sm:gap-4 p-3.5 sm:p-4 rounded-[16px] bg-[var(--green-light)]/60 border border-[var(--green)]/20">
+              {/* Scrollable Middle Content */}
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6 sm:py-5 space-y-4">
+                <div className="flex items-center gap-3.5 sm:gap-4 p-3.5 sm:p-4 rounded-[18px] bg-[var(--green-light)]/55 border border-[var(--green)]/20">
                   <div className="shrink-0 sm:hidden">
                     <FrogyMascot
                       mood={stepIdx === 3 ? 'celebrating' : stepIdx === 1 ? 'studying' : 'happy'}
@@ -159,8 +208,8 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
                       size="md"
                     />
                   </div>
-                  <div className="min-w-0 text-left">
-                    <div className="inline-flex items-center gap-1.5 text-[12px] sm:text-[13px] font-semibold text-[var(--green-dark)] dark:text-[#7CE0B0] mb-1">
+                  <div className="min-w-0 flex-1 text-left space-y-1">
+                    <div className="inline-flex items-center gap-1.5 text-[12px] sm:text-[13px] font-semibold text-[var(--green-dark)] dark:text-[#7CE0B0]">
                       <StepIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                       <span>{language === 'id' ? 'Panduan AnimalStudy' : 'AnimalStudy Guide'}</span>
                     </div>
@@ -170,21 +219,23 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
                   </div>
                 </div>
 
-                <div>
-                  <h2 className="font-display text-[18px] sm:text-[20px] font-semibold text-[var(--ink)] leading-snug">
+                <div className="space-y-2">
+                  <h2 className="font-display text-[19px] sm:text-[21px] font-semibold text-[var(--ink)] leading-snug">
                     {current.title}
                   </h2>
-                  <p className="text-[13.5px] sm:text-[14px] text-[var(--muted)] mt-1.5 leading-relaxed">
+                  <p className="text-[14px] text-[var(--muted)] leading-relaxed">
                     {current.desc}
                   </p>
+                </div>
 
+                <div className="pt-0.5">
                   <Button
                     variant="soft"
                     size="sm"
                     onClick={handleActionClick}
                     leftIcon={<StepIcon className="w-4 h-4 text-[var(--green)]" />}
                     rightIcon={<ArrowRight className="w-4 h-4" />}
-                    className="mt-3.5 w-full sm:w-auto"
+                    className="w-full sm:w-auto"
                   >
                     {current.cta}
                   </Button>
@@ -192,16 +243,16 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
               </div>
 
               {/* Pinned Footer */}
-              <div className="shrink-0 px-4 py-3 sm:px-6 sm:py-4 border-t border-[var(--line)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-2">
+              <div className="shrink-0 px-5 py-3.5 sm:px-6 sm:py-4 border-t border-[var(--line)] bg-[var(--soft)]/45 flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={finishTour}
-                  className="text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer min-h-[44px] px-2"
+                  className="text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer min-h-[40px] px-2.5 rounded-xl hover:bg-[var(--soft)] transition-colors shrink-0"
                 >
                   {copy.skipBtn}
                 </button>
 
-                <div className="flex items-center gap-2 ml-auto">
+                <div className="flex items-center gap-2 shrink-0">
                   {stepIdx > 0 && (
                     <Button
                       variant="secondary"
@@ -238,6 +289,7 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
           </div>
         </div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }

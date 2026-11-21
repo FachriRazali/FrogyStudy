@@ -1,41 +1,46 @@
-import express, { Request, Response, NextFunction } from 'express';
-import path from 'path';
+import express, { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import multer from 'multer';
-import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
+import path from 'path';
 import { createServer as createViteServer } from 'vite';
+import { ApiAuthError, requireUser, VerifiedUser } from './api/_lib/auth';
+import { getDemoBundle } from './api/_lib/demoData';
 import {
-  db,
-  initDatabase,
-  UPLOADS_DIR,
-  createId,
-  getUserProfile,
-  ensureTodayQuests,
-  advanceDailyQuest,
-  touchUserStreak,
-  getTodayDateStr,
-  calculateLevel,
-} from './server/db';
-import { Readable } from 'stream';
-import { encryptSensitiveData, decryptSensitiveData } from './lib/crypto';
+  computeServerArenaReward,
+  computeServerFocusReward,
+  FILE_COMPLETE_REWARD,
+  FOCUS_SESSION_TOLERANCE_MS,
+  MAX_DAILY_ARENA_COINS,
+  MAX_DAILY_ARENA_XP,
+  MAX_DAILY_FOCUS_REWARDS,
+} from './api/_lib/economy';
+import { enforceRateLimit, extractClientIp } from './api/_lib/rateLimit';
 import {
-  FrogyChatTurn,
-  FrogyContextPayload,
-  generateFrogyTip,
-  runFrogyChat,
-} from './server/frogyAi';
+  applyApiSecurityHeaders,
+  logSecurityEvent,
+  sendSafeError,
+} from './api/_lib/security';
+import { MAX_UPLOAD_BYTES, validateUploadedFile } from './api/_lib/uploadSecurity';
 import {
-  ArenaGenerateMode,
-  ArenaQuizFormat,
-  generateArenaContent,
-} from './server/arenaAi';
-import {
-  discoverMoodleSite,
-  fetchStandardMoodleToken,
-  MoodleApiError,
-  MoodleTokenExpiredError,
-} from './lib/moodle';
+  ArenaGenerateSchema,
+  ArenaRewardSchema,
+  FileMoveFolderSchema,
+  FileNotesUpdateSchema,
+  FileStatusUpdateSchema,
+  FocusCompleteSchema,
+  FocusStartSchema,
+  FolderCreateSchema,
+  FrogyChatSchema,
+  FrogyTipSchema,
+  LobbyPresenceSchema,
+  NoteCreateSchema,
+  parseWithSchema,
+  QuestTriggerSchema,
+  ShopBuySchema,
+  ShopEquipSchema,
+  WorkspaceSaveSchema,
+} from './api/_lib/validate';
+import { decryptSensitiveData, encryptSensitiveData } from './lib/crypto';
 import {
   autoCheckInLmsAttendanceForUser,
   createLmsForumDiscussionForUser,
@@ -48,7 +53,6 @@ import {
   getLmsStateForUser,
   replyLmsForumPostForUser,
   resolveAuthorizedLmsFileUrl,
-  restoreLmsConnectionFromToken,
   saveAndSyncLmsConnection,
   submitLmsAssignmentForUser,
   submitLmsAttendanceForUser,
@@ -56,100 +60,100 @@ import {
   toggleLmsAssignmentCompletion,
   toggleLmsCourseVisibility,
 } from './lib/lms-sync';
+import {
+  assertSafeMoodleUrl,
+  discoverMoodleSite,
+  fetchStandardMoodleToken,
+  MoodleApiError,
+  MoodleTokenExpiredError,
+} from './lib/moodle';
+import {
+  ArenaGenerateMode,
+  ArenaQuizFormat,
+  generateArenaContent,
+} from './server/arenaAi';
+import {
+  advanceDailyQuest,
+  calculateLevel,
+  createId,
+  db,
+  ensureFirebaseUserInDb,
+  ensureTodayQuests,
+  getTodayDateStr,
+  getUserProfile,
+  initDatabase,
+  PRIVATE_UPLOADS_DIR,
+  recordTransaction,
+  touchUserStreak,
+  UPLOADS_DIR,
+} from './server/db';
+import {
+  FrogyChatTurn,
+  FrogyContextPayload,
+  generateFrogyTip,
+  runFrogyChat,
+} from './server/frogyAi';
 
 initDatabase();
 
-const JWT_SECRET = process.env.JWT_SECRET || 'frogystudy-local-dev-secret-2026';
-const DEFAULT_USER_ID = 'user_nadia_01';
+const SAMPLE_PDF_FILENAMES = new Set([
+  'modul-04-graf-dijkstra.pdf',
+  'catatan-dynamic-programming.pdf',
+  'kalkulus-integral-lipat-dua.pdf',
+  'panduan-hierarchy-tipografi.pdf',
+  'template-essay-argumentatif.pdf',
+  'cheatsheet-avl-redblack-tree.pdf',
+]);
 
-// Real-time Server-Sent Events clients registry
+const MAX_LMS_PROXY_BYTES = 20 * 1024 * 1024;
+
+interface AuthedRequest extends Request {
+  userId?: string;
+  authUser?: VerifiedUser;
+  requestId?: string;
+}
+
 const sseClients = new Set<Response>();
-function broadcastUpdate(type: string, payload: Record<string, unknown> = {}) {
-  const data = JSON.stringify({ type, timestamp: Date.now(), ...payload });
+function broadcastUpdate(type: string) {
+  const data = JSON.stringify({ type, timestamp: Date.now() });
   for (const res of sseClients) {
     res.write(`event: sync\ndata: ${data}\n\n`);
   }
 }
 
-interface AuthedRequest extends Request {
-  userId?: string;
-}
-
-function attachUser(req: AuthedRequest, _res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7);
-    try {
-      const decoded = jwt.verify(token, JWT_SECRET) as { userId: string };
-      const exists = db.prepare('SELECT id FROM users WHERE id = ?').get(decoded.userId);
-      if (exists) {
-        req.userId = decoded.userId;
-        return next();
-      }
-    } catch {
-      // Fallback to default seeded student if token expired/invalid
+async function requireAuthMiddleware(req: AuthedRequest, res: Response, next: NextFunction) {
+  try {
+    const verified = await requireUser({
+      headers: req.headers as Record<string, string | string[] | undefined>,
+    });
+    ensureFirebaseUserInDb(verified.uid, verified.email, verified.name);
+    req.userId = verified.uid;
+    req.authUser = verified;
+    next();
+  } catch (err) {
+    logSecurityEvent('auth_fail', {
+      requestId: req.requestId,
+      route: req.path,
+    });
+    if (err instanceof ApiAuthError) {
+      return res.status(err.statusCode).json({ error: err.message, requestId: req.requestId });
     }
+    return res
+      .status(401)
+      .json({ error: 'Silakan masuk terlebih dahulu.', requestId: req.requestId });
   }
-  req.userId = DEFAULT_USER_ID;
-  next();
 }
-
-function attachLmsUser(req: AuthedRequest, _res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7);
-    try {
-      const decoded = jwt.verify(token, JWT_SECRET) as { userId: string };
-      if (decoded?.userId) {
-        req.userId = decoded.userId;
-        return next();
-      }
-    } catch {
-      // Ignore invalid JWT
-    }
-  }
-  const headerUid = req.headers['x-frogy-user-id'];
-  const queryUid = typeof req.query.uid === 'string' ? req.query.uid : undefined;
-  const candidate =
-    typeof headerUid === 'string' ? headerUid.trim() : queryUid?.trim() || '';
-  if (candidate && /^[a-zA-Z0-9_-]{4,128}$/.test(candidate)) {
-    req.userId = candidate;
-    return next();
-  }
-  req.userId = DEFAULT_USER_ID;
-  next();
-}
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, UPLOADS_DIR);
-  },
-  filename: (_req, file, cb) => {
-    const safeExt = path.extname(file.originalname).toLowerCase() || '.bin';
-    const baseName = path
-      .basename(file.originalname, safeExt)
-      .replace(/[^a-zA-Z0-9-_]/g, '-')
-      .slice(0, 48);
-    cb(null, `${Date.now()}-${baseName}${safeExt}`);
-  },
-});
 
 const upload = multer({
-  storage,
-  limits: { fileSize: 20 * 1024 * 1024 },
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_UPLOAD_BYTES },
 });
 
-function inferFileType(filename: string, mimetype: string): string {
-  const ext = path.extname(filename).toLowerCase();
-  if (ext === '.pdf' || mimetype === 'application/pdf') return 'PDF';
-  if (ext === '.docx' || ext === '.doc') return 'DOCX';
-  if (ext === '.pptx' || ext === '.ppt') return 'PPTX';
-  if (['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext) || mimetype.startsWith('image/')) {
-    return 'IMAGE';
-  }
-  if (ext === '.md') return 'MD';
-  if (ext === '.txt') return 'TXT';
-  return ext.replace('.', '').toUpperCase() || 'FILE';
+function getUserPrivateDir(uid: string): string {
+  const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const dir = path.join(PRIVATE_UPLOADS_DIR, 'users', safeUid, 'files');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
 }
 
 function computeFrogyStatus(
@@ -182,15 +186,107 @@ function computeFrogyStatus(
   };
 }
 
-async function startServer() {
+export function createApp() {
   const app = express();
+  app.disable('x-powered-by');
   app.use(express.json({ limit: '12mb' }));
 
-  // Serve uploaded files directly from /public/uploads
-  app.use('/uploads', express.static(UPLOADS_DIR));
+  // Apply API security headers & request ID to all /api requests
+  app.use('/api', (req: AuthedRequest, res: Response, next: NextFunction) => {
+    req.requestId = applyApiSecurityHeaders(
+      { headers: req.headers as Record<string, string | string[] | undefined> },
+      res
+    );
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
-  // Real-time sync endpoint (SSE)
-  app.get('/api/events', (req, res) => {
+  // Restrict /uploads strictly to the 6 read-only built-in sample PDFs (never user uploads)
+  app.get('/uploads/:filename', (req: Request, res: Response) => {
+    const base = path.basename(req.params.filename || '');
+    if (!SAMPLE_PDF_FILENAMES.has(base)) {
+      return res.status(404).json({ error: 'Berkas tidak ditemukan.' });
+    }
+    const targetPath = path.join(UPLOADS_DIR, base);
+    if (!fs.existsSync(targetPath)) {
+      return res.status(404).json({ error: 'Berkas contoh tidak tersedia.' });
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${base}"`);
+    return res.sendFile(targetPath);
+  });
+
+  // Explicit public health endpoint
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true, timestamp: new Date().toISOString() });
+  });
+
+  // Isolated read-only Demo endpoints (never touches real user database)
+  app.all('/api/demo*', async (req: Request, res: Response) => {
+    if (req.method !== 'GET') {
+      return res.status(403).json({
+        error: 'Mode demo bersifat baca-saja. Silakan masuk untuk menyimpan perubahan.',
+      });
+    }
+    const ok = await enforceRateLimit(
+      'demo',
+      extractClientIp({
+        headers: req.headers as Record<string, string | string[] | undefined>,
+        socket: req.socket,
+      }),
+      res
+    );
+    if (!ok) return;
+
+    const demo = getDemoBundle();
+    const sub = req.path.replace(/^\/api\/demo\/?/, '').replace(/\/+$/, '');
+    if (sub === 'dashboard') {
+      return res.json({
+        isDemo: true,
+        user: demo.user,
+        frogyMood: 'happy',
+        frogyMessage: 'Mode Pratinjau Demo aktif. Masuk dengan Google untuk menyimpan progresmu!',
+        dailyGoal: { completedToday: 1, targetToday: 2, percent: 50 },
+        stats: {
+          totalFiles: demo.files.length,
+          completedFiles: demo.stats.completedFiles,
+          inProgressFiles: demo.stats.inProgressFiles,
+          totalFolders: demo.folders.length,
+        },
+        dailyQuests: demo.quests,
+        recentFiles: demo.files,
+        folders: demo.folders,
+      });
+    }
+    if (sub === 'files') return res.json({ isDemo: true, files: demo.files });
+    if (sub === 'folders') return res.json({ isDemo: true, folders: demo.folders });
+    if (sub === 'shop') return res.json({ isDemo: true, user: demo.user, items: demo.shopItems });
+    if (sub === 'quests') return res.json({ isDemo: true, quests: demo.quests, user: demo.user });
+    if (sub === 'leaderboard') return res.json({ isDemo: true, entries: demo.leaderboard });
+    if (sub === 'lobby/presence') return res.json({ isDemo: true, entries: demo.lobbyPresence });
+    return res.json(demo);
+  });
+
+  // Real-time sync endpoint (SSE, requires verified Firebase ID token)
+  app.get('/api/events', async (req: AuthedRequest, res: Response) => {
+    const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    const rawHeader = req.headers.authorization;
+    const authHeader =
+      typeof rawHeader === 'string' && rawHeader.startsWith('Bearer ')
+        ? rawHeader
+        : queryToken
+          ? `Bearer ${queryToken}`
+          : '';
+    try {
+      await requireUser({ headers: { authorization: authHeader } });
+    } catch {
+      return res.status(401).json({ error: 'Silakan masuk terlebih dahulu.' });
+    }
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -202,76 +298,69 @@ async function startServer() {
     });
   });
 
-  // --- AUTH ROUTES ---
-  app.post('/api/auth/register', (req, res) => {
-    const { name, email, password } = req.body as {
-      name?: string;
-      email?: string;
-      password?: string;
-    };
-
-    if (!name?.trim() || !email?.trim() || !password || password.length < 6) {
-      return res.status(400).json({ error: 'Nama, email valid, dan kata sandi (min. 6 karakter) wajib diisi.' });
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
-    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
-    if (existing) {
-      return res.status(409).json({ error: 'Email sudah terdaftar. Silakan masuk dengan akun tersebut.' });
-    }
-
-    const userId = createId('user');
-    const now = new Date().toISOString();
-    const today = getTodayDateStr();
-    const hashed = bcrypt.hashSync(password, 8);
-
-    db.prepare(`
-      INSERT INTO users (id, name, email, password, xp, coins, streak_count, last_active_date, created_at)
-      VALUES (?, ?, ?, ?, 0, 100, 0, ?, ?)
-    `).run(userId, name.trim(), normalizedEmail, hashed, today, now);
-
-    // Seed starter folders for new user
-    const insertFolder = db.prepare(
-      'INSERT INTO folders (id, name, color, user_id, created_at) VALUES (?, ?, ?, ?, ?)'
-    );
-    insertFolder.run(createId('folder'), 'Materi Kuliah Umum', '#839174', userId, now);
-    insertFolder.run(createId('folder'), 'Tugas & Latihan', '#FF4081', userId, now);
-    ensureTodayQuests(userId);
-
-    const token = jwt.sign({ userId }, JWT_SECRET, { expiresIn: '14d' });
-    const user = getUserProfile(userId);
-    broadcastUpdate('leaderboard_updated');
-    res.status(201).json({ token, user });
-  });
-
-  app.post('/api/auth/login', (req, res) => {
-    const { email, password } = req.body as { email?: string; password?: string };
-    if (!email?.trim() || !password) {
-      return res.status(400).json({ error: 'Email dan kata sandi wajib diisi.' });
-    }
-
-    const row = db
-      .prepare('SELECT id, password FROM users WHERE email = ?')
-      .get(email.trim().toLowerCase()) as { id: string; password: string } | undefined;
-
-    if (!row || !bcrypt.compareSync(password, row.password)) {
-      return res.status(401).json({ error: 'Email atau kata sandi tidak cocok.' });
-    }
-
-    ensureTodayQuests(row.id);
-    const token = jwt.sign({ userId: row.id }, JWT_SECRET, { expiresIn: '14d' });
-    const user = getUserProfile(row.id);
-    res.json({ token, user });
-  });
-
-  app.get('/api/auth/me', attachUser, (req: AuthedRequest, res) => {
+  // --- AUTH PROFILE ---
+  app.get('/api/auth/me', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const user = getUserProfile(req.userId!);
     if (!user) return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
     res.json({ user });
   });
 
+  // --- DATA SOVEREIGNTY (EXPORT & ACCOUNT DELETE) ---
+  app.get('/api/account/export', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
+    const userId = req.userId!;
+    const user = getUserProfile(userId);
+    const folders = db
+      .prepare('SELECT id, name, color, user_id as userId, created_at as createdAt FROM folders WHERE user_id = ?')
+      .all(userId);
+    const files = (
+      db
+        .prepare(
+          `SELECT id, title, file_url as fileUrl, file_type as fileType, file_size as fileSize,
+                  status, notes, content_text as contentText, folder_id as folderId,
+                  created_at as createdAt, updated_at as updatedAt
+           FROM file_items WHERE user_id = ?`
+        )
+        .all(userId) as any[]
+    ).map((f) => ({
+      ...f,
+      notes: decryptSensitiveData(f.notes, 'file-notes'),
+    }));
+    const transactions = db
+      .prepare(
+        `SELECT id, type, xp_delta as xpDelta, coins_delta as coinsDelta, reason, created_at as createdAt
+         FROM transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 500`
+      )
+      .all(userId);
+
+    logSecurityEvent('account_exported', { requestId: req.requestId, uid: userId });
+    res.json({
+      exportedAt: new Date().toISOString(),
+      user,
+      folders,
+      files,
+      transactions,
+    });
+  });
+
+  app.delete('/api/account', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
+    const userId = req.userId!;
+    db.transaction(() => {
+      db.prepare('DELETE FROM lms_connections WHERE user_id = ?').run(userId);
+      db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    })();
+
+    try {
+      fs.rmSync(getUserPrivateDir(userId), { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup errors
+    }
+
+    logSecurityEvent('account_deleted', { requestId: req.requestId, uid: userId });
+    res.json({ deleted: true });
+  });
+
   // --- DASHBOARD ---
-  app.get('/api/dashboard', attachUser, (req: AuthedRequest, res) => {
+  app.get('/api/dashboard', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const userId = req.userId!;
     ensureTodayQuests(userId);
     const today = getTodayDateStr();
@@ -363,7 +452,7 @@ async function startServer() {
   });
 
   // --- FOLDERS ---
-  app.get('/api/folders', attachUser, (req: AuthedRequest, res) => {
+  app.get('/api/folders', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const folders = db
       .prepare(
         `SELECT f.id, f.name, f.color, f.user_id as userId, f.created_at as createdAt,
@@ -381,66 +470,71 @@ async function startServer() {
     res.json({ folders });
   });
 
-  app.post('/api/folders', attachUser, (req: AuthedRequest, res) => {
-    const userId = req.userId!;
-    const { name, color } = req.body as { name?: string; color?: string };
-    if (!name?.trim()) {
-      return res.status(400).json({ error: 'Nama folder tidak boleh kosong.' });
+  app.post('/api/folders', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const parsed = parseWithSchema(FolderCreateSchema, req.body);
+      const id = createId('folder');
+      const now = new Date().toISOString();
+      const safeColor = parsed.color || '#839174';
+      const beforeUser = getUserProfile(userId)!;
+
+      const completedQuests: any[] = [];
+      db.transaction(() => {
+        db.prepare(
+          'INSERT INTO folders (id, name, color, user_id, created_at) VALUES (?, ?, ?, ?, ?)'
+        ).run(id, parsed.name, safeColor, userId, now);
+        const qBonus = advanceDailyQuest(userId, 'create_folder', 1);
+        if (qBonus) {
+          completedQuests.push(qBonus);
+          recordTransaction(userId, 'quest_reward', qBonus.xpReward, qBonus.coinReward, 'Misi: create_folder');
+        }
+      })();
+
+      const afterUser = getUserProfile(userId)!;
+      broadcastUpdate('folders_updated');
+      res.status(201).json({
+        folder: {
+          id,
+          name: parsed.name,
+          color: safeColor,
+          userId,
+          createdAt: now,
+          fileCount: 0,
+          completedCount: 0,
+        },
+        user: afterUser,
+        reward:
+          completedQuests.length > 0
+            ? {
+                xpGained: afterUser.xp - beforeUser.xp,
+                coinsGained: afterUser.coins - beforeUser.coins,
+                streakUpdated: false,
+                newStreak: afterUser.streakCount,
+                leveledUp: afterUser.level > beforeUser.level,
+                newLevel: afterUser.level,
+                completedQuests,
+              }
+            : null,
+      });
+    } catch (err) {
+      next(err);
     }
-    const id = createId('folder');
-    const now = new Date().toISOString();
-    const safeColor = /^#[0-9A-Fa-f]{6}$/.test(color || '') ? color! : '#839174';
-    const beforeUser = getUserProfile(userId)!;
-
-    db.prepare(
-      'INSERT INTO folders (id, name, color, user_id, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(id, name.trim(), safeColor, userId, now);
-
-    const completedQuests = [];
-    const qBonus = advanceDailyQuest(userId, 'create_folder', 1);
-    if (qBonus) completedQuests.push(qBonus);
-    const afterUser = getUserProfile(userId)!;
-
-    broadcastUpdate('folders_updated', { userId });
-    res.status(201).json({
-      folder: {
-        id,
-        name: name.trim(),
-        color: safeColor,
-        userId,
-        createdAt: now,
-        fileCount: 0,
-        completedCount: 0,
-      },
-      user: afterUser,
-      reward:
-        completedQuests.length > 0
-          ? {
-              xpGained: afterUser.xp - beforeUser.xp,
-              coinsGained: afterUser.coins - beforeUser.coins,
-              streakUpdated: false,
-              newStreak: afterUser.streakCount,
-              leveledUp: afterUser.level > beforeUser.level,
-              newLevel: afterUser.level,
-              completedQuests,
-            }
-          : null,
-    });
   });
 
-  app.delete('/api/folders/:id', attachUser, (req: AuthedRequest, res) => {
+  app.delete('/api/folders/:id', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const info = db
       .prepare('DELETE FROM folders WHERE id = ? AND user_id = ?')
       .run(req.params.id, req.userId!);
     if (info.changes === 0) {
       return res.status(404).json({ error: 'Folder tidak ditemukan.' });
     }
-    broadcastUpdate('folders_updated', { userId: req.userId });
+    broadcastUpdate('folders_updated');
     res.json({ deleted: true });
   });
 
   // --- FILES ---
-  app.get('/api/files', attachUser, (req: AuthedRequest, res) => {
+  app.get('/api/files', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const folderId = req.query.folderId as string | undefined;
     const status = req.query.status as string | undefined;
     const q = (req.query.q as string | undefined)?.trim().toLowerCase();
@@ -454,7 +548,7 @@ async function startServer() {
       LEFT JOIN folders f ON fi.folder_id = f.id
       WHERE fi.user_id = ?
     `;
-    const params: any[] = [req.userId!];
+    const params: unknown[] = [req.userId!];
 
     if (folderId && folderId !== 'all') {
       sql += ' AND fi.folder_id = ?';
@@ -482,7 +576,7 @@ async function startServer() {
     res.json({ files });
   });
 
-  app.get('/api/files/:id', attachUser, (req: AuthedRequest, res) => {
+  app.get('/api/files/:id', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const file = db
       .prepare(
         `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
@@ -506,331 +600,562 @@ async function startServer() {
     });
   });
 
-  app.post('/api/files/upload', attachUser, upload.single('file'), (req: AuthedRequest, res) => {
+  app.get('/api/files/:id/download', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const userId = req.userId!;
-    const uploaded = req.file;
-    if (!uploaded) {
-      return res.status(400).json({ error: 'Silakan pilih file untuk diunggah.' });
-    }
+    const row = db
+      .prepare('SELECT id, title, file_url, storage_key, file_type FROM file_items WHERE id = ? AND user_id = ?')
+      .get(req.params.id, userId) as
+      | { id: string; title: string; file_url: string; storage_key: string | null; file_type: string }
+      | undefined;
 
-    const title =
-      (req.body.title as string | undefined)?.trim() ||
-      path.basename(uploaded.originalname, path.extname(uploaded.originalname));
-    const folderId = (req.body.folderId as string | undefined) || null;
-    const fileType = inferFileType(uploaded.originalname, uploaded.mimetype);
-
-    let contentText = '';
-    if (fileType === 'TXT' || fileType === 'MD') {
-      try {
-        contentText = fs.readFileSync(uploaded.path, 'utf8').slice(0, 20000);
-      } catch {
-        contentText = '';
-      }
-    }
-
-    const id = createId('file');
-    const now = new Date().toISOString();
-    const fileUrl = `/uploads/${uploaded.filename}`;
-
-    const beforeUser = getUserProfile(userId)!;
-
-    db.prepare(`
-      INSERT INTO file_items (id, title, file_url, file_type, file_size, status, notes, content_text, folder_id, user_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 'UNREAD', '', ?, ?, ?, ?, ?)
-    `).run(id, title, fileUrl, fileType, uploaded.size, contentText, folderId, userId, now, now);
-
-    // Advance upload daily quest
-    const completedQuests = [];
-    const questBonus = advanceDailyQuest(userId, 'upload_file', 1);
-    if (questBonus) completedQuests.push(questBonus);
-
-    const afterUser = getUserProfile(userId)!;
-    const createdFile = db
-      .prepare(
-        `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
-                fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
-                fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
-                fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
-         FROM file_items fi
-         LEFT JOIN folders f ON fi.folder_id = f.id
-         WHERE fi.id = ?`
-      )
-      .get(id);
-
-    broadcastUpdate('files_updated', { userId });
-    res.status(201).json({
-      file: createdFile,
-      user: afterUser,
-      reward:
-        completedQuests.length > 0
-          ? {
-              xpGained: afterUser.xp - beforeUser.xp,
-              coinsGained: afterUser.coins - beforeUser.coins,
-              streakUpdated: false,
-              newStreak: afterUser.streakCount,
-              leveledUp: afterUser.level > beforeUser.level,
-              newLevel: afterUser.level,
-              completedQuests,
-            }
-          : null,
-    });
-  });
-
-  // Binary-only upload endpoint for Firebase Firestore mode (stores binary in /public/uploads)
-  app.post('/api/files/upload-binary', upload.single('file'), (req, res) => {
-    const uploaded = req.file;
-    if (!uploaded) {
-      return res.status(400).json({ error: 'Silakan pilih file untuk diunggah.' });
-    }
-    const fileType = inferFileType(uploaded.originalname, uploaded.mimetype);
-    let contentText = '';
-    if (fileType === 'TXT' || fileType === 'MD') {
-      try {
-        contentText = fs.readFileSync(uploaded.path, 'utf8').slice(0, 20000);
-      } catch {
-        contentText = '';
-      }
-    }
-    res.status(201).json({
-      fileUrl: `/uploads/${uploaded.filename}`,
-      fileType,
-      fileSize: uploaded.size,
-      contentText,
-      originalName: path.basename(uploaded.originalname, path.extname(uploaded.originalname)),
-    });
-  });
-
-  // Quick-create Markdown study note directly in Study Drive
-  app.post('/api/files/note', attachUser, (req: AuthedRequest, res) => {
-    const userId = req.userId!;
-    const { title, content, folderId } = req.body as {
-      title?: string;
-      content?: string;
-      folderId?: string | null;
-    };
-
-    if (!title?.trim()) {
-      return res.status(400).json({ error: 'Judul catatan wajib diisi.' });
-    }
-
-    const id = createId('file');
-    const now = new Date().toISOString();
-    const safeSlug = title
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .slice(0, 40);
-    const filename = `${Date.now()}-${safeSlug || 'catatan'}.md`;
-    const bodyText =
-      content?.trim() || `# ${title.trim()}\n\n## Poin Penting\n- Tulis ringkasan materi di sini...`;
-    fs.writeFileSync(path.join(UPLOADS_DIR, filename), bodyText, 'utf8');
-
-    const beforeUser = getUserProfile(userId)!;
-    db.prepare(`
-      INSERT INTO file_items (id, title, file_url, file_type, file_size, status, notes, content_text, folder_id, user_id, created_at, updated_at)
-      VALUES (?, ?, ?, 'MD', ?, 'IN_PROGRESS', ?, ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      title.trim(),
-      `/uploads/${filename}`,
-      Buffer.byteLength(bodyText, 'utf8'),
-      encryptSensitiveData(bodyText, 'file-notes'),
-      bodyText,
-      folderId || null,
-      userId,
-      now,
-      now
-    );
-
-    const completedQuests = [];
-    const questBonus = advanceDailyQuest(userId, 'upload_file', 1);
-    if (questBonus) completedQuests.push(questBonus);
-
-    const afterUser = getUserProfile(userId)!;
-    const createdFileRaw = db
-      .prepare(
-        `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
-                fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
-                fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
-                fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
-         FROM file_items fi
-         LEFT JOIN folders f ON fi.folder_id = f.id
-         WHERE fi.id = ?`
-      )
-      .get(id) as any;
-    const createdFile = createdFileRaw
-      ? { ...createdFileRaw, notes: decryptSensitiveData(createdFileRaw.notes, 'file-notes') }
-      : createdFileRaw;
-
-    broadcastUpdate('files_updated', { userId });
-    res.status(201).json({
-      file: createdFile,
-      user: afterUser,
-      reward:
-        completedQuests.length > 0
-          ? {
-              xpGained: afterUser.xp - beforeUser.xp,
-              coinsGained: afterUser.coins - beforeUser.coins,
-              streakUpdated: false,
-              newStreak: afterUser.streakCount,
-              leveledUp: afterUser.level > beforeUser.level,
-              newLevel: afterUser.level,
-              completedQuests,
-            }
-          : null,
-    });
-  });
-
-  // Move file between folders directly in Study Drive
-  app.patch('/api/files/:id/folder', attachUser, (req: AuthedRequest, res) => {
-    const userId = req.userId!;
-    const { folderId } = req.body as { folderId?: string | null };
-    const existing = db
-      .prepare('SELECT id FROM file_items WHERE id = ? AND user_id = ?')
-      .get(req.params.id, userId);
-    if (!existing) return res.status(404).json({ error: 'File tidak ditemukan.' });
-
-    db.prepare('UPDATE file_items SET folder_id = ?, updated_at = ? WHERE id = ?').run(
-      folderId || null,
-      new Date().toISOString(),
-      req.params.id
-    );
-    broadcastUpdate('files_updated', { userId });
-    res.json({ updated: true });
-  });
-
-  app.patch('/api/files/:id/status', attachUser, (req: AuthedRequest, res) => {
-    const userId = req.userId!;
-    const { status } = req.body as { status?: string };
-    if (!status || !['UNREAD', 'IN_PROGRESS', 'COMPLETED'].includes(status)) {
-      return res.status(400).json({ error: 'Status tidak valid.' });
-    }
-
-    const existing = db
-      .prepare('SELECT id, status FROM file_items WHERE id = ? AND user_id = ?')
-      .get(req.params.id, userId) as { id: string; status: string } | undefined;
-
-    if (!existing) {
+    if (!row) {
       return res.status(404).json({ error: 'File tidak ditemukan.' });
     }
 
-    const now = new Date().toISOString();
-    const beforeUser = getUserProfile(userId)!;
+    if (row.file_url.startsWith('/uploads/')) {
+      const sampleName = path.basename(row.file_url);
+      if (!SAMPLE_PDF_FILENAMES.has(sampleName)) {
+        return res.status(404).json({ error: 'Berkas tidak tersedia.' });
+      }
+      const target = path.join(UPLOADS_DIR, sampleName);
+      if (!fs.existsSync(target)) return res.status(404).json({ error: 'Berkas tidak ditemukan.' });
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${sampleName}"`);
+      return res.sendFile(target);
+    }
 
-    db.prepare('UPDATE file_items SET status = ?, updated_at = ? WHERE id = ?').run(
-      status,
-      now,
-      existing.id
+    if (!row.storage_key) {
+      return res.status(404).json({ error: 'Berkas fisik tidak ditemukan.' });
+    }
+    const targetPath = path.join(getUserPrivateDir(userId), path.basename(row.storage_key));
+    if (!fs.existsSync(targetPath)) {
+      return res.status(404).json({ error: 'Berkas tidak ditemukan di penyimpanan.' });
+    }
+
+    const ext = path.extname(row.storage_key).toLowerCase();
+    const mime =
+      ext === '.pdf'
+        ? 'application/pdf'
+        : ext === '.png'
+          ? 'image/png'
+          : ext === '.jpg' || ext === '.jpeg'
+            ? 'image/jpeg'
+            : ext === '.webp'
+              ? 'image/webp'
+              : ext === '.md'
+                ? 'text/markdown; charset=utf-8'
+                : ext === '.txt'
+                  ? 'text/plain; charset=utf-8'
+                  : 'application/octet-stream';
+    const safeInline = mime === 'application/pdf' || mime.startsWith('image/');
+    const forceAttach = req.query.download === '1' || !safeInline;
+    const safeName = row.title.replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 100) || 'materi';
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', mime);
+    res.setHeader(
+      'Content-Disposition',
+      `${forceAttach ? 'attachment' : 'inline'}; filename="${safeName}"`
     );
+    return res.sendFile(targetPath);
+  });
 
-    let reward = null;
-    if (status === 'COMPLETED' && existing.status !== 'COMPLETED') {
-      const BASE_XP = 50;
-      const BASE_COINS = 20;
+  app.post(
+    '/api/files/upload',
+    requireAuthMiddleware,
+    upload.single('file'),
+    async (req: AuthedRequest, res: Response, next: NextFunction) => {
+      try {
+        const userId = req.userId!;
+        const allowed = await enforceRateLimit('upload', userId, res);
+        if (!allowed) {
+          logSecurityEvent('rate_limited', { requestId: req.requestId, uid: userId, route: '/api/files/upload' });
+          return;
+        }
 
-      db.prepare('UPDATE users SET xp = xp + ?, coins = coins + ? WHERE id = ?').run(
-        BASE_XP,
-        BASE_COINS,
-        userId
-      );
+        const uploaded = req.file;
+        if (!uploaded) {
+          return res.status(400).json({ error: 'Silakan pilih file untuk diunggah.' });
+        }
 
-      const streakResult = touchUserStreak(userId);
-      const completedQuests = [];
-      const qResult = advanceDailyQuest(userId, 'complete_file', 1);
-      if (qResult) completedQuests.push(qResult);
+        let verified;
+        try {
+          verified = await validateUploadedFile(
+            uploaded.buffer,
+            uploaded.originalname,
+            uploaded.mimetype
+          );
+        } catch (err: any) {
+          logSecurityEvent('upload_rejected', {
+            requestId: req.requestId,
+            uid: userId,
+            reason: err?.message || 'invalid_upload',
+          });
+          return res.status(400).json({
+            error: err?.message || 'Jenis atau isi file tidak diizinkan.',
+          });
+        }
+
+        const rawFolderId = typeof req.body.folderId === 'string' ? req.body.folderId.trim() : '';
+        const folderId = rawFolderId || null;
+        if (folderId) {
+          const folderOwned = db
+            .prepare('SELECT id FROM folders WHERE id = ? AND user_id = ?')
+            .get(folderId, userId);
+          if (!folderOwned) {
+            return res.status(404).json({ error: 'Folder tujuan tidak ditemukan.' });
+          }
+        }
+
+        const title = (
+          (typeof req.body.title === 'string' ? req.body.title.trim() : '') ||
+          path.basename(uploaded.originalname, path.extname(uploaded.originalname)) ||
+          'Materi Baru'
+        ).slice(0, 160);
+
+        let contentText = '';
+        if (verified.fileType === 'TXT' || verified.fileType === 'MD') {
+          contentText = uploaded.buffer.toString('utf8').slice(0, 20000);
+        }
+
+        const privatePath = path.join(getUserPrivateDir(userId), verified.storageKey);
+        fs.writeFileSync(privatePath, uploaded.buffer);
+
+        const id = createId('file');
+        const now = new Date().toISOString();
+        const fileUrl = `/api/files/${id}/download`;
+        const beforeUser = getUserProfile(userId)!;
+
+        const completedQuests: any[] = [];
+        db.transaction(() => {
+          db.prepare(`
+            INSERT INTO file_items (id, title, file_url, storage_key, file_type, file_size, status, notes, content_text, folder_id, user_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'UNREAD', '', ?, ?, ?, ?, ?)
+          `).run(
+            id,
+            title,
+            fileUrl,
+            verified.storageKey,
+            verified.fileType,
+            uploaded.size,
+            contentText,
+            folderId,
+            userId,
+            now,
+            now
+          );
+
+          const questBonus = advanceDailyQuest(userId, 'upload_file', 1);
+          if (questBonus) {
+            completedQuests.push(questBonus);
+            recordTransaction(userId, 'quest_reward', questBonus.xpReward, questBonus.coinReward, 'Misi: upload_file');
+          }
+        })();
+
+        const afterUser = getUserProfile(userId)!;
+        const createdFile = db
+          .prepare(
+            `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
+                    fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
+                    fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
+                    fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
+             FROM file_items fi
+             LEFT JOIN folders f ON fi.folder_id = f.id
+             WHERE fi.id = ?`
+          )
+          .get(id);
+
+        broadcastUpdate('files_updated');
+        res.status(201).json({
+          file: createdFile,
+          user: afterUser,
+          reward:
+            completedQuests.length > 0
+              ? {
+                  xpGained: afterUser.xp - beforeUser.xp,
+                  coinsGained: afterUser.coins - beforeUser.coins,
+                  streakUpdated: false,
+                  newStreak: afterUser.streakCount,
+                  leveledUp: afterUser.level > beforeUser.level,
+                  newLevel: afterUser.level,
+                  completedQuests,
+                }
+              : null,
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // Validated binary check endpoint for Firestore IndexedDB blob flow
+  app.post(
+    '/api/files/upload-binary',
+    requireAuthMiddleware,
+    upload.single('file'),
+    async (req: AuthedRequest, res: Response, next: NextFunction) => {
+      try {
+        const userId = req.userId!;
+        const allowed = await enforceRateLimit('upload', userId, res);
+        if (!allowed) return;
+
+        const uploaded = req.file;
+        if (!uploaded) {
+          return res.status(400).json({ error: 'Silakan pilih file untuk diunggah.' });
+        }
+
+        let verified;
+        try {
+          verified = await validateUploadedFile(
+            uploaded.buffer,
+            uploaded.originalname,
+            uploaded.mimetype
+          );
+        } catch (err: any) {
+          logSecurityEvent('upload_rejected', {
+            requestId: req.requestId,
+            uid: userId,
+            reason: err?.message || 'invalid_binary_upload',
+          });
+          return res.status(400).json({
+            error: err?.message || 'Jenis atau konten file tidak diizinkan.',
+          });
+        }
+
+        let contentText = '';
+        if (verified.fileType === 'TXT' || verified.fileType === 'MD') {
+          contentText = uploaded.buffer.toString('utf8').slice(0, 20000);
+        }
+        res.status(201).json({
+          fileUrl: '#local-indexeddb-blob',
+          fileType: verified.fileType,
+          fileSize: uploaded.size,
+          contentText,
+          originalName: path.basename(uploaded.originalname, path.extname(uploaded.originalname)),
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  app.post('/api/files/note', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const parsed = parseWithSchema(NoteCreateSchema, req.body);
+      if (parsed.folderId) {
+        const folderOwned = db
+          .prepare('SELECT id FROM folders WHERE id = ? AND user_id = ?')
+          .get(parsed.folderId, userId);
+        if (!folderOwned) {
+          return res.status(404).json({ error: 'Folder tujuan tidak ditemukan.' });
+        }
+      }
+
+      const id = createId('file');
+      const now = new Date().toISOString();
+      const bodyText =
+        parsed.content?.trim() || `# ${parsed.title}\n\n## Poin Penting\n- Tulis ringkasan materi di sini...`;
+      const beforeUser = getUserProfile(userId)!;
+      const completedQuests: any[] = [];
+
+      db.transaction(() => {
+        db.prepare(`
+          INSERT INTO file_items (id, title, file_url, file_type, file_size, status, notes, content_text, folder_id, user_id, created_at, updated_at)
+          VALUES (?, ?, ?, 'MD', ?, 'IN_PROGRESS', ?, ?, ?, ?, ?, ?)
+        `).run(
+          id,
+          parsed.title,
+          '#local-study-note',
+          Buffer.byteLength(bodyText, 'utf8'),
+          encryptSensitiveData(bodyText, 'file-notes'),
+          bodyText,
+          parsed.folderId || null,
+          userId,
+          now,
+          now
+        );
+
+        const questBonus = advanceDailyQuest(userId, 'upload_file', 1);
+        if (questBonus) {
+          completedQuests.push(questBonus);
+          recordTransaction(userId, 'quest_reward', questBonus.xpReward, questBonus.coinReward, 'Misi: upload_file');
+        }
+      })();
 
       const afterUser = getUserProfile(userId)!;
-      reward = {
-        xpGained: afterUser.xp - beforeUser.xp,
-        coinsGained: afterUser.coins - beforeUser.coins,
-        streakUpdated: streakResult.streakUpdated,
-        newStreak: streakResult.newStreak,
-        streakFreezeUsed: streakResult.streakFreezeUsed,
-        leveledUp: afterUser.level > beforeUser.level,
-        newLevel: afterUser.level,
-        completedQuests,
-      };
+      const createdFileRaw = db
+        .prepare(
+          `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
+                  fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
+                  fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
+                  fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
+           FROM file_items fi
+           LEFT JOIN folders f ON fi.folder_id = f.id
+           WHERE fi.id = ?`
+        )
+        .get(id) as any;
+      const createdFile = createdFileRaw
+        ? { ...createdFileRaw, notes: decryptSensitiveData(createdFileRaw.notes, 'file-notes') }
+        : createdFileRaw;
+
+      broadcastUpdate('files_updated');
+      res.status(201).json({
+        file: createdFile,
+        user: afterUser,
+        reward:
+          completedQuests.length > 0
+            ? {
+                xpGained: afterUser.xp - beforeUser.xp,
+                coinsGained: afterUser.coins - beforeUser.coins,
+                streakUpdated: false,
+                newStreak: afterUser.streakCount,
+                leveledUp: afterUser.level > beforeUser.level,
+                newLevel: afterUser.level,
+                completedQuests,
+              }
+            : null,
+      });
+    } catch (err) {
+      next(err);
     }
-
-    const updatedFileRaw = db
-      .prepare(
-        `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
-                fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
-                fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
-                fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
-         FROM file_items fi
-         LEFT JOIN folders f ON fi.folder_id = f.id
-         WHERE fi.id = ?`
-      )
-      .get(existing.id) as any;
-    const updatedFile = updatedFileRaw
-      ? { ...updatedFileRaw, notes: decryptSensitiveData(updatedFileRaw.notes, 'file-notes') }
-      : updatedFileRaw;
-
-    const user = getUserProfile(userId)!;
-    broadcastUpdate('files_updated', { userId });
-    res.json({ file: updatedFile, user, reward });
   });
 
-  app.patch('/api/files/:id/notes', attachUser, (req: AuthedRequest, res) => {
+  app.patch('/api/files/:id/folder', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const parsed = parseWithSchema(FileMoveFolderSchema, req.body);
+      const existing = db
+        .prepare('SELECT id FROM file_items WHERE id = ? AND user_id = ?')
+        .get(req.params.id, userId);
+      if (!existing) return res.status(404).json({ error: 'File tidak ditemukan.' });
+
+      if (parsed.folderId) {
+        const folderOwned = db
+          .prepare('SELECT id FROM folders WHERE id = ? AND user_id = ?')
+          .get(parsed.folderId, userId);
+        if (!folderOwned) return res.status(404).json({ error: 'Folder tujuan tidak ditemukan.' });
+      }
+
+      db.prepare('UPDATE file_items SET folder_id = ?, updated_at = ? WHERE id = ?').run(
+        parsed.folderId || null,
+        new Date().toISOString(),
+        req.params.id
+      );
+      broadcastUpdate('files_updated');
+      res.json({ updated: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const handleCompleteFile = async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
+
+      const existing = db
+        .prepare('SELECT id, title, status FROM file_items WHERE id = ? AND user_id = ?')
+        .get(req.params.id, userId) as { id: string; title: string; status: string } | undefined;
+      if (!existing) return res.status(404).json({ error: 'File tidak ditemukan.' });
+
+      if (existing.status === 'COMPLETED') {
+        const fileRaw = db
+          .prepare(
+            `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
+                    fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
+                    fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
+                    fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
+             FROM file_items fi LEFT JOIN folders f ON fi.folder_id = f.id WHERE fi.id = ?`
+          )
+          .get(existing.id) as any;
+        return res.json({
+          file: fileRaw ? { ...fileRaw, notes: decryptSensitiveData(fileRaw.notes, 'file-notes') } : fileRaw,
+          user: getUserProfile(userId),
+          reward: null,
+        });
+      }
+
+      const now = new Date().toISOString();
+      const beforeUser = getUserProfile(userId)!;
+      const completedQuests: any[] = [];
+      let streakResult = { streakUpdated: false, newStreak: beforeUser.streakCount, streakFreezeUsed: false };
+
+      db.transaction(() => {
+        db.prepare('UPDATE file_items SET status = ?, updated_at = ? WHERE id = ?').run(
+          'COMPLETED',
+          now,
+          existing.id
+        );
+        db.prepare('UPDATE users SET xp = xp + ?, coins = coins + ? WHERE id = ?').run(
+          FILE_COMPLETE_REWARD.xp,
+          FILE_COMPLETE_REWARD.coins,
+          userId
+        );
+        recordTransaction(
+          userId,
+          'file_complete',
+          FILE_COMPLETE_REWARD.xp,
+          FILE_COMPLETE_REWARD.coins,
+          `Menyelesaikan materi: ${existing.title}`
+        );
+        streakResult = touchUserStreak(userId);
+        const qResult = advanceDailyQuest(userId, 'complete_file', 1);
+        if (qResult) {
+          completedQuests.push(qResult);
+          recordTransaction(userId, 'quest_reward', qResult.xpReward, qResult.coinReward, 'Misi: complete_file');
+        }
+      })();
+
+      const afterUser = getUserProfile(userId)!;
+      const updatedFileRaw = db
+        .prepare(
+          `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
+                  fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
+                  fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
+                  fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
+           FROM file_items fi LEFT JOIN folders f ON fi.folder_id = f.id WHERE fi.id = ?`
+        )
+        .get(existing.id) as any;
+
+      broadcastUpdate('files_updated');
+      res.json({
+        file: updatedFileRaw
+          ? { ...updatedFileRaw, notes: decryptSensitiveData(updatedFileRaw.notes, 'file-notes') }
+          : updatedFileRaw,
+        user: afterUser,
+        reward: {
+          xpGained: afterUser.xp - beforeUser.xp,
+          coinsGained: afterUser.coins - beforeUser.coins,
+          streakUpdated: streakResult.streakUpdated,
+          newStreak: streakResult.newStreak,
+          streakFreezeUsed: streakResult.streakFreezeUsed,
+          leveledUp: afterUser.level > beforeUser.level,
+          newLevel: afterUser.level,
+          completedQuests,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  app.post('/api/files/:id/complete', requireAuthMiddleware, handleCompleteFile);
+
+  app.patch('/api/files/:id/status', requireAuthMiddleware, async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
+
+      const parsed = parseWithSchema(FileStatusUpdateSchema, req.body);
+      if (parsed.status === 'COMPLETED') {
+        return handleCompleteFile(req, res, next);
+      }
+
+      const existing = db
+        .prepare('SELECT id FROM file_items WHERE id = ? AND user_id = ?')
+        .get(req.params.id, userId) as { id: string } | undefined;
+      if (!existing) return res.status(404).json({ error: 'File tidak ditemukan.' });
+
+      db.prepare('UPDATE file_items SET status = ?, updated_at = ? WHERE id = ?').run(
+        parsed.status,
+        new Date().toISOString(),
+        existing.id
+      );
+
+      const updatedFileRaw = db
+        .prepare(
+          `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
+                  fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
+                  fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
+                  fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
+           FROM file_items fi LEFT JOIN folders f ON fi.folder_id = f.id WHERE fi.id = ?`
+        )
+        .get(existing.id) as any;
+
+      broadcastUpdate('files_updated');
+      res.json({
+        file: updatedFileRaw
+          ? { ...updatedFileRaw, notes: decryptSensitiveData(updatedFileRaw.notes, 'file-notes') }
+          : updatedFileRaw,
+        user: getUserProfile(userId),
+        reward: null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/files/:id/notes', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const parsed = parseWithSchema(FileNotesUpdateSchema, req.body);
+      const existing = db
+        .prepare('SELECT id, status, file_type as fileType, content_text as contentText FROM file_items WHERE id = ? AND user_id = ?')
+        .get(req.params.id, userId) as { id: string; status: string; fileType: string; contentText: string } | undefined;
+
+      if (!existing) {
+        return res.status(404).json({ error: 'File tidak ditemukan.' });
+      }
+
+      const now = new Date().toISOString();
+      const beforeUser = getUserProfile(userId)!;
+      const nextStatus =
+        existing.status === 'UNREAD' && parsed.notes.trim().length > 0 ? 'IN_PROGRESS' : existing.status;
+      const nextContentText = existing.fileType === 'MD' ? parsed.notes : existing.contentText;
+      const encryptedNotes = encryptSensitiveData(parsed.notes, 'file-notes');
+
+      const completedQuests: any[] = [];
+      db.transaction(() => {
+        db.prepare('UPDATE file_items SET notes = ?, content_text = ?, status = ?, updated_at = ? WHERE id = ?').run(
+          encryptedNotes,
+          nextContentText,
+          nextStatus,
+          now,
+          existing.id
+        );
+        if (parsed.notes.trim().length >= 5) {
+          const questBonus = advanceDailyQuest(userId, 'save_notes', 1);
+          if (questBonus) {
+            completedQuests.push(questBonus);
+            recordTransaction(userId, 'quest_reward', questBonus.xpReward, questBonus.coinReward, 'Misi: save_notes');
+          }
+        }
+      })();
+
+      const afterUser = getUserProfile(userId)!;
+      broadcastUpdate('notes_updated');
+
+      res.json({
+        savedAt: now,
+        status: nextStatus,
+        user: afterUser,
+        reward:
+          completedQuests.length > 0
+            ? {
+                xpGained: afterUser.xp - beforeUser.xp,
+                coinsGained: afterUser.coins - beforeUser.coins,
+                streakUpdated: false,
+                newStreak: afterUser.streakCount,
+                leveledUp: afterUser.level > beforeUser.level,
+                newLevel: afterUser.level,
+                completedQuests,
+              }
+            : null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/files/:id', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const userId = req.userId!;
-    const { notes } = req.body as { notes?: string };
-    const existing = db
-      .prepare('SELECT id, status, file_type as fileType, content_text as contentText FROM file_items WHERE id = ? AND user_id = ?')
-      .get(req.params.id, userId) as { id: string; status: string; fileType: string; contentText: string } | undefined;
-
-    if (!existing) {
-      return res.status(404).json({ error: 'File tidak ditemukan.' });
-    }
-
-    const now = new Date().toISOString();
-    const beforeUser = getUserProfile(userId)!;
-    const nextStatus = existing.status === 'UNREAD' && (notes || '').trim().length > 0
-      ? 'IN_PROGRESS'
-      : existing.status;
-    const nextContentText = existing.fileType === 'MD' ? (notes ?? '') : existing.contentText;
-    const encryptedNotes = encryptSensitiveData(notes ?? '', 'file-notes');
-
-    db.prepare('UPDATE file_items SET notes = ?, content_text = ?, status = ?, updated_at = ? WHERE id = ?').run(
-      encryptedNotes,
-      nextContentText,
-      nextStatus,
-      now,
-      existing.id
-    );
-
-    const completedQuests = [];
-    if ((notes || '').trim().length >= 5) {
-      const questBonus = advanceDailyQuest(userId, 'save_notes', 1);
-      if (questBonus) completedQuests.push(questBonus);
-    }
-
-    const afterUser = getUserProfile(userId)!;
-    broadcastUpdate('notes_updated', { userId, fileId: existing.id });
-
-    res.json({
-      savedAt: now,
-      status: nextStatus,
-      user: afterUser,
-      reward:
-        completedQuests.length > 0
-          ? {
-              xpGained: afterUser.xp - beforeUser.xp,
-              coinsGained: afterUser.coins - beforeUser.coins,
-              streakUpdated: false,
-              newStreak: afterUser.streakCount,
-              leveledUp: afterUser.level > beforeUser.level,
-              newLevel: afterUser.level,
-              completedQuests,
-            }
-          : null,
-    });
-  });
-
-  app.delete('/api/files/:id', attachUser, (req: AuthedRequest, res) => {
     const row = db
-      .prepare('SELECT id, file_url FROM file_items WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.userId!) as { id: string; file_url: string } | undefined;
+      .prepare('SELECT id, storage_key FROM file_items WHERE id = ? AND user_id = ?')
+      .get(req.params.id, userId) as { id: string; storage_key: string | null } | undefined;
 
     if (!row) {
       return res.status(404).json({ error: 'File tidak ditemukan.' });
@@ -838,10 +1163,8 @@ async function startServer() {
 
     db.prepare('DELETE FROM file_items WHERE id = ?').run(row.id);
 
-    // Avoid deleting shared seeded files used by peer entries
-    const filename = path.basename(row.file_url);
-    if (filename && /^\d+-/.test(filename)) {
-      const target = path.join(UPLOADS_DIR, filename);
+    if (row.storage_key) {
+      const target = path.join(getUserPrivateDir(userId), path.basename(row.storage_key));
       if (fs.existsSync(target)) {
         try {
           fs.unlinkSync(target);
@@ -851,12 +1174,17 @@ async function startServer() {
       }
     }
 
-    broadcastUpdate('files_updated', { userId: req.userId });
+    broadcastUpdate('files_updated');
     res.json({ deleted: true });
   });
 
-  app.get('/api/files/:id/workspace', attachUser, (req: AuthedRequest, res) => {
+  app.get('/api/files/:id/workspace', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const userId = req.userId!;
+    const ownedFile = db
+      .prepare('SELECT id FROM file_items WHERE id = ? AND user_id = ?')
+      .get(req.params.id, userId);
+    if (!ownedFile) return res.status(404).json({ error: 'File tidak ditemukan.' });
+
     const row = db
       .prepare('SELECT pages_json, material_edit_json FROM file_workspaces WHERE file_id = ? AND user_id = ?')
       .get(req.params.id, userId) as { pages_json: string; material_edit_json?: string } | undefined;
@@ -885,45 +1213,50 @@ async function startServer() {
     return res.json({ pages, materialEdit });
   });
 
-  app.put('/api/files/:id/workspace', attachUser, (req: AuthedRequest, res) => {
-    const userId = req.userId!;
-    const { pages, materialEdit } = req.body as { pages?: unknown[]; materialEdit?: unknown };
-    const existing = db
-      .prepare('SELECT id FROM file_items WHERE id = ? AND user_id = ?')
-      .get(req.params.id, userId);
+  app.put('/api/files/:id/workspace', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const existing = db
+        .prepare('SELECT id FROM file_items WHERE id = ? AND user_id = ?')
+        .get(req.params.id, userId);
+      if (!existing) {
+        return res.status(404).json({ error: 'File tidak ditemukan.' });
+      }
 
-    if (!existing) {
-      return res.status(404).json({ error: 'File tidak ditemukan.' });
+      const rawBody = (req.body || {}) as { pages?: unknown[]; materialEdit?: unknown };
+      const validated = parseWithSchema(WorkspaceSaveSchema, { pages: rawBody.pages ?? [] });
+
+      const existingRow = db
+        .prepare('SELECT pages_json, material_edit_json FROM file_workspaces WHERE file_id = ? AND user_id = ?')
+        .get(req.params.id, userId) as { pages_json: string; material_edit_json?: string } | undefined;
+
+      const now = new Date().toISOString();
+      const pagesJson =
+        rawBody.pages !== undefined
+          ? encryptSensitiveData(JSON.stringify(validated.pages), 'workspace-pages')
+          : existingRow?.pages_json || encryptSensitiveData('[]', 'workspace-pages');
+      const editJson =
+        rawBody.materialEdit !== undefined
+          ? encryptSensitiveData(JSON.stringify(rawBody.materialEdit || {}), 'workspace-edits')
+          : existingRow?.material_edit_json || encryptSensitiveData('{}', 'workspace-edits');
+
+      db.prepare(`
+        INSERT INTO file_workspaces (file_id, user_id, pages_json, material_edit_json, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(file_id) DO UPDATE SET
+          pages_json = excluded.pages_json,
+          material_edit_json = excluded.material_edit_json,
+          updated_at = excluded.updated_at
+      `).run(req.params.id, userId, pagesJson, editJson, now);
+
+      res.json({ saved: true, updatedAt: now });
+    } catch (err) {
+      next(err);
     }
-
-    const existingRow = db
-      .prepare('SELECT pages_json, material_edit_json FROM file_workspaces WHERE file_id = ? AND user_id = ?')
-      .get(req.params.id, userId) as { pages_json: string; material_edit_json?: string } | undefined;
-
-    const now = new Date().toISOString();
-    const pagesJson =
-      pages !== undefined
-        ? encryptSensitiveData(JSON.stringify(Array.isArray(pages) ? pages : []), 'workspace-pages')
-        : existingRow?.pages_json || encryptSensitiveData('[]', 'workspace-pages');
-    const editJson =
-      materialEdit !== undefined
-        ? encryptSensitiveData(JSON.stringify(materialEdit || {}), 'workspace-edits')
-        : existingRow?.material_edit_json || encryptSensitiveData('{}', 'workspace-edits');
-
-    db.prepare(`
-      INSERT INTO file_workspaces (file_id, user_id, pages_json, material_edit_json, updated_at)
-      VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(file_id) DO UPDATE SET
-        pages_json = excluded.pages_json,
-        material_edit_json = excluded.material_edit_json,
-        updated_at = excluded.updated_at
-    `).run(req.params.id, userId, pagesJson, editJson, now);
-
-    res.json({ saved: true, updatedAt: now });
   });
 
   // --- SHOP & WARDROBE ---
-  app.get('/api/shop', attachUser, (req: AuthedRequest, res) => {
+  app.get('/api/shop', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const userId = req.userId!;
     const user = getUserProfile(userId);
     if (!user) return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
@@ -955,173 +1288,196 @@ async function startServer() {
     res.json({ user, items });
   });
 
-  app.post('/api/shop/buy', attachUser, (req: AuthedRequest, res) => {
-    const userId = req.userId!;
-    const { itemId } = req.body as { itemId?: string };
-    const item = db.prepare('SELECT * FROM shop_items WHERE id = ?').get(itemId) as
-      | { id: string; slug: string; name: string; category: string; price: number }
-      | undefined;
+  app.post('/api/shop/buy', requireAuthMiddleware, async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
 
-    if (!item) return res.status(404).json({ error: 'Item toko tidak ditemukan.' });
+      const parsed = parseWithSchema(ShopBuySchema, req.body);
+      const item = db.prepare('SELECT * FROM shop_items WHERE id = ?').get(parsed.itemId) as
+        | { id: string; slug: string; name: string; category: string; price: number }
+        | undefined;
 
-    const isUtility = item.category === 'Utility';
-    if (!isUtility) {
-      const alreadyOwned = db
-        .prepare('SELECT id FROM user_inventory WHERE user_id = ? AND shop_item_id = ?')
-        .get(userId, item.id);
-      if (alreadyOwned) {
-        return res.status(400).json({ error: 'Kamu sudah memiliki aksesoris ini.' });
+      if (!item) return res.status(404).json({ error: 'Item toko tidak ditemukan.' });
+
+      const beforeUser = getUserProfile(userId)!;
+      const completedQuests: any[] = [];
+
+      const outcome = db.transaction(() => {
+        const isUtility = item.category === 'Utility';
+        if (!isUtility) {
+          const alreadyOwned =
+            item.slug === 'frogy' ||
+            db
+              .prepare('SELECT id FROM user_inventory WHERE user_id = ? AND shop_item_id = ?')
+              .get(userId, item.id);
+          if (alreadyOwned) {
+            return { errorStatus: 400, errorMsg: 'Kamu sudah memiliki aksesoris ini.' };
+          }
+        }
+
+        const userRow = db
+          .prepare('SELECT coins, streak_freezes FROM users WHERE id = ?')
+          .get(userId) as { coins: number; streak_freezes?: number | null };
+        if (isUtility && (userRow.streak_freezes ?? 0) >= 5) {
+          return { errorStatus: 400, errorMsg: 'Stok Streak Freeze sudah penuh (maksimal 5).' };
+        }
+        if (userRow.coins < item.price) {
+          return {
+            errorStatus: 400,
+            errorMsg: `Koin belum cukup. Butuh ${item.price - userRow.coins} koin lagi.`,
+          };
+        }
+
+        if (isUtility) {
+          db.prepare(
+            'UPDATE users SET coins = coins - ?, streak_freezes = COALESCE(streak_freezes, 0) + 1 WHERE id = ?'
+          ).run(item.price, userId);
+          db.prepare(
+            'INSERT OR IGNORE INTO user_inventory (id, user_id, shop_item_id, purchased_at) VALUES (?, ?, ?, ?)'
+          ).run(createId('inv'), userId, item.id, new Date().toISOString());
+        } else {
+          const col =
+            item.category === 'Hat'
+              ? 'equipped_hat'
+              : item.category === 'Glasses'
+                ? 'equipped_glasses'
+                : item.category === 'Mascot'
+                  ? 'equipped_mascot'
+                  : 'equipped_background';
+          db.prepare(`UPDATE users SET coins = coins - ?, equipped_item = ?, ${col} = ? WHERE id = ?`).run(
+            item.price,
+            item.slug,
+            item.slug,
+            userId
+          );
+          db.prepare(
+            'INSERT INTO user_inventory (id, user_id, shop_item_id, purchased_at) VALUES (?, ?, ?, ?)'
+          ).run(createId('inv'), userId, item.id, new Date().toISOString());
+        }
+
+        recordTransaction(userId, 'shop_buy', 0, -item.price, `Membeli: ${item.name}`);
+        const qBonus = advanceDailyQuest(userId, 'customize_frogy', 1);
+        if (qBonus) {
+          completedQuests.push(qBonus);
+          recordTransaction(userId, 'quest_reward', qBonus.xpReward, qBonus.coinReward, 'Misi: customize_frogy');
+        }
+        return null;
+      })();
+
+      if (outcome) {
+        return res.status(outcome.errorStatus).json({ error: outcome.errorMsg });
       }
-    }
 
-    const userRow = db.prepare('SELECT coins, streak_freezes FROM users WHERE id = ?').get(userId) as {
-      coins: number;
-      streak_freezes?: number | null;
-    };
-    if (isUtility && (userRow.streak_freezes ?? 0) >= 5) {
-      return res.status(400).json({ error: 'Stok Streak Freeze sudah penuh (maksimal 5).' });
+      const user = getUserProfile(userId)!;
+      broadcastUpdate('shop_updated');
+      res.json({
+        purchased: item,
+        user,
+        reward:
+          completedQuests.length > 0
+            ? {
+                xpGained: user.xp - beforeUser.xp,
+                coinsGained: Math.max(0, user.coins - (beforeUser.coins - item.price)),
+                streakUpdated: false,
+                newStreak: user.streakCount,
+                leveledUp: user.level > beforeUser.level,
+                newLevel: user.level,
+                completedQuests,
+              }
+            : null,
+      });
+    } catch (err) {
+      next(err);
     }
-    if (userRow.coins < item.price) {
-      return res
-        .status(400)
-        .json({ error: `Koin belum cukup. Butuh ${item.price - userRow.coins} koin lagi.` });
-    }
+  });
 
-    const beforeUser = getUserProfile(userId)!;
-    const tx = db.transaction(() => {
-      if (isUtility) {
-        db.prepare(
-          'UPDATE users SET coins = coins - ?, streak_freezes = COALESCE(streak_freezes, 0) + 1 WHERE id = ?'
-        ).run(item.price, userId);
-        db.prepare(
-          'INSERT OR IGNORE INTO user_inventory (id, user_id, shop_item_id, purchased_at) VALUES (?, ?, ?, ?)'
-        ).run(createId('inv'), userId, item.id, new Date().toISOString());
-      } else {
+  app.post('/api/shop/equip', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const parsed = parseWithSchema(ShopEquipSchema, req.body);
+
+      if (parsed.unequipCategory) {
         const col =
-          item.category === 'Hat'
+          parsed.unequipCategory === 'Hat'
             ? 'equipped_hat'
-            : item.category === 'Glasses'
+            : parsed.unequipCategory === 'Glasses'
               ? 'equipped_glasses'
-              : item.category === 'Mascot'
+              : parsed.unequipCategory === 'Mascot'
                 ? 'equipped_mascot'
                 : 'equipped_background';
-        db.prepare(`UPDATE users SET coins = coins - ?, equipped_item = ?, ${col} = ? WHERE id = ?`).run(
-          item.price,
+        db.prepare(`UPDATE users SET ${col} = ? WHERE id = ?`).run(
+          parsed.unequipCategory === 'Mascot' ? 'frogy' : null,
+          userId
+        );
+        const user = getUserProfile(userId)!;
+        broadcastUpdate('shop_updated');
+        return res.json({ user });
+      }
+
+      const item = db.prepare('SELECT * FROM shop_items WHERE id = ?').get(parsed.itemId) as
+        | { id: string; slug: string; category: string }
+        | undefined;
+      if (!item) return res.status(404).json({ error: 'Item tidak ditemukan.' });
+
+      const owned =
+        item.slug === 'frogy' ||
+        db
+          .prepare('SELECT id FROM user_inventory WHERE user_id = ? AND shop_item_id = ?')
+          .get(userId, item.id);
+      if (!owned) {
+        return res.status(403).json({ error: 'Beli aksesoris ini terlebih dahulu sebelum dipasang.' });
+      }
+
+      const beforeUser = getUserProfile(userId)!;
+      const col =
+        item.category === 'Hat'
+          ? 'equipped_hat'
+          : item.category === 'Glasses'
+            ? 'equipped_glasses'
+            : item.category === 'Mascot'
+              ? 'equipped_mascot'
+              : 'equipped_background';
+
+      const completedQuests: any[] = [];
+      db.transaction(() => {
+        db.prepare(`UPDATE users SET equipped_item = ?, ${col} = ? WHERE id = ?`).run(
           item.slug,
           item.slug,
           userId
         );
-        db.prepare(
-          'INSERT INTO user_inventory (id, user_id, shop_item_id, purchased_at) VALUES (?, ?, ?, ?)'
-        ).run(createId('inv'), userId, item.id, new Date().toISOString());
-      }
-    });
-    tx();
+        const qBonus = advanceDailyQuest(userId, 'customize_frogy', 1);
+        if (qBonus) {
+          completedQuests.push(qBonus);
+          recordTransaction(userId, 'quest_reward', qBonus.xpReward, qBonus.coinReward, 'Misi: customize_frogy');
+        }
+      })();
 
-    const completedQuests = [];
-    const qBonus = advanceDailyQuest(userId, 'customize_frogy', 1);
-    if (qBonus) completedQuests.push(qBonus);
-
-    const user = getUserProfile(userId)!;
-    broadcastUpdate('shop_updated', { userId });
-    res.json({
-      purchased: item,
-      user,
-      reward:
-        completedQuests.length > 0
-          ? {
-              xpGained: user.xp - beforeUser.xp,
-              coinsGained: Math.max(0, user.coins - (beforeUser.coins - item.price)),
-              streakUpdated: false,
-              newStreak: user.streakCount,
-              leveledUp: user.level > beforeUser.level,
-              newLevel: user.level,
-              completedQuests,
-            }
-          : null,
-    });
-  });
-
-  app.post('/api/shop/equip', attachUser, (req: AuthedRequest, res) => {
-    const userId = req.userId!;
-    const { itemId, unequipCategory } = req.body as {
-      itemId?: string;
-      unequipCategory?: 'Hat' | 'Glasses' | 'Background' | 'Mascot';
-    };
-
-    if (unequipCategory) {
-      const col =
-        unequipCategory === 'Hat'
-          ? 'equipped_hat'
-          : unequipCategory === 'Glasses'
-            ? 'equipped_glasses'
-            : unequipCategory === 'Mascot'
-              ? 'equipped_mascot'
-              : 'equipped_background';
-      db.prepare(`UPDATE users SET ${col} = ? WHERE id = ?`).run(
-        unequipCategory === 'Mascot' ? 'frogy' : null,
-        userId
-      );
       const user = getUserProfile(userId)!;
-      broadcastUpdate('shop_updated', { userId });
-      return res.json({ user });
+      broadcastUpdate('shop_updated');
+      res.json({
+        user,
+        reward:
+          completedQuests.length > 0
+            ? {
+                xpGained: user.xp - beforeUser.xp,
+                coinsGained: user.coins - beforeUser.coins,
+                streakUpdated: false,
+                newStreak: user.streakCount,
+                leveledUp: user.level > beforeUser.level,
+                newLevel: user.level,
+                completedQuests,
+              }
+            : null,
+      });
+    } catch (err) {
+      next(err);
     }
-
-    const item = db.prepare('SELECT * FROM shop_items WHERE id = ?').get(itemId) as
-      | { id: string; slug: string; category: string }
-      | undefined;
-    if (!item) return res.status(404).json({ error: 'Item tidak ditemukan.' });
-
-    const owned =
-      item.slug === 'frogy' ||
-      db
-        .prepare('SELECT id FROM user_inventory WHERE user_id = ? AND shop_item_id = ?')
-        .get(userId, item.id);
-    if (!owned) {
-      return res.status(403).json({ error: 'Beli aksesoris ini terlebih dahulu sebelum dipasang.' });
-    }
-
-    const beforeUser = getUserProfile(userId)!;
-    const col =
-      item.category === 'Hat'
-        ? 'equipped_hat'
-        : item.category === 'Glasses'
-          ? 'equipped_glasses'
-          : item.category === 'Mascot'
-            ? 'equipped_mascot'
-            : 'equipped_background';
-
-    db.prepare(`UPDATE users SET equipped_item = ?, ${col} = ? WHERE id = ?`).run(
-      item.slug,
-      item.slug,
-      userId
-    );
-
-    const completedQuests = [];
-    const qBonus = advanceDailyQuest(userId, 'customize_frogy', 1);
-    if (qBonus) completedQuests.push(qBonus);
-
-    const user = getUserProfile(userId)!;
-    broadcastUpdate('shop_updated', { userId });
-    res.json({
-      user,
-      reward:
-        completedQuests.length > 0
-          ? {
-              xpGained: user.xp - beforeUser.xp,
-              coinsGained: user.coins - beforeUser.coins,
-              streakUpdated: false,
-              newStreak: user.streakCount,
-              leveledUp: user.level > beforeUser.level,
-              newLevel: user.level,
-              completedQuests,
-            }
-          : null,
-    });
   });
 
   // --- QUESTS / MISSIONS ---
-  app.get('/api/quests', attachUser, (req: AuthedRequest, res) => {
+  app.get('/api/quests', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const userId = req.userId!;
     ensureTodayQuests(userId);
     const today = getTodayDateStr();
@@ -1138,40 +1494,209 @@ async function startServer() {
     res.json({ quests, user: getUserProfile(userId) });
   });
 
-  app.post('/api/quests/trigger', attachUser, (req: AuthedRequest, res) => {
-    const userId = req.userId!;
-    const { questKey } = req.body as { questKey?: string };
-    if (!questKey || !['daily_checkin', 'focus_sprint'].includes(questKey)) {
-      return res.status(400).json({ error: 'Aksi misi tidak valid.' });
+  app.post('/api/quests/trigger', requireAuthMiddleware, async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
+
+      const parsed = parseWithSchema(QuestTriggerSchema, req.body);
+      const beforeUser = getUserProfile(userId)!;
+
+      let completed: any = null;
+      let streakResult = { streakUpdated: false, newStreak: beforeUser.streakCount, streakFreezeUsed: false };
+
+      db.transaction(() => {
+        completed = advanceDailyQuest(userId, parsed.questKey, 1);
+        if (!completed) return;
+        recordTransaction(userId, 'quest_reward', completed.xpReward, completed.coinReward, `Misi: ${parsed.questKey}`);
+        streakResult = touchUserStreak(userId);
+      })();
+
+      if (!completed) {
+        return res.status(400).json({ error: 'Misi ini sudah dituntaskan hari ini.' });
+      }
+
+      const afterUser = getUserProfile(userId)!;
+      broadcastUpdate('quests_updated');
+      res.json({
+        user: afterUser,
+        reward: {
+          xpGained: afterUser.xp - beforeUser.xp,
+          coinsGained: afterUser.coins - beforeUser.coins,
+          streakUpdated: streakResult.streakUpdated,
+          newStreak: streakResult.newStreak,
+          streakFreezeUsed: streakResult.streakFreezeUsed,
+          leveledUp: afterUser.level > beforeUser.level,
+          newLevel: afterUser.level,
+          completedQuests: [completed],
+        },
+      });
+    } catch (err) {
+      next(err);
     }
-
-    const beforeUser = getUserProfile(userId)!;
-    const completed = advanceDailyQuest(userId, questKey, 1);
-    if (!completed) {
-      return res.status(400).json({ error: 'Misi ini sudah dituntaskan hari ini.' });
-    }
-
-    const streakResult = touchUserStreak(userId);
-    const afterUser = getUserProfile(userId)!;
-    broadcastUpdate('quests_updated', { userId });
-
-    res.json({
-      user: afterUser,
-      reward: {
-        xpGained: afterUser.xp - beforeUser.xp,
-        coinsGained: afterUser.coins - beforeUser.coins,
-        streakUpdated: streakResult.streakUpdated,
-        newStreak: streakResult.newStreak,
-        streakFreezeUsed: streakResult.streakFreezeUsed,
-        leveledUp: afterUser.level > beforeUser.level,
-        newLevel: afterUser.level,
-        completedQuests: [completed],
-      },
-    });
   });
 
-  // --- LEADERBOARD ---
-  app.get('/api/leaderboard', attachUser, (req: AuthedRequest, res) => {
+  app.post('/api/quests/:id/claim', requireAuthMiddleware, async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
+
+      const row = db
+        .prepare('SELECT id, quest_key, target_count, is_completed FROM daily_quests WHERE id = ? AND user_id = ?')
+        .get(req.params.id, userId) as
+        | { id: string; quest_key: string; target_count: number; is_completed: number }
+        | undefined;
+      if (!row) return res.status(404).json({ error: 'Misi tidak ditemukan.' });
+      if (row.is_completed === 1) {
+        return res.json({ user: getUserProfile(userId), reward: null });
+      }
+
+      const beforeUser = getUserProfile(userId)!;
+      let completed: any = null;
+      let streakResult = { streakUpdated: false, newStreak: beforeUser.streakCount, streakFreezeUsed: false };
+
+      db.transaction(() => {
+        completed = advanceDailyQuest(userId, row.quest_key, row.target_count);
+        if (completed) {
+          recordTransaction(userId, 'quest_reward', completed.xpReward, completed.coinReward, `Misi: ${row.quest_key}`);
+          streakResult = touchUserStreak(userId);
+        }
+      })();
+
+      const afterUser = getUserProfile(userId)!;
+      res.json({
+        user: afterUser,
+        reward: completed
+          ? {
+              xpGained: afterUser.xp - beforeUser.xp,
+              coinsGained: afterUser.coins - beforeUser.coins,
+              streakUpdated: streakResult.streakUpdated,
+              newStreak: streakResult.newStreak,
+              streakFreezeUsed: streakResult.streakFreezeUsed,
+              leveledUp: afterUser.level > beforeUser.level,
+              newLevel: afterUser.level,
+              completedQuests: [completed],
+            }
+          : null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- FOCUS SESSIONS ---
+  app.post('/api/focus/start', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const parsed = parseWithSchema(FocusStartSchema, req.body);
+      const id = createId('focus');
+      const startedAt = new Date().toISOString();
+      db.prepare(
+        `INSERT INTO focus_sessions (id, user_id, duration_minutes, subject_name, started_at, reward_claimed)
+         VALUES (?, ?, ?, ?, ?, 0)`
+      ).run(id, userId, parsed.durationMinutes, parsed.subjectName || 'Umum', startedAt);
+      res.status(201).json({ sessionId: id, startedAt });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/focus/complete', requireAuthMiddleware, async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
+
+      const parsed = parseWithSchema(FocusCompleteSchema, req.body);
+      const session = db
+        .prepare('SELECT * FROM focus_sessions WHERE id = ? AND user_id = ?')
+        .get(parsed.sessionId, userId) as
+        | {
+            id: string;
+            duration_minutes: number;
+            subject_name: string;
+            started_at: string;
+            reward_claimed: number;
+          }
+        | undefined;
+      if (!session) return res.status(404).json({ error: 'Sesi fokus tidak ditemukan.' });
+      if (session.reward_claimed === 1) {
+        return res.json({ user: getUserProfile(userId), reward: null });
+      }
+
+      const elapsedMs = Date.now() - new Date(session.started_at).getTime();
+      const requiredMs = session.duration_minutes * 60_000 - FOCUS_SESSION_TOLERANCE_MS;
+      if (elapsedMs < requiredMs) {
+        return res.status(400).json({
+          error: 'Sesi fokus belum mencapai durasi minimal yang dipilih.',
+        });
+      }
+
+      const today = getTodayDateStr();
+      const countRow = db
+        .prepare(
+          `SELECT COUNT(*) as cnt FROM transactions WHERE user_id = ? AND type = 'focus_complete' AND created_at LIKE ?`
+        )
+        .get(userId, `${today}%`) as { cnt: number };
+      if ((countRow?.cnt || 0) >= MAX_DAILY_FOCUS_REWARDS) {
+        return res.status(429).json({
+          error: 'Batas hadiah sesi fokus harian tercapai. Istirahat dulu ya!',
+        });
+      }
+
+      const grant = computeServerFocusReward(session.duration_minutes);
+      const beforeUser = getUserProfile(userId)!;
+      const completedQuests: any[] = [];
+      let streakResult = { streakUpdated: false, newStreak: beforeUser.streakCount, streakFreezeUsed: false };
+
+      db.transaction(() => {
+        db.prepare('UPDATE focus_sessions SET completed_at = ?, reward_claimed = 1 WHERE id = ?').run(
+          new Date().toISOString(),
+          session.id
+        );
+        db.prepare('UPDATE users SET xp = xp + ?, coins = coins + ? WHERE id = ?').run(
+          grant.xp,
+          grant.coins,
+          userId
+        );
+        recordTransaction(
+          userId,
+          'focus_complete',
+          grant.xp,
+          grant.coins,
+          `Sesi fokus ${session.duration_minutes}m (${session.subject_name})`
+        );
+        streakResult = touchUserStreak(userId);
+        const q = advanceDailyQuest(userId, 'focus_sprint', 1);
+        if (q) {
+          completedQuests.push(q);
+          recordTransaction(userId, 'quest_reward', q.xpReward, q.coinReward, 'Misi: focus_sprint');
+        }
+      })();
+
+      const afterUser = getUserProfile(userId)!;
+      res.json({
+        user: afterUser,
+        reward: {
+          xpGained: afterUser.xp - beforeUser.xp,
+          coinsGained: afterUser.coins - beforeUser.coins,
+          streakUpdated: streakResult.streakUpdated,
+          newStreak: streakResult.newStreak,
+          streakFreezeUsed: streakResult.streakFreezeUsed,
+          leveledUp: afterUser.level > beforeUser.level,
+          newLevel: afterUser.level,
+          completedQuests,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- LEADERBOARD (public display fields only; zero emails or peer internal UIDs) ---
+  app.get('/api/leaderboard', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const currentUserId = req.userId!;
     const rows = db
       .prepare(
@@ -1186,7 +1711,7 @@ async function startServer() {
 
     const entries = rows.map((row, index) => ({
       rank: index + 1,
-      id: row.id,
+      id: row.id === currentUserId ? row.id : `scholar_${index + 1}`,
       name: row.name,
       xp: row.xp,
       level: calculateLevel(row.xp).level,
@@ -1203,203 +1728,210 @@ async function startServer() {
   });
 
   // --- FROGY STUDY BUDDY (GEMINI AI CHAT & ENCOURAGEMENTS) ---
-  app.post('/api/frogy/chat', attachUser, async (req: AuthedRequest, res) => {
+  app.post('/api/frogy/chat', requireAuthMiddleware, async (req: AuthedRequest, res: Response, next: NextFunction) => {
     try {
-      const { message, history, model, context } = req.body as {
-        message?: string;
-        history?: FrogyChatTurn[];
-        model?: string;
-        context?: FrogyContextPayload;
-      };
+      const userId = req.userId!;
+      const okHour = await enforceRateLimit('ai', userId, res);
+      if (!okHour) {
+        logSecurityEvent('rate_limited', { requestId: req.requestId, uid: userId, route: '/api/frogy/chat' });
+        return;
+      }
+      const okDay = await enforceRateLimit('aiDaily', userId, res);
+      if (!okDay) {
+        logSecurityEvent('rate_limited', { requestId: req.requestId, uid: userId, route: '/api/frogy/chat:daily' });
+        return;
+      }
 
-      const profile = req.userId ? getUserProfile(req.userId) : null;
+      const parsed = parseWithSchema(FrogyChatSchema, req.body);
+      const profile = getUserProfile(userId);
       const mergedContext: FrogyContextPayload = {
-        userName: context?.userName || profile?.name,
+        userName: parsed.context?.userName || profile?.name,
         streakCount:
-          typeof context?.streakCount === 'number'
-            ? context.streakCount
+          typeof parsed.context?.streakCount === 'number'
+            ? parsed.context.streakCount
             : profile?.streakCount,
-        fileTitle: context?.fileTitle,
-        fileType: context?.fileType,
-        materialExcerpt: context?.materialExcerpt,
-        notesExcerpt: context?.notesExcerpt,
-        materialImage: context?.materialImage,
-        isCompleted: context?.isCompleted,
-        activityHint: context?.activityHint,
-        preferredLanguage: context?.preferredLanguage,
+        fileTitle: parsed.context?.fileTitle,
+        fileType: parsed.context?.fileType,
+        materialExcerpt: parsed.context?.materialExcerpt,
+        notesExcerpt: parsed.context?.notesExcerpt,
+        materialImage: parsed.context?.materialImage,
+        isCompleted: parsed.context?.isCompleted,
+        activityHint: parsed.context?.activityHint,
+        preferredLanguage: parsed.context?.preferredLanguage,
       };
 
       const result = await runFrogyChat({
-        message: message || '',
-        history,
-        model,
+        message: parsed.message,
+        history: parsed.history as FrogyChatTurn[] | undefined,
+        model: parsed.model,
         context: mergedContext,
       });
 
-      res.json(result);
-    } catch (error: any) {
-      const status =
-        typeof error?.statusCode === 'number'
-          ? error.statusCode
-          : typeof error?.status === 'number'
-            ? error.status
-            : 500;
-      res.status(status).json({
-        error: error?.message || 'Gagal menghubungi Frogy AI. Coba lagi sebentar lagi.',
+      logSecurityEvent('ai_usage', {
+        requestId: req.requestId,
+        uid: userId,
+        endpoint: 'frogy/chat',
+        model: parsed.model || 'default',
+        inputChars: parsed.message.length,
+        excerptChars: parsed.context?.materialExcerpt?.length || 0,
       });
+
+      res.json(result);
+    } catch (error) {
+      next(error);
     }
   });
 
-  app.post('/api/frogy/tip', attachUser, async (req: AuthedRequest, res) => {
+  app.post('/api/frogy/tip', requireAuthMiddleware, async (req: AuthedRequest, res: Response, next: NextFunction) => {
     try {
-      const { kind, context } = req.body as {
-        kind?: 'tip' | 'encouragement';
-        context?: FrogyContextPayload;
-      };
+      const userId = req.userId!;
+      const okHour = await enforceRateLimit('ai', userId, res);
+      if (!okHour) return;
+      const okDay = await enforceRateLimit('aiDaily', userId, res);
+      if (!okDay) return;
 
-      const profile = req.userId ? getUserProfile(req.userId) : null;
+      const parsed = parseWithSchema(FrogyTipSchema, req.body);
+      const profile = getUserProfile(userId);
       const mergedContext: FrogyContextPayload = {
-        userName: context?.userName || profile?.name,
+        userName: parsed.context?.userName || profile?.name,
         streakCount:
-          typeof context?.streakCount === 'number'
-            ? context.streakCount
+          typeof parsed.context?.streakCount === 'number'
+            ? parsed.context.streakCount
             : profile?.streakCount,
-        fileTitle: context?.fileTitle,
-        fileType: context?.fileType,
-        materialExcerpt: context?.materialExcerpt,
-        notesExcerpt: context?.notesExcerpt,
-        materialImage: context?.materialImage,
-        isCompleted: context?.isCompleted,
-        activityHint: context?.activityHint,
-        preferredLanguage: context?.preferredLanguage,
+        fileTitle: parsed.context?.fileTitle,
+        fileType: parsed.context?.fileType,
+        materialExcerpt: parsed.context?.materialExcerpt,
+        notesExcerpt: parsed.context?.notesExcerpt,
+        materialImage: parsed.context?.materialImage,
+        isCompleted: parsed.context?.isCompleted,
+        activityHint: parsed.context?.activityHint,
+        preferredLanguage: parsed.context?.preferredLanguage,
       };
 
       const result = await generateFrogyTip({
-        kind,
+        kind: parsed.kind,
         context: mergedContext,
       });
 
-      res.json(result);
-    } catch (error: any) {
-      const status =
-        typeof error?.statusCode === 'number'
-          ? error.statusCode
-          : typeof error?.status === 'number'
-            ? error.status
-            : 500;
-      res.status(status).json({
-        error: error?.message || 'Gagal memuat tips Frogy dari Gemini.',
+      logSecurityEvent('ai_usage', {
+        requestId: req.requestId,
+        uid: userId,
+        endpoint: 'frogy/tip',
       });
+
+      res.json(result);
+    } catch (error) {
+      next(error);
     }
   });
 
   // --- STUDY ARENA (FLASHCARDS, DYNAMIC RANDOM QUIZ, BOSS BATTLE RPG) ---
-  app.post('/api/arena/generate', attachUser, async (req: AuthedRequest, res) => {
+  app.post('/api/arena/generate', requireAuthMiddleware, async (req: AuthedRequest, res: Response, next: NextFunction) => {
     try {
-      const {
-        mode,
-        quizFormat,
-        questionCount,
-        variationSeed,
-        avoidQuestions,
-        preferredLanguage,
-        topic,
-        fileTitle,
-        materialExcerpt,
-        notesExcerpt,
-        materialImage,
-      } = req.body as {
-        mode?: ArenaGenerateMode;
-        quizFormat?: ArenaQuizFormat;
-        questionCount?: number;
-        variationSeed?: string;
-        avoidQuestions?: string[];
-        preferredLanguage?: 'id' | 'en';
-        topic?: string;
-        fileTitle?: string;
-        materialExcerpt?: string;
-        notesExcerpt?: string;
-        materialImage?: { base64: string; mimeType: string } | null;
-      };
+      const userId = req.userId!;
+      const okHour = await enforceRateLimit('ai', userId, res);
+      if (!okHour) return;
+      const okDay = await enforceRateLimit('aiDaily', userId, res);
+      if (!okDay) return;
 
-      const safeMode: ArenaGenerateMode =
-        mode === 'flashcards' || mode === 'boss' ? mode : 'quiz';
-
+      const parsed = parseWithSchema(ArenaGenerateSchema, req.body);
       const result = await generateArenaContent({
-        mode: safeMode,
-        quizFormat,
-        questionCount,
-        variationSeed,
-        avoidQuestions,
-        preferredLanguage,
-        topic,
-        fileTitle,
-        materialExcerpt,
-        notesExcerpt,
-        materialImage,
+        mode: parsed.mode as ArenaGenerateMode,
+        quizFormat: parsed.quizFormat as ArenaQuizFormat | undefined,
+        questionCount: parsed.questionCount,
+        variationSeed: parsed.variationSeed,
+        avoidQuestions: parsed.avoidQuestions,
+        preferredLanguage: parsed.preferredLanguage,
+        topic: parsed.topic,
+        fileTitle: parsed.fileTitle,
+        materialExcerpt: parsed.materialExcerpt,
+        notesExcerpt: parsed.notesExcerpt,
+        materialImage: parsed.materialImage,
+      });
+
+      logSecurityEvent('ai_usage', {
+        requestId: req.requestId,
+        uid: userId,
+        endpoint: 'arena/generate',
+        mode: parsed.mode,
       });
 
       res.json(result);
-    } catch (error: any) {
-      const status =
-        typeof error?.statusCode === 'number'
-          ? error.statusCode
-          : typeof error?.status === 'number'
-            ? error.status
-            : 500;
-      res.status(status).json({
-        error: error?.message || 'Gagal membuat soal Arena dengan Gemini AI.',
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/arena/reward', requireAuthMiddleware, async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.userId!;
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
+
+      const parsed = parseWithSchema(ArenaRewardSchema, req.body);
+      const grant = computeServerArenaReward(parsed);
+
+      const beforeUser = getUserProfile(userId);
+      if (!beforeUser) {
+        return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+      }
+
+      const today = getTodayDateStr();
+      const sums = db
+        .prepare(
+          `SELECT COALESCE(SUM(xp_delta), 0) as usedXp, COALESCE(SUM(coins_delta), 0) as usedCoins
+           FROM transactions WHERE user_id = ? AND type = 'arena_reward' AND created_at LIKE ?`
+        )
+        .get(userId, `${today}%`) as { usedXp: number; usedCoins: number };
+
+      const xpDelta = Math.max(0, Math.min(grant.xp, MAX_DAILY_ARENA_XP - (sums?.usedXp || 0)));
+      const coinsDelta = Math.max(0, Math.min(grant.coins, MAX_DAILY_ARENA_COINS - (sums?.usedCoins || 0)));
+
+      let streakResult = { streakUpdated: false, newStreak: beforeUser.streakCount, streakFreezeUsed: false };
+      db.transaction(() => {
+        db.prepare('UPDATE users SET xp = xp + ?, coins = coins + ? WHERE id = ?').run(
+          xpDelta,
+          coinsDelta,
+          userId
+        );
+        recordTransaction(
+          userId,
+          'arena_reward',
+          xpDelta,
+          coinsDelta,
+          `Arena ${parsed.mode} (${parsed.correctCount}/${parsed.totalItems})`
+        );
+        streakResult = touchUserStreak(userId);
+      })();
+
+      const afterUser = getUserProfile(userId)!;
+      broadcastUpdate('arena_reward');
+
+      res.json({
+        user: afterUser,
+        reward: {
+          xpGained: afterUser.xp - beforeUser.xp,
+          coinsGained: afterUser.coins - beforeUser.coins,
+          streakUpdated: streakResult.streakUpdated,
+          newStreak: streakResult.newStreak,
+          streakFreezeUsed: streakResult.streakFreezeUsed,
+          leveledUp: afterUser.level > beforeUser.level,
+          newLevel: afterUser.level,
+          completedQuests: [],
+        },
       });
+    } catch (err) {
+      next(err);
     }
   });
 
-  app.post('/api/arena/reward', attachUser, (req: AuthedRequest, res) => {
-    const userId = req.userId!;
-    const { xpGained, coinsGained } = req.body as {
-      xpGained?: number;
-      coinsGained?: number;
-    };
-
-    const safeXp = Math.max(0, Math.min(250, Math.round(Number(xpGained) || 0)));
-    const safeCoins = Math.max(0, Math.min(150, Math.round(Number(coinsGained) || 0)));
-
-    const beforeUser = getUserProfile(userId);
-    if (!beforeUser) {
-      return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
-    }
-
-    db.prepare('UPDATE users SET xp = xp + ?, coins = coins + ? WHERE id = ?').run(
-      safeXp,
-      safeCoins,
-      userId
-    );
-
-    const streakResult = touchUserStreak(userId);
-    const afterUser = getUserProfile(userId)!;
-    broadcastUpdate('arena_reward', { userId });
-
-    res.json({
-      user: afterUser,
-      reward: {
-        xpGained: afterUser.xp - beforeUser.xp,
-        coinsGained: afterUser.coins - beforeUser.coins,
-        streakUpdated: streakResult.streakUpdated,
-        newStreak: streakResult.newStreak,
-        streakFreezeUsed: streakResult.streakFreezeUsed,
-        leveledUp: afterUser.level > beforeUser.level,
-        newLevel: afterUser.level,
-        completedQuests: [],
-      },
-    });
-  });
-
-  // --- FOCUSTOWN LOBBY PRESENCE (Local Server-Authoritative State) ---
+  // --- FOCUSTOWN LOBBY PRESENCE ---
   const localTownPresence = new Map<
     string,
-    { id: string; cheerCount: number; updatedAt: string; [key: string]: any }
+    { id: string; cheerCount: number; updatedAt: string; [key: string]: unknown }
   >();
 
-  app.get('/api/lobby/presence', attachUser, (req: AuthedRequest, res) => {
+  app.get('/api/lobby/presence', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const entries = Array.from(localTownPresence.values())
       .map((entry) => ({
         ...entry,
@@ -1413,59 +1945,51 @@ async function startServer() {
     res.json({ entries });
   });
 
-  app.post('/api/lobby/presence', attachUser, (req: AuthedRequest, res) => {
-    const uid = req.userId || DEFAULT_USER_ID;
-    const profile = getUserProfile(uid);
-    if (!profile) {
-      return res.status(404).json({ error: 'Profil pengguna tidak ditemukan.' });
-    }
-    const existing = localTownPresence.get(uid);
-    const {
-      zoneId = 'library',
-      seatIndex = 0,
-      statusText = '',
-      activeFileId = null,
-      activeFileTitle = null,
-      focusMinutes = 25,
-      focusEndsAt = null,
-      isFocusing = false,
-      mood = 'happy',
-    } = req.body || {};
+  app.post('/api/lobby/presence', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const uid = req.userId!;
+      const profile = getUserProfile(uid);
+      if (!profile) {
+        return res.status(404).json({ error: 'Profil pengguna tidak ditemukan.' });
+      }
+      const parsed = parseWithSchema(LobbyPresenceSchema, req.body);
+      const existing = localTownPresence.get(uid);
 
-    const entry = {
-      id: uid,
-      name: profile.name,
-      zoneId,
-      seatIndex: Math.max(0, Math.min(20, Number(seatIndex) || 0)),
-      statusText: String(statusText || '').slice(0, 140),
-      activeFileId: activeFileId ? String(activeFileId).slice(0, 128) : null,
-      activeFileTitle: activeFileTitle ? String(activeFileTitle).slice(0, 160) : null,
-      focusMinutes: Math.max(1, Math.min(180, Number(focusMinutes) || 25)),
-      focusEndsAt: focusEndsAt ? String(focusEndsAt).slice(0, 40) : null,
-      isFocusing: Boolean(isFocusing),
-      mood,
-      equippedHat: profile.equippedHat ?? null,
-      equippedGlasses: profile.equippedGlasses ?? null,
-      equippedBackground: profile.equippedBackground ?? null,
-      equippedMascot: profile.equippedMascot ?? 'frogy',
-      cheerCount: existing?.cheerCount ?? 0,
-      updatedAt: new Date().toISOString(),
-    };
-    localTownPresence.set(uid, entry);
-    broadcastUpdate('lobby_presence');
-    res.json({ entry: { ...entry, isCurrentUser: true } });
+      const entry = {
+        id: uid,
+        name: profile.name,
+        zoneId: parsed.zoneId || 'library',
+        seatIndex: parsed.seatIndex ?? 0,
+        statusText: parsed.statusText || '',
+        activeFileId: parsed.activeFileId ?? null,
+        activeFileTitle: parsed.activeFileTitle ?? null,
+        focusMinutes: parsed.focusMinutes ?? 25,
+        focusEndsAt: parsed.focusEndsAt ?? null,
+        isFocusing: Boolean(parsed.isFocusing),
+        mood: parsed.mood || 'happy',
+        equippedHat: profile.equippedHat ?? null,
+        equippedGlasses: profile.equippedGlasses ?? null,
+        equippedBackground: profile.equippedBackground ?? null,
+        equippedMascot: profile.equippedMascot ?? 'frogy',
+        cheerCount: existing?.cheerCount ?? 0,
+        updatedAt: new Date().toISOString(),
+      };
+      localTownPresence.set(uid, entry);
+      broadcastUpdate('lobby_presence');
+      res.json({ entry: { ...entry, isCurrentUser: true } });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  app.delete('/api/lobby/presence', attachUser, (req: AuthedRequest, res) => {
-    const uid = req.userId || DEFAULT_USER_ID;
-    localTownPresence.delete(uid);
+  app.delete('/api/lobby/presence', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
+    localTownPresence.delete(req.userId!);
     broadcastUpdate('lobby_presence');
     res.json({ ok: true });
   });
 
-  app.post('/api/lobby/presence/:targetId/cheer', attachUser, (req: AuthedRequest, res) => {
-    const targetId = req.params.targetId;
-    const existing = localTownPresence.get(targetId);
+  app.post('/api/lobby/presence/:targetId/cheer', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
+    const existing = localTownPresence.get(req.params.targetId);
     if (!existing) {
       return res.status(404).json({ error: 'Pelajar tidak lagi di FocusTown.' });
     }
@@ -1474,14 +1998,19 @@ async function startServer() {
       cheerCount: (existing.cheerCount || 0) + 1,
       updatedAt: new Date().toISOString(),
     };
-    localTownPresence.set(targetId, updated);
+    localTownPresence.set(req.params.targetId, updated);
     broadcastUpdate('lobby_presence');
     res.json({ entry: updated });
   });
 
   // --- UNIVERSAL MOODLE LMS INTEGRATION ---
-  app.post('/api/lms/discover', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.post('/api/lms/discover', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
+      const ok = await enforceRateLimit('lmsConnect', req.userId!, res);
+      if (!ok) {
+        logSecurityEvent('rate_limited', { requestId: req.requestId, uid: req.userId, route: '/api/lms/discover' });
+        return;
+      }
       const { baseUrl } = req.body as { baseUrl?: string };
       if (!baseUrl?.trim()) {
         return res.status(400).json({ error: 'URL LMS kampus wajib diisi.' });
@@ -1496,14 +2025,18 @@ async function startServer() {
     }
   });
 
-  app.post('/api/lms/connect/standard', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.post('/api/lms/connect/standard', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
-      const { baseUrl, universityName, username, password, rememberCredentials } = req.body as {
+      const ok = await enforceRateLimit('lmsConnect', req.userId!, res);
+      if (!ok) {
+        logSecurityEvent('rate_limited', { requestId: req.requestId, uid: req.userId, route: '/api/lms/connect/standard' });
+        return;
+      }
+      const { baseUrl, universityName, username, password } = req.body as {
         baseUrl?: string;
         universityName?: string;
         username?: string;
         password?: string;
-        rememberCredentials?: boolean;
       };
 
       if (!baseUrl?.trim() || !username?.trim() || !password) {
@@ -1512,6 +2045,7 @@ async function startServer() {
         });
       }
 
+      // Exchange credentials in memory and discard password immediately
       const token = await fetchStandardMoodleToken(baseUrl, username, password);
       const state = await saveAndSyncLmsConnection({
         userId: req.userId!,
@@ -1519,10 +2053,6 @@ async function startServer() {
         universityName,
         authType: 'standard',
         token,
-        autoCreds:
-          rememberCredentials !== false
-            ? { username: username.trim(), password }
-            : undefined,
       });
 
       res.json(state);
@@ -1534,8 +2064,13 @@ async function startServer() {
     }
   });
 
-  app.post('/api/lms/connect/token', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.post('/api/lms/connect/token', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
+      const ok = await enforceRateLimit('lmsConnect', req.userId!, res);
+      if (!ok) {
+        logSecurityEvent('rate_limited', { requestId: req.requestId, uid: req.userId, route: '/api/lms/connect/token' });
+        return;
+      }
       const { baseUrl, universityName, token } = req.body as {
         baseUrl?: string;
         universityName?: string;
@@ -1565,46 +2100,16 @@ async function startServer() {
     }
   });
 
-  app.post('/api/lms/restore', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.get('/api/lms/status', requireAuthMiddleware, (_req: AuthedRequest, res: Response, next: NextFunction) => {
     try {
-      const headerSess = typeof req.headers['x-lms-session'] === 'string' ? req.headers['x-lms-session'] : '';
-      const bodySess = typeof req.body?.sessionToken === 'string' ? req.body.sessionToken : '';
-      const sessionToken = bodySess.trim() || headerSess.trim();
-      if (!sessionToken) {
-        return res.status(401).json({ error: 'Token sesi LMS tidak ditemukan.', expired: true });
-      }
-      const state = await restoreLmsConnectionFromToken(req.userId!, sessionToken);
+      const state = getLmsStateForUser(_req.userId!);
       res.json(state);
-    } catch (err: any) {
-      if (err instanceof MoodleTokenExpiredError) {
-        return res.status(401).json({ error: err.message, expired: true });
-      }
-      const status = err instanceof MoodleApiError ? err.statusCode : 400;
-      res.status(status).json({ error: err?.message || 'Gagal memulihkan sesi LMS.' });
+    } catch (err) {
+      next(err);
     }
   });
 
-  app.get('/api/lms/status', attachLmsUser, async (req: AuthedRequest, res) => {
-    try {
-      let state = getLmsStateForUser(req.userId!);
-      const headerSess =
-        typeof req.headers['x-lms-session'] === 'string' ? req.headers['x-lms-session'].trim() : '';
-      if (!state.connected && headerSess) {
-        try {
-          state = await restoreLmsConnectionFromToken(req.userId!, headerSess);
-        } catch {
-          // Return unconnected state if restore token is unusable
-        }
-      }
-      res.json(state);
-    } catch (err: any) {
-      res.status(500).json({
-        error: err?.message || 'Gagal memuat status integrasi LMS.',
-      });
-    }
-  });
-
-  app.post('/api/lms/sync', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.post('/api/lms/sync', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
       const state = await syncLmsForUser(req.userId!);
       res.json(state);
@@ -1624,7 +2129,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/lms/assignments/:id', attachLmsUser, (req: AuthedRequest, res) => {
+  app.patch('/api/lms/assignments/:id', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     try {
       const { isCompleted } = req.body as { isCompleted?: boolean };
       const updated = toggleLmsAssignmentCompletion(
@@ -1640,7 +2145,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/lms/courses/:id/visibility', attachLmsUser, (req: AuthedRequest, res) => {
+  app.patch('/api/lms/courses/:id/visibility', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     try {
       const { isHidden } = req.body as { isHidden?: boolean };
       const updated = toggleLmsCourseVisibility(req.userId!, req.params.id, Boolean(isHidden));
@@ -1652,16 +2157,13 @@ async function startServer() {
     }
   });
 
-  app.get('/api/lms/courses/:courseId/contents', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.get('/api/lms/courses/:courseId/contents', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
       const sections = await getLmsCourseContentsForUser(req.userId!, req.params.courseId);
       res.json({ sections });
     } catch (err: any) {
       if (err instanceof MoodleTokenExpiredError) {
-        return res.status(401).json({
-          error: err.message,
-          expired: true,
-        });
+        return res.status(401).json({ error: err.message, expired: true });
       }
       const status = err instanceof MoodleApiError ? err.statusCode : 400;
       res.status(status).json({
@@ -1670,21 +2172,31 @@ async function startServer() {
     }
   });
 
-  app.get('/api/lms/file', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.get('/api/lms/file', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
       const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
       if (!rawUrl) {
         return res.status(400).json({ error: 'Parameter url berkas wajib diisi.' });
       }
 
-      const { authenticatedUrl, filenameHint } = resolveAuthorizedLmsFileUrl(
+      const { authenticatedUrl, filenameHint } = await resolveAuthorizedLmsFileUrl(
         req.userId!,
         rawUrl
       );
+      await assertSafeMoodleUrl(authenticatedUrl);
 
-      const upstream = await fetch(authenticatedUrl, {
-        headers: { 'User-Agent': 'FrogyStudy-LMS/1.0' },
-      });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10_000);
+      let upstream: globalThis.Response;
+      try {
+        upstream = await fetch(authenticatedUrl, {
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: { 'User-Agent': 'FrogyStudy-LMS/1.0' },
+        });
+      } finally {
+        clearTimeout(timer);
+      }
 
       if (!upstream.ok) {
         return res.status(upstream.status).json({
@@ -1692,35 +2204,42 @@ async function startServer() {
         });
       }
 
-      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
-      const contentLength = upstream.headers.get('content-length');
-      const isDownload = req.query.download === '1';
-
-      res.setHeader('Content-Type', contentType);
-      if (contentLength) {
-        res.setHeader('Content-Length', contentLength);
+      const contentLength = Number(upstream.headers.get('content-length') || '0');
+      if (Number.isFinite(contentLength) && contentLength > MAX_LMS_PROXY_BYTES) {
+        return res.status(413).json({ error: 'Ukuran berkas LMS melebihi batas maksimal 20 MB.' });
       }
+
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.length > MAX_LMS_PROXY_BYTES) {
+        return res.status(413).json({ error: 'Ukuran berkas LMS melebihi batas maksimal 20 MB.' });
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      const safeInlineMime =
+        contentType.startsWith('application/pdf') ||
+        contentType.startsWith('image/png') ||
+        contentType.startsWith('image/jpeg') ||
+        contentType.startsWith('image/webp');
+      const isDownload = req.query.download === '1' || !safeInlineMime;
+
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(buf.length));
       res.setHeader(
         'Content-Disposition',
         `${isDownload ? 'attachment' : 'inline'}; filename="${filenameHint.replace(/"/g, '')}"`
       );
-      res.setHeader('Cache-Control', 'private, max-age=300');
-
-      if (upstream.body) {
-        const nodeStream = Readable.fromWeb(upstream.body as any);
-        nodeStream.pipe(res);
-      } else {
-        const buf = Buffer.from(await upstream.arrayBuffer());
-        res.send(buf);
-      }
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.status(200).send(buf);
     } catch (err: any) {
+      logSecurityEvent('ssrf_blocked', { requestId: req.requestId, uid: req.userId, route: '/api/lms/file' });
       res.status(400).json({
         error: err?.message || 'Gagal mengakses berkas LMS secara aman.',
       });
     }
   });
 
-  app.get('/api/lms/assignments/:assignId/submission', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.get('/api/lms/assignments/:assignId/submission', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
       const assignId = Number(String(req.params.assignId).replace(/^sassign_/, '').trim());
       if (!Number.isFinite(assignId) || assignId <= 0) {
@@ -1737,7 +2256,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/lms/assignments/:assignId/submit', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.post('/api/lms/assignments/:assignId/submit', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
       const assignId = Number(String(req.params.assignId).replace(/^sassign_/, '').trim());
       if (!Number.isFinite(assignId) || assignId <= 0) {
@@ -1754,6 +2273,9 @@ async function startServer() {
       if (typeof fileBase64 === 'string' && fileBase64.trim() && fileName?.trim()) {
         const cleanB64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
         fileBuffer = Buffer.from(cleanB64, 'base64');
+        if (fileBuffer.length > MAX_UPLOAD_BYTES) {
+          return res.status(413).json({ error: 'Lampiran melebihi batas maksimal 20 MB.' });
+        }
       }
       const result = await submitLmsAssignmentForUser(req.userId!, {
         moodleAssignId: assignId,
@@ -1776,7 +2298,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/lms/attendance', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.get('/api/lms/attendance', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
       const data = await getLmsAttendanceForUser(req.userId!);
       res.json(data);
@@ -1789,7 +2311,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/lms/attendance/submit', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.post('/api/lms/attendance/submit', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
       const { sessionId, statusId, password } = req.body as {
         sessionId?: number;
@@ -1817,7 +2339,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/lms/attendance/auto-checkin', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.post('/api/lms/attendance/auto-checkin', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
       const { preferredAcronyms, qrOrPassword, passwordMap, coursePasswordMap, courseIds } =
         req.body as {
@@ -1846,7 +2368,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/lms/academic-overview', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.get('/api/lms/academic-overview', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
       const overview = await getLmsAcademicOverviewForUser(req.userId!);
       res.json(overview);
@@ -1859,7 +2381,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/lms/forums/:discussionId/posts', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.get('/api/lms/forums/:discussionId/posts', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
       const discussionId = Number(req.params.discussionId);
       if (!Number.isFinite(discussionId) || discussionId <= 0) {
@@ -1876,7 +2398,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/lms/forums/reply', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.post('/api/lms/forums/reply', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
       const { postId, subject, message } = req.body as {
         postId?: number;
@@ -1897,7 +2419,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/lms/forums/create', attachLmsUser, async (req: AuthedRequest, res) => {
+  app.post('/api/lms/forums/create', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
       const { forumId, subject, message } = req.body as {
         forumId?: number;
@@ -1918,35 +2440,36 @@ async function startServer() {
     }
   });
 
-  app.post('/api/lms/disconnect', attachLmsUser, (req: AuthedRequest, res) => {
+  app.delete('/api/lms/connection', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const result = disconnectLmsForUser(req.userId!);
     res.json(result);
   });
 
-  app.delete('/api/lms/disconnect', attachLmsUser, (req: AuthedRequest, res) => {
+  app.post('/api/lms/disconnect', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const result = disconnectLmsForUser(req.userId!);
     res.json(result);
   });
 
-  app.all('/api/*', (_req, res) => {
+  app.delete('/api/lms/disconnect', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
+    const result = disconnectLmsForUser(req.userId!);
+    res.json(result);
+  });
+
+  app.all('/api/*', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
   });
 
-  app.use('/api', (err: any, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('[FrogyStudy API Error]', err);
+  app.use('/api', (err: any, req: AuthedRequest, res: Response, _next: NextFunction) => {
     if (res.headersSent) return;
-    const status =
-      typeof err?.statusCode === 'number'
-        ? err.statusCode
-        : typeof err?.status === 'number'
-          ? err.status
-          : 500;
-    res.status(status).json({
-      error: err?.message || 'Terjadi kesalahan pada server API.',
-    });
+    sendSafeError(res, err, req.requestId || 'unknown');
   });
 
-  // --- FRONTEND SERVING (Vite dev middleware or built dist) ---
+  return app;
+}
+
+async function startServer() {
+  const app = createApp();
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -1963,8 +2486,10 @@ async function startServer() {
 
   const PORT = Number(process.env.PORT) || 3000;
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`FrogyStudy server running on http://0.0.0.0:${PORT}`);
+    console.log(`AnimalStudy server running on http://0.0.0.0:${PORT}`);
   });
 }
 
-startServer();
+if (!process.env.VITEST) {
+  startServer();
+}

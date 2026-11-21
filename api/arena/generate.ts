@@ -1,4 +1,14 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import { requireUser } from '../_lib/auth';
+import { enforceRateLimit } from '../_lib/rateLimit';
+import {
+  applyApiSecurityHeaders,
+  logSecurityEvent,
+  PROMPT_INJECTION_GUARD,
+  sendSafeError,
+  wrapUntrustedMaterial,
+} from '../_lib/security';
+import { ArenaGenerateSchema, parseWithSchema } from '../_lib/validate';
 
 const FOCUS_LENSES = [
   'conceptual application, real-world scenarios, and cause-and-effect reasoning',
@@ -27,7 +37,10 @@ function shuffleArray<T>(items: T[]): T[] {
   return arr;
 }
 
-function shuffleMcqOptions(options: string[], correctIndex: number): { options: string[]; correctIndex: number } {
+function shuffleMcqOptions(
+  options: string[],
+  correctIndex: number
+): { options: string[]; correctIndex: number } {
   const indexed = options.map((text, idx) => ({ text, isCorrect: idx === correctIndex }));
   const shuffled = shuffleArray(indexed);
   const newCorrectIndex = Math.max(
@@ -74,7 +87,7 @@ async function readJsonBody(req: any): Promise<Record<string, any>> {
     let raw = '';
     req.on('data', (chunk: any) => {
       raw += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
-      if (raw.length > 5 * 1024 * 1024) {
+      if (raw.length > 7 * 1024 * 1024) {
         reject(new Error('Ukuran permintaan terlalu besar.'));
       }
     });
@@ -126,7 +139,8 @@ function extractGeminiError(err: any): {
   if (isTransientCapacity) {
     return {
       statusCode: statusCode === 429 ? 429 : 503,
-      message: 'Server Gemini sedang padat sementara. Silakan klik Buat Soal AI ulang sebentar lagi.',
+      message:
+        'Server Gemini sedang padat sementara. Silakan klik Buat Soal AI ulang sebentar lagi.',
       isTransientCapacity: true,
     };
   }
@@ -139,8 +153,7 @@ function extractGeminiError(err: any): {
   ) {
     return {
       statusCode: 500,
-      message:
-        'GEMINI_API_KEY tidak valid atau belum memiliki akses. Periksa pengaturan Environment Variables di Vercel/Secrets.',
+      message: 'Layanan AI belum dikonfigurasi dengan benar di server.',
       isTransientCapacity: false,
     };
   }
@@ -158,6 +171,8 @@ function cleanPlaceholderExcerpt(raw?: string): string {
 }
 
 export default async function handler(req: any, res: any) {
+  const requestId = applyApiSecurityHeaders(req, res);
+
   if (req.method === 'OPTIONS') {
     sendJson(res, 200, { ok: true });
     return;
@@ -168,45 +183,47 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
+    const user = await requireUser(req);
+
+    const hourlyOk = await enforceRateLimit('ai', user.uid, res);
+    if (!hourlyOk) {
+      logSecurityEvent('rate_limited', { requestId, uid: user.uid, route: '/api/arena/generate' });
+      return;
+    }
+    const dailyOk = await enforceRateLimit('aiDaily', user.uid, res);
+    if (!dailyOk) {
+      logSecurityEvent('rate_limited', { requestId, uid: user.uid, route: '/api/arena/generate:daily' });
+      return;
+    }
+
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
       sendJson(res, 500, {
-        error:
-          'GEMINI_API_KEY belum dikonfigurasi di Environment Variables server/Vercel. Tambahkan GEMINI_API_KEY agar pembuat soal AI dapat berjalan.',
+        error: 'Layanan AI belum dikonfigurasi di server.',
+        requestId,
       });
       return;
     }
 
-    const body = await readJsonBody(req);
-    const mode = body.mode === 'flashcards' || body.mode === 'boss' ? body.mode : 'quiz';
-    const quizFormat =
-      body.quizFormat === 'mcq' || body.quizFormat === 'true_false' ? body.quizFormat : 'mixed';
-    const requestedCount = Number(body.questionCount);
-    const variationSeed = String(
-      body.variationSeed || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
-    );
-    const avoidList = Array.isArray(body.avoidQuestions)
-      ? body.avoidQuestions
-          .map((q: any) => String(q || '').trim())
-          .filter(Boolean)
-          .slice(0, 15)
-      : [];
+    const rawBody = await readJsonBody(req);
+    const body = parseWithSchema(ArenaGenerateSchema, rawBody);
+
+    const mode = body.mode;
+    const quizFormat = body.quizFormat || 'mixed';
+    const requestedCount = body.questionCount;
+    const variationSeed =
+      body.variationSeed || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const avoidList = (body.avoidQuestions || []).map((q) => q.trim()).filter(Boolean).slice(0, 15);
     const focusLens = pickFocusLens(variationSeed);
 
-    const topic = String(body.topic || '').trim().slice(0, 300);
-    const fileTitle = String(body.fileTitle || '').trim().slice(0, 160);
+    const topic = (body.topic || '').trim().slice(0, 300);
+    const fileTitle = (body.fileTitle || '').trim().slice(0, 160);
     const materialExcerpt = sampleMaterialExcerpt(
-      cleanPlaceholderExcerpt(String(body.materialExcerpt || '')),
+      cleanPlaceholderExcerpt(body.materialExcerpt || ''),
       22000
     );
-    const notesExcerpt = String(body.notesExcerpt || '').trim().slice(0, 4000);
-    const materialImage =
-      body.materialImage?.base64 && body.materialImage?.mimeType
-        ? {
-            base64: String(body.materialImage.base64),
-            mimeType: String(body.materialImage.mimeType),
-          }
-        : null;
+    const notesExcerpt = (body.notesExcerpt || '').trim().slice(0, 4000);
+    const materialImage = body.materialImage || null;
 
     const hasRealContent =
       Boolean(topic) ||
@@ -219,17 +236,16 @@ export default async function handler(req: any, res: any) {
         error: fileTitle
           ? `Isi teks dari "${fileTitle}" tidak ditemukan (mungkin file belum dimuat di perangkat ini atau berupa PDF scan kosong). Buka file tersebut sekali di Study Drive atau tulis topik secara manual.`
           : 'Pilih materi atau masukkan topik belajar terlebih dahulu.',
+        requestId,
       });
       return;
     }
 
     const sourceContext = [
-      topic ? `Topic: ${topic}` : '',
-      fileTitle ? `Document Title: ${fileTitle}` : '',
-      materialExcerpt
-        ? `Document / Slide Content (PRIMARY SOURCE — match this exact language):\n"""\n${materialExcerpt}\n"""`
-        : '',
-      notesExcerpt ? `Student Notes:\n"""\n${notesExcerpt}\n"""` : '',
+      topic ? wrapUntrustedMaterial('topic', topic) : '',
+      fileTitle ? wrapUntrustedMaterial('document_title', fileTitle) : '',
+      materialExcerpt ? wrapUntrustedMaterial('document_content', materialExcerpt) : '',
+      notesExcerpt ? wrapUntrustedMaterial('student_notes', notesExcerpt) : '',
       !materialExcerpt && materialImage
         ? '(Material is attached as a visual page/image — read text, formulas, diagrams, and match the exact language shown in the image.)'
         : '',
@@ -243,6 +259,7 @@ export default async function handler(req: any, res: any) {
     });
 
     const systemInstruction = [
+      PROMPT_INJECTION_GUARD,
       'You are an intelligent academic study assistant inside FrogyStudy.',
       'Generate high-quality, fresh, non-repetitive active recall study materials based strictly on the academic content provided.',
       'STRICT RULES:',
@@ -263,7 +280,7 @@ export default async function handler(req: any, res: any) {
 
     if (mode === 'flashcards') {
       const cardTarget =
-        Number.isFinite(requestedCount) && requestedCount >= 5 && requestedCount <= 15
+        typeof requestedCount === 'number' && requestedCount >= 5 && requestedCount <= 15
           ? Math.round(requestedCount)
           : 8;
 
@@ -321,6 +338,14 @@ export default async function handler(req: any, res: any) {
               hint: String(c.hint || '').trim(),
             }))
         );
+        logSecurityEvent('ai_usage', {
+          requestId,
+          uid: user.uid,
+          route: '/api/arena/generate:flashcards',
+          model,
+          excerptChars: materialExcerpt.length,
+          outputItems: flashcards.length,
+        });
         return {
           deckTitle: String(parsed.deckTitle || fileTitle || topic || 'Flashcard Deck'),
           flashcards,
@@ -335,17 +360,17 @@ export default async function handler(req: any, res: any) {
           sendJson(res, 200, await run('gemini-3.1-flash-lite'));
           return;
         }
-        sendJson(res, info.statusCode, { error: info.message });
+        sendJson(res, info.statusCode, { error: info.message, requestId });
       }
       return;
     }
 
     const isBoss = mode === 'boss';
     const targetCount = isBoss
-      ? Number.isFinite(requestedCount)
+      ? typeof requestedCount === 'number'
         ? Math.max(8, Math.min(20, Math.round(requestedCount)))
         : 10
-      : Number.isFinite(requestedCount)
+      : typeof requestedCount === 'number'
         ? Math.max(3, Math.min(20, Math.round(requestedCount)))
         : 10;
 
@@ -458,9 +483,19 @@ export default async function handler(req: any, res: any) {
         })
         .filter((q: any) => q && q.question);
 
+      const finalQuestions = shuffleArray(questions).slice(0, targetCount);
+      logSecurityEvent('ai_usage', {
+        requestId,
+        uid: user.uid,
+        route: isBoss ? '/api/arena/generate:boss' : '/api/arena/generate:quiz',
+        model,
+        excerptChars: materialExcerpt.length,
+        outputItems: finalQuestions.length,
+      });
+
       return {
         deckTitle: String(parsed.deckTitle || fileTitle || topic || 'Quiz Deck'),
-        questions: shuffleArray(questions).slice(0, targetCount),
+        questions: finalQuestions,
       };
     };
 
@@ -472,10 +507,9 @@ export default async function handler(req: any, res: any) {
         sendJson(res, 200, await runQ('gemini-3.1-flash-lite'));
         return;
       }
-      sendJson(res, info.statusCode, { error: info.message });
+      sendJson(res, info.statusCode, { error: info.message, requestId });
     }
   } catch (err: any) {
-    const info = extractGeminiError(err);
-    sendJson(res, info.statusCode, { error: info.message });
+    sendSafeError(res, err, requestId);
   }
 }

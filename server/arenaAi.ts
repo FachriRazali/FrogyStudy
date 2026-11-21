@@ -1,4 +1,9 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  logSecurityEvent,
+  PROMPT_INJECTION_GUARD,
+  wrapUntrustedMaterial,
+} from '../api/_lib/security';
 
 export type ArenaGenerateMode = 'flashcards' | 'quiz' | 'boss';
 export type ArenaQuizFormat = 'mcq' | 'true_false' | 'mixed';
@@ -189,12 +194,12 @@ function buildSourceContext(input: ArenaGenerateInput): {
   const hasRealMaterialOrTopic = Boolean(topic) || hasFileContent;
 
   const sourceText = [
-    topic ? `Topic: ${topic}` : '',
-    fileTitle ? `Document Title: ${fileTitle}` : '',
+    topic ? wrapUntrustedMaterial('topic', topic) : '',
+    fileTitle ? wrapUntrustedMaterial('document_title', fileTitle) : '',
     materialExcerpt
-      ? `Document / Slide Content (PRIMARY SOURCE — match this exact language):\n"""\n${materialExcerpt}\n"""`
+      ? wrapUntrustedMaterial('document_content', materialExcerpt)
       : '',
-    notesExcerpt ? `Student Notes:\n"""\n${notesExcerpt}\n"""` : '',
+    notesExcerpt ? wrapUntrustedMaterial('student_notes', notesExcerpt) : '',
     !materialExcerpt && hasImage
       ? '(Material is attached as a visual page/image — read the text, formulas, diagrams, and match the exact language shown in the image.)'
       : '',
@@ -233,6 +238,7 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
     : [];
 
   const systemInstruction = [
+    PROMPT_INJECTION_GUARD,
     'You are an intelligent academic study assistant inside FrogyStudy.',
     'Generate high-quality, fresh, non-repetitive active recall study materials based strictly on the academic content provided.',
     'STRICT RULES:',

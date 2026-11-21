@@ -1,3 +1,6 @@
+import dns from 'dns/promises';
+import net from 'net';
+
 export class MoodleApiError extends Error {
   errorcode?: string;
   statusCode: number;
@@ -176,38 +179,128 @@ export interface NormalizedForumPost {
   canReply: boolean;
 }
 
-const REQUEST_TIMEOUT_MS = 15000;
+const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_MOODLE_JSON_BYTES = 5 * 1024 * 1024;
+
+function isPrivateIpAddress(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase();
+  if (!ip) return true;
+
+  // Handle IPv4-mapped IPv6 like ::ffff:127.0.0.1
+  if (ip.startsWith('::ffff:')) {
+    const v4 = ip.slice('::ffff:'.length);
+    return isPrivateIpAddress(v4);
+  }
+
+  if (net.isIPv4(ip)) {
+    const parts = ip.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return true;
+    }
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a === 192 && b === 0 && parts[2] === 0) return true;
+    if (a >= 224) return true; // Multicast & reserved
+    return false;
+  }
+
+  if (net.isIPv6(ip)) {
+    if (ip === '::' || ip === '::1') return true;
+    if (ip.startsWith('fe80:') || ip.startsWith('fe9') || ip.startsWith('fea') || ip.startsWith('feb')) {
+      return true; // Link-local fe80::/10
+    }
+    if (ip.startsWith('fc') || ip.startsWith('fd')) {
+      return true; // Unique local fc00::/7
+    }
+    if (ip.startsWith('ff')) return true; // Multicast
+    return false;
+  }
+
+  return true;
+}
 
 function isPrivateHostname(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
+  const lower = hostname.trim().toLowerCase().replace(/\.$/, '');
   if (
+    !lower ||
     lower === 'localhost' ||
-    lower === '127.0.0.1' ||
-    lower === '::1' ||
-    lower === '0.0.0.0' ||
+    lower === 'metadata.google.internal' ||
     lower.endsWith('.local') ||
-    lower.endsWith('.internal')
+    lower.endsWith('.internal') ||
+    lower.endsWith('.localhost')
   ) {
     return true;
   }
-
-  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower);
-  if (ipv4Match) {
-    const a = Number(ipv4Match[1]);
-    const b = Number(ipv4Match[2]);
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
+  if (net.isIP(lower)) {
+    return isPrivateIpAddress(lower);
   }
   return false;
 }
 
+export async function assertSafeMoodleUrl(rawUrl: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new MoodleApiError('Format URL LMS tidak valid.', { statusCode: 400 });
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new MoodleApiError('Koneksi LMS wajib menggunakan protokol HTTPS yang terenkripsi.', {
+      statusCode: 400,
+    });
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new MoodleApiError('URL LMS tidak boleh mengandung kredensial.', { statusCode: 400 });
+  }
+
+  if (parsed.port && parsed.port !== '443') {
+    throw new MoodleApiError('Port URL LMS tidak diizinkan (gunakan port standar HTTPS 443).', {
+      statusCode: 400,
+    });
+  }
+
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (isPrivateHostname(host)) {
+    throw new MoodleApiError('Host lokal atau jaringan privat tidak diizinkan.', {
+      statusCode: 400,
+    });
+  }
+
+  if (!net.isIP(host)) {
+    try {
+      const resolved = await dns.lookup(host, { all: true, verbatim: true });
+      if (!resolved || resolved.length === 0) {
+        throw new MoodleApiError('Domain server LMS tidak ditemukan.', { statusCode: 400 });
+      }
+      for (const entry of resolved) {
+        if (isPrivateIpAddress(entry.address)) {
+          throw new MoodleApiError('Alamat IP server LMS mengarah ke jaringan privat.', {
+            statusCode: 400,
+          });
+        }
+      }
+    } catch (err) {
+      if (err instanceof MoodleApiError) throw err;
+      throw new MoodleApiError('Gagal memverifikasi alamat DNS server LMS kampus.', {
+        statusCode: 400,
+      });
+    }
+  }
+
+  return parsed;
+}
+
 /**
  * Validates and normalizes user-entered Moodle URL:
- * - Prepends https:// if missing
+ * - Enforces HTTPS only (prepends https:// if scheme omitted, rejects http://)
  * - Strips trailing slashes & common Moodle login/dashboard suffixes
- * - Rejects non-HTTP(S) schemes and private/loopback SSRF targets
+ * - Rejects credentials, non-443 ports, and private/loopback hostnames
  */
 export function normalizeMoodleBaseUrl(rawInput: string): string {
   const trimmed = rawInput.trim();
@@ -215,7 +308,14 @@ export function normalizeMoodleBaseUrl(rawInput: string): string {
     throw new MoodleApiError('URL LMS kampus tidak boleh kosong.', { statusCode: 400 });
   }
 
-  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  if (/^http:\/\//i.test(trimmed)) {
+    throw new MoodleApiError(
+      'URL LMS kampus wajib menggunakan https:// demi melindungi token dan sesi Anda.',
+      { statusCode: 400 }
+    );
+  }
+
+  const withProtocol = /^https:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   let parsed: URL;
   try {
     parsed = new URL(withProtocol);
@@ -223,13 +323,23 @@ export function normalizeMoodleBaseUrl(rawInput: string): string {
     throw new MoodleApiError('Format URL LMS kampus tidak valid.', { statusCode: 400 });
   }
 
-  if (!['http:', 'https:'].includes(parsed.protocol)) {
-    throw new MoodleApiError('URL harus menggunakan protokol http:// atau https://.', {
+  if (parsed.protocol !== 'https:') {
+    throw new MoodleApiError('URL harus menggunakan protokol https://.', {
       statusCode: 400,
     });
   }
 
-  if (isPrivateHostname(parsed.hostname)) {
+  if (parsed.username || parsed.password) {
+    throw new MoodleApiError('URL LMS tidak boleh menyertakan username atau kata sandi.', {
+      statusCode: 400,
+    });
+  }
+
+  if (parsed.port && parsed.port !== '443') {
+    throw new MoodleApiError('Port URL LMS tidak diizinkan.', { statusCode: 400 });
+  }
+
+  if (isPrivateHostname(parsed.hostname.replace(/^\[|\]$/g, ''))) {
     throw new MoodleApiError('Host lokal atau jaringan privat tidak diizinkan.', {
       statusCode: 400,
     });
@@ -280,26 +390,36 @@ export function stripHtmlToPlainText(html: string, maxLen = 900): string {
 }
 
 async function fetchWithTimeout(url: string, init: RequestInit = {}): Promise<Response> {
+  await assertSafeMoodleUrl(url);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    return await fetch(url, {
+    const res = await fetch(url, {
       ...init,
+      redirect: 'manual',
       signal: controller.signal,
       headers: {
         'User-Agent': 'FrogyStudy-LMS/1.0',
         ...(init.headers || {}),
       },
     });
+    const contentLength = Number(res.headers.get('content-length') || '0');
+    if (Number.isFinite(contentLength) && contentLength > MAX_MOODLE_JSON_BYTES) {
+      throw new MoodleApiError('Respons server LMS melebihi batas ukuran yang diizinkan.', {
+        statusCode: 502,
+      });
+    }
+    return res;
   } catch (err: any) {
+    if (err instanceof MoodleApiError) throw err;
     if (err?.name === 'AbortError') {
       throw new MoodleApiError(
-        'Koneksi ke server LMS kampus melebihi batas waktu (timeout). Pastikan URL benar dan server kampus dapat diakses.',
+        'Koneksi ke server LMS kampus melebihi batas waktu (10 detik). Pastikan URL benar dan server kampus dapat diakses.',
         { statusCode: 504 }
       );
     }
     throw new MoodleApiError(
-      `Tidak dapat menghubungi server LMS kampus: ${err?.message || 'Koneksi ditolak.'}`,
+      'Tidak dapat menghubungi server LMS kampus. Periksa URL HTTPS dan ketersediaan server.',
       { statusCode: 502 }
     );
   } finally {
@@ -381,9 +501,14 @@ export async function discoverMoodleSite(rawUrl: string): Promise<MoodleDiscover
 
   const typeoflogin = Number(config.typeoflogin ?? 1);
   const authType: 'standard' | 'sso' = typeoflogin === 1 ? 'standard' : 'sso';
-  const resolvedBase = config.wwwroot
-    ? config.wwwroot.replace(/\/+$/, '')
-    : baseUrl;
+  let resolvedBase = baseUrl;
+  if (config.wwwroot) {
+    try {
+      resolvedBase = normalizeMoodleBaseUrl(config.wwwroot);
+    } catch {
+      resolvedBase = baseUrl;
+    }
+  }
   const rawLaunchUrl = config.launchurl?.trim() || `${resolvedBase}/admin/tool/mobile/launch.php`;
   const launchUrl = `${rawLaunchUrl}?service=moodle_mobile_app&passport=frogystudy&urlscheme=https`;
   const idpName =

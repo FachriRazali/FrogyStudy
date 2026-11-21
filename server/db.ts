@@ -7,9 +7,11 @@ import { INITIAL_SHOP_ITEMS } from '../prisma/seed';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const UPLOADS_DIR = path.resolve(process.cwd(), 'public', 'uploads');
+export const PRIVATE_UPLOADS_DIR = path.resolve(process.cwd(), 'data', 'private_uploads');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+fs.mkdirSync(PRIVATE_UPLOADS_DIR, { recursive: true });
 
 export const db = new Database(path.join(DATA_DIR, 'frogystudy.db'));
 db.pragma('journal_mode = WAL');
@@ -132,6 +134,7 @@ export function initDatabase() {
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
       file_url TEXT NOT NULL,
+      storage_key TEXT,
       file_type TEXT NOT NULL,
       file_size INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'UNREAD',
@@ -189,6 +192,29 @@ export function initDatabase() {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS transactions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      xp_delta INTEGER NOT NULL DEFAULT 0,
+      coins_delta INTEGER NOT NULL DEFAULT 0,
+      reason TEXT NOT NULL,
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS focus_sessions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      duration_minutes INTEGER NOT NULL,
+      subject_name TEXT NOT NULL DEFAULT 'Umum',
+      started_at TEXT NOT NULL,
+      completed_at TEXT,
+      reward_claimed INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS lms_connections (
       id TEXT PRIMARY KEY,
       user_id TEXT UNIQUE NOT NULL,
@@ -242,6 +268,12 @@ export function initDatabase() {
       FOREIGN KEY (course_id) REFERENCES lms_courses(id) ON DELETE CASCADE
     );
   `);
+
+  try {
+    db.exec(`ALTER TABLE file_items ADD COLUMN storage_key TEXT`);
+  } catch {
+    // Column already exists
+  }
 
   try {
     db.exec(`ALTER TABLE file_workspaces ADD COLUMN material_edit_json TEXT NOT NULL DEFAULT '{}'`);
@@ -372,7 +404,7 @@ function seedInitialData() {
   const now = new Date().toISOString();
   const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   const today = getTodayDateStr();
-  const hashedPw = bcrypt.hashSync('frogystudy', 8);
+  const hashedPw = bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 8);
 
   const insertUser = db.prepare(`
     INSERT INTO users (id, name, email, password, xp, coins, streak_count, last_active_date, equipped_item, equipped_hat, equipped_glasses, equipped_background, created_at)
@@ -865,3 +897,60 @@ export function touchUserStreak(userId: string): {
 
   return { streakUpdated: true, newStreak: nextStreak, streakFreezeUsed };
 }
+
+export function ensureFirebaseUserInDb(uid: string, email: string, name: string) {
+  const existing = db.prepare('SELECT id FROM users WHERE id = ?').get(uid) as { id: string } | undefined;
+  if (existing) {
+    ensureTodayQuests(uid);
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const today = getTodayDateStr();
+  const safeEmail = (email || `${uid}@animalstudy.local`).slice(0, 180);
+  const safeName = (name || 'Pelajar AnimalStudy').slice(0, 100);
+  const randomPw = bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 6);
+
+  const tx = db.transaction(() => {
+    db.prepare(
+      `INSERT OR IGNORE INTO users (
+         id, name, email, password, xp, coins, streak_count, streak_freezes, last_active_date,
+         equipped_item, equipped_hat, equipped_glasses, equipped_background, equipped_mascot, created_at
+       ) VALUES (?, ?, ?, ?, 120, 150, 1, 0, ?, 'pita-pink', 'pita-pink', NULL, 'bg-teratai', 'frogy', ?)`
+    ).run(uid, safeName, safeEmail, randomPw, today, now);
+
+    const inv = db.prepare(
+      `INSERT OR IGNORE INTO user_inventory (id, user_id, shop_item_id, purchased_at) VALUES (?, ?, ?, ?)`
+    );
+    inv.run(createId('inv'), uid, 'shop_pita_pink', now);
+    inv.run(createId('inv'), uid, 'shop_bg_teratai', now);
+    inv.run(createId('inv'), uid, 'shop_mascot_frogy', now);
+
+    ensureTodayQuests(uid);
+  });
+  tx();
+}
+
+export function recordTransaction(
+  userId: string,
+  type: string,
+  xpDelta: number,
+  coinsDelta: number,
+  reason: string,
+  meta: Record<string, unknown> = {}
+) {
+  db.prepare(
+    `INSERT INTO transactions (id, user_id, type, xp_delta, coins_delta, reason, meta_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    createId('tx'),
+    userId,
+    type.slice(0, 60),
+    Math.trunc(xpDelta),
+    Math.trunc(coinsDelta),
+    reason.slice(0, 180),
+    JSON.stringify(meta).slice(0, 2000),
+    new Date().toISOString()
+  );
+}
+

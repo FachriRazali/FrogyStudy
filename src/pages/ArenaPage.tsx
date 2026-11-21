@@ -553,7 +553,11 @@ export function ArenaPage() {
           fromElement: e?.currentTarget ?? quizNextBtnRef.current,
           withSmallConfetti: true,
         });
-        awardArenaReward(xp, coins, copy.quizCompleteToast(deckTitle)).catch(() => {});
+        awardArenaReward(xp, coins, copy.quizCompleteToast(deckTitle), {
+          mode: 'quiz',
+          totalItems: quizQuestions.length,
+          correctCount: quizCorrectCount,
+        }).catch(() => {});
       }
     } else {
       playArenaSfx('click', muted);
@@ -689,7 +693,13 @@ export function ArenaPage() {
         awardArenaReward(
           selectedBoss.rewardXp,
           selectedBoss.rewardCoins,
-          copy.bossDefeatedToast(selectedBoss.name)
+          copy.bossDefeatedToast(selectedBoss.name),
+          {
+            mode: 'boss',
+            totalItems: Math.max(1, bossTurnsCount),
+            correctCount: Math.max(1, bossCorrectCount),
+            bossDefeated: true,
+          }
         ).catch(() => {});
       }
       return;
@@ -1339,7 +1349,11 @@ export function ArenaPage() {
                                 fromElement: e.currentTarget,
                                 withSmallConfetti: true,
                               });
-                              awardArenaReward(20, 10, copy.masteredToast).catch(() => {});
+                              awardArenaReward(20, 10, copy.masteredToast, {
+                                mode: 'flashcards',
+                                totalItems: flashcards.length,
+                                correctCount: flashcards.length,
+                              }).catch(() => {});
                             }}
                             className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--pink)] text-white text-[14px] font-semibold cursor-pointer"
                           >

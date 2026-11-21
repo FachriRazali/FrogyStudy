@@ -712,9 +712,14 @@ export function LandingPage() {
             <span>·</span>
             <span>{t.footerTagline}</span>
           </div>
-          <Link to="/dashboard" className="font-semibold text-[var(--green)] hover:underline">
-            {t.footerOpenApp} →
-          </Link>
+          <div className="flex items-center gap-4">
+            <Link to="/privasi" className="font-medium hover:text-[var(--ink)] hover:underline">
+              {language === 'id' ? 'Kebijakan Privasi' : 'Privacy Policy'}
+            </Link>
+            <Link to="/dashboard" className="font-semibold text-[var(--green)] hover:underline">
+              {t.footerOpenApp} →
+            </Link>
+          </div>
         </div>
       </footer>
     </div>

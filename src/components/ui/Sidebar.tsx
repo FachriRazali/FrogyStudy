@@ -20,6 +20,7 @@ import {
   X,
   LogIn,
   ExternalLink,
+  ShieldCheck,
 } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { useApp } from '../../context/AppContext';
@@ -495,6 +496,23 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
                         </span>
                       </span>
                     </button>
+
+                    <NavLink
+                      to="/privasi"
+                      onClick={handleNavClick}
+                      className={({ isActive }) =>
+                        `flex items-center gap-2.5 min-h-[40px] px-3 rounded-[12px] text-[14px] transition-colors ${
+                          isActive
+                            ? 'bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#7CE0B0] font-semibold'
+                            : 'text-[var(--muted)] hover:bg-[var(--soft)] hover:text-[var(--ink)] font-medium'
+                        }`
+                      }
+                    >
+                      <ShieldCheck className="w-4 h-4 text-[var(--green)] shrink-0" />
+                      <span className="truncate">
+                        {language === 'id' ? 'Kebijakan Privasi' : 'Privacy Policy'}
+                      </span>
+                    </NavLink>
 
                     <button
                       type="button"

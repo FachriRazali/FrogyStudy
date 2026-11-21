@@ -1,25 +1,66 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { SHOP_CATALOG } from '../../src/lib/shopCatalog';
+import { requireUser, VerifiedUser } from '../_lib/auth';
+import { getDemoBundle } from '../_lib/demoData';
+import {
+  calcLevel,
+  computeServerArenaReward,
+  computeServerFocusReward,
+  FILE_COMPLETE_REWARD,
+  FOCUS_SESSION_TOLERANCE_MS,
+  MAX_DAILY_ARENA_COINS,
+  MAX_DAILY_ARENA_XP,
+  MAX_DAILY_FOCUS_REWARDS,
+  QUEST_REWARD_CONFIG,
+} from '../_lib/economy';
+import { enforceRateLimit, extractClientIp } from '../_lib/rateLimit';
+import {
+  applyApiSecurityHeaders,
+  logSecurityEvent,
+  sendSafeError,
+} from '../_lib/security';
+import { MAX_UPLOAD_BYTES, validateUploadedFile } from '../_lib/uploadSecurity';
+import {
+  ArenaRewardSchema,
+  FileMoveFolderSchema,
+  FileNotesUpdateSchema,
+  FileStatusUpdateSchema,
+  FocusCompleteSchema,
+  FocusStartSchema,
+  FolderCreateSchema,
+  LobbyPresenceSchema,
+  NoteCreateSchema,
+  parseWithSchema,
+  QuestTriggerSchema,
+  ShopBuySchema,
+  ShopEquipSchema,
+  ValidationError,
+  WorkspaceSaveSchema,
+} from '../_lib/validate';
 
-// 100% self-contained Vercel Serverless handler for core FrogyStudy endpoints
-// (Zero ../ relative imports so Vercel bundles reliably)
-
-const JWT_SECRET = process.env.JWT_SECRET || 'frogystudy-local-dev-secret-2026';
-const DEFAULT_USER_ID = 'user_nadia_01';
-const PERSIST_FILE = path.join('/tmp', 'frogystudy-serverless-v1.json');
+const PERSIST_FILE = path.join('/tmp', 'animalstudy-serverless-v2.json');
+const PRIVATE_UPLOAD_ROOT = path.join('/tmp', 'animalstudy-private-uploads');
+const PUBLIC_SAMPLE_PDFS = new Set([
+  'modul-04-graf-dijkstra.pdf',
+  'catatan-dynamic-programming.pdf',
+  'kalkulus-integral-lipat-dua.pdf',
+  'panduan-hierarchy-tipografi.pdf',
+  'template-essay-argumentatif.pdf',
+  'cheatsheet-avl-redblack-tree.pdf',
+]);
 
 interface StoredUser {
   id: string;
   name: string;
   email: string;
-  passwordHash: string;
   xp: number;
   coins: number;
   streakCount: number;
-  streakFreezes?: number;
+  streakFreezes: number;
   lastActiveDate: string;
-  equippedItem: string;
+  equippedItem: string | null;
   equippedHat: string | null;
   equippedGlasses: string | null;
   equippedBackground: string | null;
@@ -39,6 +80,8 @@ interface StoredFile {
   id: string;
   title: string;
   fileUrl: string;
+  storageKey?: string;
+  mimeType?: string;
   fileType: string;
   fileSize: number;
   status: 'UNREAD' | 'IN_PROGRESS' | 'COMPLETED';
@@ -63,14 +106,24 @@ interface StoredQuest {
   userId: string;
 }
 
-interface StoredShopItem {
+interface StoredTransaction {
   id: string;
-  slug: string;
-  name: string;
-  description: string;
-  category: 'Hat' | 'Glasses' | 'Background' | 'Mascot' | 'Utility';
-  price: number;
-  imageUrl: string;
+  userId: string;
+  type: string;
+  xpDelta: number;
+  coinsDelta: number;
+  reason: string;
+  createdAt: string;
+}
+
+interface StoredFocusSession {
+  id: string;
+  userId: string;
+  durationMinutes: number;
+  subjectName: string;
+  startedAt: string;
+  completedAt: string | null;
+  rewardClaimed: boolean;
 }
 
 interface AppState {
@@ -80,191 +133,10 @@ interface AppState {
   quests: StoredQuest[];
   inventory: Array<{ id: string; userId: string; shopItemId: string; purchasedAt: string }>;
   workspaces: Record<string, { pages: unknown[]; materialEdit: unknown; updatedAt: string }>;
-  townPresence: Record<string, any>;
+  townPresence: Record<string, Record<string, unknown>>;
+  transactions: StoredTransaction[];
+  focusSessions: StoredFocusSession[];
 }
-
-const SHOP_CATALOG: StoredShopItem[] = [
-  {
-    id: 'shop_pita_pink',
-    slug: 'pita-pink',
-    name: 'Pita Pink Klasik',
-    description: 'Pita satin pink khas Frogy agar semangat belajar selalu ceria.',
-    category: 'Hat',
-    price: 40,
-    imageUrl: 'svg:pita-pink',
-  },
-  {
-    id: 'shop_topi_wisuda',
-    slug: 'topi-wisuda',
-    name: 'Topi Wisuda Sarjana',
-    description: 'Simbol tekad lulus tepat waktu dengan IPK gemilang.',
-    category: 'Hat',
-    price: 120,
-    imageUrl: 'svg:topi-wisuda',
-  },
-  {
-    id: 'shop_mahkota_pink',
-    slug: 'mahkota-pink',
-    name: 'Mahkota Raja Belajar',
-    description: 'Mahkota emas bertahtakan permata pink untuk juara leaderboard.',
-    category: 'Hat',
-    price: 220,
-    imageUrl: 'svg:mahkota-pink',
-  },
-  {
-    id: 'shop_headphone_lofi',
-    slug: 'headphone-lofi',
-    name: 'Headphone Lo-Fi Beats',
-    description: 'Teman setia sesi belajar malam dengan irama lo-fi menenangkan.',
-    category: 'Hat',
-    price: 150,
-    imageUrl: 'svg:headphone-lofi',
-  },
-  {
-    id: 'shop_baret_seni',
-    slug: 'baret-seni',
-    name: 'Baret Seniman',
-    description: 'Gaya klasik untuk mahasiswa desain, arsitektur, dan sastra.',
-    category: 'Hat',
-    price: 90,
-    imageUrl: 'svg:baret-seni',
-  },
-  {
-    id: 'shop_kacamata_bulat',
-    slug: 'kacamata-bulat',
-    name: 'Kacamata Bulat Akademis',
-    description: 'Bingkai tipis elegan untuk tampilan kutu buku yang fokus.',
-    category: 'Glasses',
-    price: 75,
-    imageUrl: 'svg:kacamata-bulat',
-  },
-  {
-    id: 'shop_kacamata_bintang',
-    slug: 'kacamata-bintang',
-    name: 'Kacamata Bintang Pink',
-    description: 'Percaya diri penuh saat presentasi tugas besar di kelas.',
-    category: 'Glasses',
-    price: 130,
-    imageUrl: 'svg:kacamata-bintang',
-  },
-  {
-    id: 'shop_kacamata_pixel',
-    slug: 'kacamata-pixel',
-    name: 'Kacamata Pixel Fokus',
-    description: 'Mode fokus anti-distraksi ala developer dan gamer produktif.',
-    category: 'Glasses',
-    price: 160,
-    imageUrl: 'svg:kacamata-pixel',
-  },
-  {
-    id: 'shop_bg_teratai',
-    slug: 'bg-teratai',
-    name: 'Kolam Teratai Tenang',
-    description: 'Suasana pagi sejuk dengan daun teratai dan riak air tenang.',
-    category: 'Background',
-    price: 80,
-    imageUrl: 'svg:bg-teratai',
-  },
-  {
-    id: 'shop_bg_sakura',
-    slug: 'bg-sakura',
-    name: 'Taman Sakura Pink',
-    description: 'Kelopak bunga sakura bermekaran menemani catatan harianmu.',
-    category: 'Background',
-    price: 140,
-    imageUrl: 'svg:bg-sakura',
-  },
-  {
-    id: 'shop_bg_perpustakaan',
-    slug: 'bg-perpustakaan',
-    name: 'Perpustakaan Senja',
-    description: 'Lampu meja hangat di sudut perpustakaan favorit kampus.',
-    category: 'Background',
-    price: 170,
-    imageUrl: 'svg:bg-perpustakaan',
-  },
-  {
-    id: 'shop_mascot_frogy',
-    slug: 'frogy',
-    name: 'Frogy Si Katak',
-    description: 'Maskot katak ikonik FrogyStudy yang ceria menemani belajarmu setiap hari.',
-    category: 'Mascot',
-    price: 0,
-    imageUrl: 'svg:mascot-frogy',
-  },
-  {
-    id: 'shop_mascot_neko',
-    slug: 'neko',
-    name: 'Mochi Si Kucing',
-    description: 'Kucing jahe hangat dengan telinga runcing dan kumis manis pencinta catatan rapi.',
-    category: 'Mascot',
-    price: 110,
-    imageUrl: 'svg:mascot-neko',
-  },
-  {
-    id: 'shop_mascot_shiba',
-    slug: 'shiba',
-    name: 'Koko Si Shiba Inu',
-    description: 'Shiba Inu setia berpipi krem yang selalu siap menjaga konsistensi streak harianmu.',
-    category: 'Mascot',
-    price: 130,
-    imageUrl: 'svg:mascot-shiba',
-  },
-  {
-    id: 'shop_mascot_usagi',
-    slug: 'usagi',
-    name: 'Mimi Si Kelinci',
-    description: 'Kelinci putih lembut bertelinga panjang yang penuh energi saat menuntaskan tugas.',
-    category: 'Mascot',
-    price: 140,
-    imageUrl: 'svg:mascot-usagi',
-  },
-  {
-    id: 'shop_mascot_kuma',
-    slug: 'kuma',
-    name: 'Berry Si Beruang',
-    description: 'Beruang cokelat kalem bertelinga bulat yang cocok untuk sesi membaca maraton.',
-    category: 'Mascot',
-    price: 150,
-    imageUrl: 'svg:mascot-kuma',
-  },
-  {
-    id: 'shop_mascot_panda',
-    slug: 'panda',
-    name: 'Boba Si Panda',
-    description: 'Panda bulat menggemaskan yang gemar menemani fokus di malam hari dengan lofi beats.',
-    category: 'Mascot',
-    price: 160,
-    imageUrl: 'svg:mascot-panda',
-  },
-  {
-    id: 'shop_mascot_fukurou',
-    slug: 'fukurou',
-    name: 'Hoot Si Burung Hantu',
-    description: 'Burung hantu bijak bernuansa malam untuk mahasiswa pencinta studi larut malam.',
-    category: 'Mascot',
-    price: 175,
-    imageUrl: 'svg:mascot-fukurou',
-  },
-  {
-    id: 'shop_mascot_kitsune',
-    slug: 'kitsune',
-    name: 'Sora Si Rubah',
-    description: 'Rubah jingga cerdas bertelinga putih yang gesit menaklukkan kuis dan deadline.',
-    category: 'Mascot',
-    price: 200,
-    imageUrl: 'svg:mascot-kitsune',
-  },
-  {
-    id: 'shop_streak_freeze',
-    slug: 'streak-freeze',
-    name: 'Streak Freeze',
-    description: 'Pelindung streak otomatis untuk 1 hari absen belajar agar streak harianmu tetap aman.',
-    category: 'Utility',
-    price: 100,
-    imageUrl: 'svg:streak-freeze',
-  },
-];
 
 function getTodayStr(): string {
   return new Date().toISOString().slice(0, 10);
@@ -275,424 +147,168 @@ function getYesterdayStr(): string {
 }
 
 function createId(prefix: string): string {
-  return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
-}
-
-function calculateLevel(xp: number) {
-  let level = 1;
-  let remaining = Math.max(0, xp);
-  let required = 150;
-  while (remaining >= required) {
-    remaining -= required;
-    level += 1;
-    required = Math.round(150 * Math.pow(1.28, level - 1));
-  }
-  return { level, xpInCurrentLevel: remaining, xpForNextLevel: required };
-}
-
-function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(8).toString('hex');
-  const hash = crypto.scryptSync(password, salt, 32).toString('hex');
-  return `${salt}:${hash}`;
-}
-
-function verifyPassword(password: string, stored: string): boolean {
-  const [salt, hash] = stored.split(':');
-  if (!salt || !hash) return false;
-  const candidate = crypto.scryptSync(password, salt, 32).toString('hex');
-  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(candidate, 'hex'));
-}
-
-function signToken(userId: string): string {
-  const payload = Buffer.from(
-    JSON.stringify({ userId, exp: Date.now() + 14 * 86400000 })
-  ).toString('base64url');
-  const sig = crypto.createHmac('sha256', JWT_SECRET).update(payload).digest('base64url');
-  return `${payload}.${sig}`;
-}
-
-function verifyToken(token: string): { userId: string } | null {
-  try {
-    const parts = token.split('.');
-    if (parts.length !== 2) return null;
-    const [payload, sig] = parts;
-    const expected = crypto.createHmac('sha256', JWT_SECRET).update(payload).digest('base64url');
-    if (sig !== expected) return null;
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    if (!parsed?.userId || (parsed.exp && Number(parsed.exp) < Date.now())) return null;
-    return { userId: String(parsed.userId) };
-  } catch {
-    return null;
-  }
+  return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
 }
 
 function buildDailyQuestsForUser(userId: string, date: string): StoredQuest[] {
-  return [
-    {
-      id: createId('quest'),
-      questKey: 'daily_checkin',
-      title: 'Klaim bonus kehadiran belajar hari ini',
-      targetCount: 1,
-      currentCount: 0,
-      xpReward: 25,
-      coinReward: 15,
-      isCompleted: false,
-      date,
-      userId,
-    },
-    {
-      id: createId('quest'),
-      questKey: 'complete_file',
-      title: 'Selesaikan 2 materi atau tugas hari ini',
-      targetCount: 2,
-      currentCount: 1,
-      xpReward: 60,
-      coinReward: 30,
-      isCompleted: false,
-      date,
-      userId,
-    },
-    {
-      id: createId('quest'),
-      questKey: 'upload_file',
-      title: 'Unggah file atau buat 1 catatan materi baru',
-      targetCount: 1,
-      currentCount: 0,
-      xpReward: 40,
-      coinReward: 20,
-      isCompleted: false,
-      date,
-      userId,
-    },
-    {
-      id: createId('quest'),
-      questKey: 'save_notes',
-      title: 'Tulis dan simpan catatan di Mode Viewer',
-      targetCount: 1,
-      currentCount: 0,
-      xpReward: 35,
-      coinReward: 15,
-      isCompleted: false,
-      date,
-      userId,
-    },
-    {
-      id: createId('quest'),
-      questKey: 'create_folder',
-      title: 'Buat 1 folder mata kuliah baru di Study Drive',
-      targetCount: 1,
-      currentCount: 0,
-      xpReward: 30,
-      coinReward: 15,
-      isCompleted: false,
-      date,
-      userId,
-    },
-    {
-      id: createId('quest'),
-      questKey: 'customize_frogy',
-      title: 'Beli atau pasang aksesoris di Frogy Shop',
-      targetCount: 1,
-      currentCount: 0,
-      xpReward: 35,
-      coinReward: 20,
-      isCompleted: false,
-      date,
-      userId,
-    },
-    {
-      id: createId('quest'),
-      questKey: 'focus_sprint',
-      title: 'Tuntaskan 1 Sesi Fokus Belajar bersama Frogy',
-      targetCount: 1,
-      currentCount: 0,
-      xpReward: 55,
-      coinReward: 25,
-      isCompleted: false,
-      date,
-      userId,
-    },
-  ];
+  return Object.entries(QUEST_REWARD_CONFIG).map(([questKey, cfg]) => ({
+    id: createId('quest'),
+    questKey,
+    title: cfg.title,
+    targetCount: cfg.targetCount,
+    currentCount: 0,
+    xpReward: cfg.xpReward,
+    coinReward: cfg.coinReward,
+    isCompleted: false,
+    date,
+    userId,
+  }));
 }
 
-function createInitialState(): AppState {
-  const today = getTodayStr();
-  const yesterday = getYesterdayStr();
-  const now = new Date().toISOString();
-  const defaultHash = hashPassword('belajar123');
-
-  const users: StoredUser[] = [
-    {
-      id: DEFAULT_USER_ID,
-      name: 'Nadia Putri',
-      email: 'nadia@frogystudy.app',
-      passwordHash: defaultHash,
-      xp: 480,
-      coins: 240,
-      streakCount: 5,
-      streakFreezes: 1,
-      lastActiveDate: today,
-      equippedItem: 'pita-pink',
-      equippedHat: 'pita-pink',
-      equippedGlasses: 'kacamata-bulat',
-      equippedBackground: 'bg-teratai',
-      equippedMascot: 'frogy',
-      createdAt: now,
-    },
-    {
-      id: 'user_raka_02',
-      name: 'Raka Pratama',
-      email: 'raka@kampus.ac.id',
-      passwordHash: defaultHash,
-      xp: 890,
-      coins: 320,
-      streakCount: 9,
-      lastActiveDate: today,
-      equippedItem: 'topi-wisuda',
-      equippedHat: 'topi-wisuda',
-      equippedGlasses: 'kacamata-pixel',
-      equippedBackground: 'bg-perpustakaan',
-      equippedMascot: 'fukurou',
-      createdAt: now,
-    },
-    {
-      id: 'user_salsa_03',
-      name: 'Salsa Wijaya',
-      email: 'salsa@kampus.ac.id',
-      passwordHash: defaultHash,
-      xp: 610,
-      coins: 190,
-      streakCount: 6,
-      lastActiveDate: yesterday,
-      equippedItem: 'mahkota-pink',
-      equippedHat: 'mahkota-pink',
-      equippedGlasses: 'kacamata-bintang',
-      equippedBackground: 'bg-sakura',
-      equippedMascot: 'neko',
-      createdAt: now,
-    },
-    {
-      id: 'user_budi_04',
-      name: 'Budi Santoso',
-      email: 'budi@kampus.ac.id',
-      passwordHash: defaultHash,
-      xp: 340,
-      coins: 150,
-      streakCount: 3,
-      lastActiveDate: today,
-      equippedItem: 'headphone-lofi',
-      equippedHat: 'headphone-lofi',
-      equippedGlasses: null,
-      equippedBackground: 'bg-teratai',
-      equippedMascot: 'shiba',
-      createdAt: now,
-    },
-  ];
-
-  const folders: StoredFolder[] = [
-    { id: 'folder_algo', name: 'Algoritma & Struktur Data', color: '#3E7B58', userId: DEFAULT_USER_ID, createdAt: now },
-    { id: 'folder_calc', name: 'Kalkulus Lanjut', color: '#2B8A9E', userId: DEFAULT_USER_ID, createdAt: now },
-    { id: 'folder_uiux', name: 'Desain UI/UX', color: '#FF4081', userId: DEFAULT_USER_ID, createdAt: now },
-    { id: 'folder_eng', name: 'Bahasa Inggris Akademik', color: '#E59524', userId: DEFAULT_USER_ID, createdAt: now },
-  ];
-
-  const files: StoredFile[] = [
-    {
-      id: 'file_graf_dijkstra',
-      title: 'Modul 04: Graf & Algoritma Dijkstra',
-      fileUrl: '/uploads/modul-04-graf-dijkstra.pdf',
-      fileType: 'PDF',
-      fileSize: 4200,
-      status: 'IN_PROGRESS',
-      notes:
-        '## Ringkasan Kunci\n- Dijkstra valid untuk bobot sisi non-negatif (`w >= 0`).\n- Kompleksitas dengan Binary Heap: `O((V + E) log V)`.\n- Relaksasi sisi dijalankan saat ditemukan jalur lebih pendek.',
-      contentText:
-        '# Modul 04: Graf & Algoritma Dijkstra\n\n## 1. Definisi Graf Berbobot\nGraf berbobot dinyatakan sebagai **G = (V, E)** di mana setiap sisi *(u, v)* memiliki bobot non-negatif **w(u, v) >= 0**.\n\n## 2. Inti Algoritma Dijkstra\n1. Inisialisasi `dist[source] = 0` dan simpul lain `Infinity`.\n2. Gunakan *Min-Priority Queue* untuk memilih simpul dengan jarak minimum.\n3. Lakukan relaksasi sisi hingga seluruh simpul tercapai.',
-      folderId: 'folder_algo',
-      userId: DEFAULT_USER_ID,
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: 'file_dp_catatan',
-      title: 'Catatan Kuliah: Dynamic Programming',
-      fileUrl: '/uploads/catatan-dynamic-programming.pdf',
-      fileType: 'PDF',
-      fileSize: 3900,
-      status: 'COMPLETED',
-      notes:
-        '# Poin Ujian DP\n- Cari *overlapping subproblems* terlebih dahulu.\n- Tentukan **base case** dan **state transition**.\n- Bandingkan top-down (memoization) vs bottom-up (tabulation).',
-      contentText:
-        '# Catatan Kuliah: Dynamic Programming\n\n## Dua Pilar Dynamic Programming\n- **Optimal Substructure**: Solusi optimal dibangun dari sub-masalah optimal.\n- **Overlapping Subproblems**: Sub-masalah dihitung berulang lalu disimpan dalam tabel.',
-      folderId: 'folder_algo',
-      userId: DEFAULT_USER_ID,
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: 'file_integral_lipat',
-      title: 'Rangkuman Integral Lipat Dua & Koordinat Polar',
-      fileUrl: '/uploads/kalkulus-integral-lipat-dua.pdf',
-      fileType: 'PDF',
-      fileSize: 3800,
-      status: 'UNREAD',
-      notes: '',
-      contentText:
-        '# Rangkuman Integral Lipat Dua & Koordinat Polar\n\n## 1. Teorema Fubini\nJika `f(x, y)` kontinu pada persegi panjang `R = [a, b] x [c, d]`, urutan integrasi `dx` dan `dy` dapat ditukar.\n\n## 2. Transformasi Polar\n- `x = r cos(theta)`\n- `y = r sin(theta)`\n- Elemen luas: `dA = r dr dtheta`.',
-      folderId: 'folder_calc',
-      userId: DEFAULT_USER_ID,
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: 'file_design_system',
-      title: 'Prinsip Hierarki Visual & Sistem Grid Bento',
-      fileUrl: '/uploads/panduan-hierarchy-tipografi.pdf',
-      fileType: 'PDF',
-      fileSize: 3600,
-      status: 'COMPLETED',
-      notes: 'Disiplin warna 60-30-10 menjaga fokus visual pada tombol aksi utama.',
-      contentText:
-        '# Prinsip Hierarki Visual & Sistem Grid Bento\n\n## Disiplin Warna 60-30-10\n- **60% Kanvas Netral**\n- **30% Permukaan Struktural**\n- **10% Warna Aksen Utama**',
-      folderId: 'folder_uiux',
-      userId: DEFAULT_USER_ID,
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: 'file_academic_essay',
-      title: 'Academic Writing: Argumentative Essay Structure',
-      fileUrl: '/uploads/template-essay-argumentatif.pdf',
-      fileType: 'PDF',
-      fileSize: 3500,
-      status: 'IN_PROGRESS',
-      notes: 'Pastikan setiap body paragraph memiliki topic sentence & counter-argument.',
-      contentText:
-        '# Academic Writing: Argumentative Essay Structure\n\n- **Introduction**: Hook, Background Context, Clear Thesis Statement\n- **Body Paragraphs**: Topic Sentence, Evidence, Critical Analysis\n- **Counter-Argument & Refutation**\n- **Conclusion**: Restate Thesis & Final Implication',
-      folderId: 'folder_eng',
-      userId: DEFAULT_USER_ID,
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: 'file_avl_tree',
-      title: 'Cheat Sheet Pohon AVL & Red-Black Tree',
-      fileUrl: '/uploads/cheatsheet-avl-redblack-tree.pdf',
-      fileType: 'PDF',
-      fileSize: 4100,
-      status: 'UNREAD',
-      notes: '',
-      contentText:
-        '# Cheat Sheet Pohon AVL & Red-Black Tree\n\n- **AVL Tree**: Balance factor `{-1, 0, +1}`, rotasi LL, RR, LR, RL.\n- **Red-Black Tree**: Root selalu hitam, tidak ada dua simpul merah berurutan.',
-      folderId: 'folder_algo',
-      userId: DEFAULT_USER_ID,
-      createdAt: now,
-      updatedAt: now,
-    },
-  ];
-
-  // Peer completed counts so leaderboard stays realistic
-  files.push(
-    {
-      id: 'file_peer_raka_1',
-      title: 'Peer Material Raka 1',
-      fileUrl: '/uploads/modul-04-graf-dijkstra.pdf',
-      fileType: 'PDF',
-      fileSize: 4200,
-      status: 'COMPLETED',
-      notes: '',
-      contentText: '',
-      folderId: null,
-      userId: 'user_raka_02',
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: 'file_peer_raka_2',
-      title: 'Peer Material Raka 2',
-      fileUrl: '/uploads/catatan-dynamic-programming.pdf',
-      fileType: 'PDF',
-      fileSize: 3900,
-      status: 'COMPLETED',
-      notes: '',
-      contentText: '',
-      folderId: null,
-      userId: 'user_raka_02',
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: 'file_peer_salsa_1',
-      title: 'Peer Material Salsa 1',
-      fileUrl: '/uploads/panduan-hierarchy-tipografi.pdf',
-      fileType: 'PDF',
-      fileSize: 3600,
-      status: 'COMPLETED',
-      notes: '',
-      contentText: '',
-      folderId: null,
-      userId: 'user_salsa_03',
-      createdAt: now,
-      updatedAt: now,
-    }
-  );
-
-  const inventory = [
-    { id: 'inv_1', userId: DEFAULT_USER_ID, shopItemId: 'shop_pita_pink', purchasedAt: now },
-    { id: 'inv_2', userId: DEFAULT_USER_ID, shopItemId: 'shop_kacamata_bulat', purchasedAt: now },
-    { id: 'inv_3', userId: DEFAULT_USER_ID, shopItemId: 'shop_bg_teratai', purchasedAt: now },
-    { id: 'inv_4', userId: 'user_raka_02', shopItemId: 'shop_topi_wisuda', purchasedAt: now },
-    { id: 'inv_5', userId: 'user_salsa_03', shopItemId: 'shop_mahkota_pink', purchasedAt: now },
-  ];
-
+function createEmptyState(): AppState {
   return {
-    users,
-    folders,
-    files,
-    quests: buildDailyQuestsForUser(DEFAULT_USER_ID, today),
-    inventory,
+    users: [],
+    folders: [],
+    files: [],
+    quests: [],
+    inventory: [],
     workspaces: {},
     townPresence: {},
+    transactions: [],
+    focusSessions: [],
   };
 }
 
 declare global {
-  var __frogyServerlessState: AppState | undefined;
+  var __animalStudyServerlessStateV2: AppState | undefined;
 }
 
 function loadState(): AppState {
-  if (globalThis.__frogyServerlessState) {
-    return globalThis.__frogyServerlessState;
+  if (globalThis.__animalStudyServerlessStateV2) {
+    return globalThis.__animalStudyServerlessStateV2;
   }
   try {
     if (fs.existsSync(PERSIST_FILE)) {
       const raw = fs.readFileSync(PERSIST_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as AppState;
+      const parsed = JSON.parse(raw) as Partial<AppState>;
       if (parsed && Array.isArray(parsed.users) && Array.isArray(parsed.files)) {
-        globalThis.__frogyServerlessState = parsed;
-        return parsed;
+        const hydrated: AppState = {
+          users: parsed.users,
+          folders: Array.isArray(parsed.folders) ? parsed.folders : [],
+          files: parsed.files,
+          quests: Array.isArray(parsed.quests) ? parsed.quests : [],
+          inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
+          workspaces: parsed.workspaces || {},
+          townPresence: parsed.townPresence || {},
+          transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+          focusSessions: Array.isArray(parsed.focusSessions) ? parsed.focusSessions : [],
+        };
+        globalThis.__animalStudyServerlessStateV2 = hydrated;
+        return hydrated;
       }
     }
   } catch {
-    // ignore tmp read errors
+    // Ignore corrupt tmp file and reinitialize cleanly
   }
-  const seeded = createInitialState();
-  globalThis.__frogyServerlessState = seeded;
-  saveState(seeded);
-  return seeded;
+  const fresh = createEmptyState();
+  globalThis.__animalStudyServerlessStateV2 = fresh;
+  saveState(fresh);
+  return fresh;
 }
 
 function saveState(state: AppState) {
-  globalThis.__frogyServerlessState = state;
+  globalThis.__animalStudyServerlessStateV2 = state;
   try {
     fs.writeFileSync(PERSIST_FILE, JSON.stringify(state), 'utf8');
   } catch {
-    // ignore tmp write failures on read-only environments
+    // Ignore read-only tmp environments
   }
 }
 
+function recordTx(
+  state: AppState,
+  userId: string,
+  type: string,
+  xpDelta: number,
+  coinsDelta: number,
+  reason: string
+) {
+  state.transactions.push({
+    id: createId('tx'),
+    userId,
+    type,
+    xpDelta: Math.trunc(xpDelta),
+    coinsDelta: Math.trunc(coinsDelta),
+    reason: reason.slice(0, 180),
+    createdAt: new Date().toISOString(),
+  });
+  if (state.transactions.length > 5000) {
+    state.transactions = state.transactions.slice(-3000);
+  }
+}
+
+function ensureUserInState(state: AppState, authUser: VerifiedUser): StoredUser {
+  let found = state.users.find((u) => u.id === authUser.uid);
+  if (found) {
+    ensureTodayQuests(state, found.id);
+    return found;
+  }
+
+  const now = new Date().toISOString();
+  const today = getTodayStr();
+  found = {
+    id: authUser.uid,
+    name: authUser.name || 'Pelajar AnimalStudy',
+    email: authUser.email || '',
+    xp: 120,
+    coins: 150,
+    streakCount: 1,
+    streakFreezes: 0,
+    lastActiveDate: today,
+    equippedItem: 'pita-pink',
+    equippedHat: 'pita-pink',
+    equippedGlasses: null,
+    equippedBackground: 'bg-teratai',
+    equippedMascot: 'frogy',
+    createdAt: now,
+  };
+  state.users.push(found);
+
+  const fAlgo = createId('folder');
+  const fUmum = createId('folder');
+  state.folders.push(
+    { id: fAlgo, name: 'Algoritma & Struktur Data', color: '#3E7B58', userId: found.id, createdAt: now },
+    { id: fUmum, name: 'Materi Kuliah Umum', color: '#FF4081', userId: found.id, createdAt: now }
+  );
+
+  state.files.push({
+    id: createId('file'),
+    title: 'Modul 04: Graf & Algoritma Dijkstra',
+    fileUrl: '/uploads/modul-04-graf-dijkstra.pdf',
+    fileType: 'PDF',
+    fileSize: 4200,
+    status: 'IN_PROGRESS',
+    notes: '## Ringkasan Kunci\n- Dijkstra valid untuk bobot non-negatif (`w >= 0`).',
+    contentText: '# Modul 04: Graf & Algoritma Dijkstra\n\nGraf berbobot G = (V, E) dengan w(u, v) >= 0.',
+    folderId: fAlgo,
+    userId: found.id,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  state.inventory.push(
+    { id: createId('inv'), userId: found.id, shopItemId: 'shop_pita_pink', purchasedAt: now },
+    { id: createId('inv'), userId: found.id, shopItemId: 'shop_bg_teratai', purchasedAt: now },
+    { id: createId('inv'), userId: found.id, shopItemId: 'shop_mascot_frogy', purchasedAt: now }
+  );
+
+  ensureTodayQuests(state, found.id);
+  saveState(state);
+  return found;
+}
+
 function toPublicUser(u: StoredUser) {
-  const lvl = calculateLevel(u.xp);
+  const lvl = calcLevel(u.xp);
   return {
     id: u.id,
     name: u.name,
@@ -719,13 +335,17 @@ function ensureTodayQuests(state: AppState, userId: string): StoredQuest[] {
   if (list.length === 0) {
     const fresh = buildDailyQuestsForUser(userId, today);
     state.quests.push(...fresh);
-    saveState(state);
     list = fresh;
   }
   return list;
 }
 
-function advanceDailyQuest(state: AppState, userId: string, questKey: string, delta = 1): StoredQuest | null {
+function advanceDailyQuest(
+  state: AppState,
+  userId: string,
+  questKey: string,
+  delta = 1
+): StoredQuest | null {
   ensureTodayQuests(state, userId);
   const today = getTodayStr();
   const quest = state.quests.find(
@@ -740,6 +360,7 @@ function advanceDailyQuest(state: AppState, userId: string, questKey: string, de
     if (user) {
       user.xp += quest.xpReward;
       user.coins += quest.coinReward;
+      recordTx(state, userId, 'quest_reward', quest.xpReward, quest.coinReward, `Misi: ${quest.questKey}`);
     }
     return quest;
   }
@@ -780,8 +401,9 @@ function hydrateFolder(state: AppState, folder: StoredFolder) {
 
 function hydrateFile(state: AppState, file: StoredFile) {
   const folder = file.folderId ? state.folders.find((f) => f.id === file.folderId) : null;
+  const { storageKey: _hiddenStorageKey, ...safeFile } = file;
   return {
-    ...file,
+    ...safeFile,
     folderName: folder?.name || null,
     folderColor: folder?.color || null,
   };
@@ -806,41 +428,38 @@ function getHeader(req: any, name: string): string {
   return typeof v === 'string' ? v : '';
 }
 
-async function readRawBuffer(req: any): Promise<Buffer> {
+async function readRawBuffer(req: any, maxBytes = MAX_UPLOAD_BYTES + 1024 * 1024): Promise<Buffer> {
   if (Buffer.isBuffer(req.body)) return req.body;
   if (typeof req.body === 'string') return Buffer.from(req.body, 'utf8');
   return await new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
+    let total = 0;
     req.on('data', (chunk: any) => {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        reject(new ValidationError('Ukuran permintaan melebihi batas maksimal 20 MB.', 413));
+        return;
+      }
+      chunks.push(buf);
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
 
-async function readJsonBody(req: any): Promise<Record<string, any>> {
+async function readJsonBody(req: any): Promise<Record<string, unknown>> {
   if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
-    return req.body;
+    return req.body as Record<string, unknown>;
   }
+  const buf = await readRawBuffer(req, 1_500_000);
+  const raw = buf.toString('utf8').trim();
+  if (!raw) return {};
   try {
-    const buf = await readRawBuffer(req);
-    const raw = buf.toString('utf8').trim();
-    return raw ? JSON.parse(raw) : {};
+    return JSON.parse(raw) as Record<string, unknown>;
   } catch {
-    return {};
+    throw new ValidationError('Format JSON permintaan tidak valid.');
   }
-}
-
-function inferFileType(filename: string, mimeType = ''): string {
-  const ext = path.extname(filename).toLowerCase();
-  if (ext === '.pdf' || mimeType.includes('pdf')) return 'PDF';
-  if (ext === '.doc' || ext === '.docx' || mimeType.includes('word')) return 'DOCX';
-  if (ext === '.ppt' || ext === '.pptx' || mimeType.includes('presentation')) return 'PPTX';
-  if (['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext) || mimeType.startsWith('image/')) return 'IMAGE';
-  if (ext === '.md') return 'MD';
-  if (ext === '.txt' || mimeType.startsWith('text/')) return 'TXT';
-  return ext.replace('.', '').toUpperCase() || 'FILE';
 }
 
 function parseSimpleMultipart(rawBuf: Buffer, contentType: string) {
@@ -882,7 +501,6 @@ function parseRoute(req: any) {
   const qIdx = rawUrl.indexOf('?');
   const query = new URLSearchParams(qIdx >= 0 ? rawUrl.slice(qIdx + 1) : '');
 
-  // Merge req.query entries cleanly (Vercel populates req.query from rewrites)
   if (req.query && typeof req.query === 'object') {
     for (const [k, v] of Object.entries(req.query)) {
       if (k === '__route') continue;
@@ -892,7 +510,6 @@ function parseRoute(req: any) {
     }
   }
 
-  // 1. Prefer explicit __route query param injected by vercel.json rewrites
   const routeParam = req.query?.__route ?? query.get('__route');
   const explicitRoute = Array.isArray(routeParam)
     ? routeParam.map(String).join('/')
@@ -907,7 +524,6 @@ function parseRoute(req: any) {
     return { clean: normalizedExplicit, query };
   }
 
-  // 2. Fallback to Vercel original URI / proxy headers before req.url
   const candidateUris = [
     getHeader(req, 'x-vercel-original-uri'),
     getHeader(req, 'x-forwarded-uri'),
@@ -930,18 +546,16 @@ function parseRoute(req: any) {
   return { clean, query };
 }
 
-function getAuthedUserId(req: any, state: AppState): string {
-  const authHeader = getHeader(req, 'authorization');
-  if (authHeader.startsWith('Bearer ')) {
-    const verified = verifyToken(authHeader.slice(7).trim());
-    if (verified && state.users.some((u) => u.id === verified.userId)) {
-      return verified.userId;
-    }
-  }
-  return DEFAULT_USER_ID;
+function getPrivateUserDir(uid: string): string {
+  const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const dir = path.join(PRIVATE_UPLOAD_ROOT, safeUid);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
 }
 
 export default async function handler(req: any, res: any) {
+  const requestId = applyApiSecurityHeaders(req, res);
+
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;
     res.end();
@@ -949,86 +563,110 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const state = loadState();
     const { clean, query } = parseRoute(req);
     const method = String(req.method || 'GET').toUpperCase();
-    const userId = getAuthedUserId(req, state);
 
-    // Health check
-    if (clean === 'health') {
+    // 1. Explicit public health check
+    if (clean === 'health' && method === 'GET') {
       return sendJson(res, 200, { ok: true, serverless: true, timestamp: new Date().toISOString() });
     }
 
-    // Auth
-    if (clean === 'auth/register' && method === 'POST') {
-      const { name, email, password } = await readJsonBody(req);
-      if (!String(name || '').trim() || !String(email || '').trim() || !password || String(password).length < 6) {
-        return sendJson(res, 400, { error: 'Nama, email valid, dan kata sandi (min. 6 karakter) wajib diisi.' });
+    // 2. Explicit isolated read-only public demo endpoints (never touches real database)
+    if (clean.startsWith('demo/') || clean === 'demo') {
+      if (method !== 'GET') {
+        return sendJson(res, 403, { error: 'Mode demo bersifat baca-saja. Silakan masuk untuk menyimpan perubahan.' });
       }
-      const normEmail = String(email).trim().toLowerCase();
-      if (state.users.some((u) => u.email.toLowerCase() === normEmail)) {
-        return sendJson(res, 409, { error: 'Email sudah terdaftar. Silakan masuk dengan akun tersebut.' });
+      const allowedDemo = await enforceRateLimit('demo', extractClientIp(req), res);
+      if (!allowedDemo) return;
+
+      const demo = getDemoBundle();
+      if (clean === 'demo/dashboard') {
+        return sendJson(res, 200, {
+          isDemo: true,
+          user: demo.user,
+          frogyMood: 'happy',
+          frogyMessage: 'Mode Pratinjau Demo aktif. Masuk dengan Google untuk menyimpan progresmu!',
+          dailyGoal: { completedToday: 1, targetToday: 2, percent: 50 },
+          stats: {
+            totalFiles: demo.files.length,
+            completedFiles: demo.stats.completedFiles,
+            inProgressFiles: demo.stats.inProgressFiles,
+            totalFolders: demo.folders.length,
+          },
+          dailyQuests: demo.quests,
+          recentFiles: demo.files,
+          folders: demo.folders,
+        });
       }
-      const now = new Date().toISOString();
-      const newUser: StoredUser = {
-        id: createId('user'),
-        name: String(name).trim(),
-        email: normEmail,
-        passwordHash: hashPassword(String(password)),
-        xp: 0,
-        coins: 100,
-        streakCount: 0,
-        lastActiveDate: getTodayStr(),
-        equippedItem: 'pita-pink',
-        equippedHat: null,
-        equippedGlasses: null,
-        equippedBackground: null,
-        equippedMascot: 'frogy',
-        createdAt: now,
-      };
-      state.users.push(newUser);
-      state.folders.push(
-        { id: createId('folder'), name: 'Materi Kuliah Umum', color: '#839174', userId: newUser.id, createdAt: now },
-        { id: createId('folder'), name: 'Tugas & Latihan', color: '#FF4081', userId: newUser.id, createdAt: now }
-      );
-      ensureTodayQuests(state, newUser.id);
-      saveState(state);
-      return sendJson(res, 201, { token: signToken(newUser.id), user: toPublicUser(newUser), serverless: true });
+      if (clean === 'demo/files') return sendJson(res, 200, { isDemo: true, files: demo.files });
+      if (clean === 'demo/folders') return sendJson(res, 200, { isDemo: true, folders: demo.folders });
+      if (clean === 'demo/shop') return sendJson(res, 200, { isDemo: true, user: demo.user, items: demo.shopItems });
+      if (clean === 'demo/quests') return sendJson(res, 200, { isDemo: true, quests: demo.quests, user: demo.user });
+      if (clean === 'demo/leaderboard') return sendJson(res, 200, { isDemo: true, entries: demo.leaderboard });
+      if (clean === 'demo/lobby/presence') return sendJson(res, 200, { isDemo: true, entries: demo.lobbyPresence });
+      return sendJson(res, 200, demo);
     }
 
-    if (clean === 'auth/login' && method === 'POST') {
-      const { email, password } = await readJsonBody(req);
-      if (!String(email || '').trim() || !password) {
-        return sendJson(res, 400, { error: 'Email dan kata sandi wajib diisi.' });
-      }
-      const found = state.users.find((u) => u.email.toLowerCase() === String(email).trim().toLowerCase());
-      if (!found || !verifyPassword(String(password), found.passwordHash)) {
-        return sendJson(res, 401, { error: 'Email atau kata sandi tidak cocok.' });
-      }
-      ensureTodayQuests(state, found.id);
-      saveState(state);
-      return sendJson(res, 200, { token: signToken(found.id), user: toPublicUser(found), serverless: true });
-    }
+    // 3. Every other endpoint REQUIRES a verified Firebase ID token
+    const authUser = await requireUser(req);
+    const state = loadState();
+    const user = ensureUserInState(state, authUser);
+    const userId = user.id;
 
+    // Auth /me
     if (clean === 'auth/me' && method === 'GET') {
-      const found = state.users.find((u) => u.id === userId) || state.users[0];
-      return sendJson(res, 200, { user: toPublicUser(found), serverless: true });
+      return sendJson(res, 200, { user: toPublicUser(user), serverless: true });
+    }
+
+    // Account Export & Delete (Data Sovereignty)
+    if (clean === 'account/export' && method === 'GET') {
+      logSecurityEvent('account_exported', { requestId, uid: userId });
+      return sendJson(res, 200, {
+        exportedAt: new Date().toISOString(),
+        user: toPublicUser(user),
+        folders: state.folders.filter((f) => f.userId === userId),
+        files: state.files.filter((f) => f.userId === userId).map((f) => hydrateFile(state, f)),
+        transactions: state.transactions.filter((t) => t.userId === userId),
+      });
+    }
+
+    if (clean === 'account' && method === 'DELETE') {
+      state.files = state.files.filter((f) => f.userId !== userId);
+      state.folders = state.folders.filter((f) => f.userId !== userId);
+      state.quests = state.quests.filter((q) => q.userId !== userId);
+      state.inventory = state.inventory.filter((i) => i.userId !== userId);
+      state.transactions = state.transactions.filter((t) => t.userId !== userId);
+      state.focusSessions = state.focusSessions.filter((s) => s.userId !== userId);
+      delete state.townPresence[userId];
+      for (const k of Object.keys(state.workspaces)) {
+        if (k.startsWith(`${userId}:`)) delete state.workspaces[k];
+      }
+      state.users = state.users.filter((u) => u.id !== userId);
+      try {
+        fs.rmSync(getPrivateUserDir(userId), { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup failure
+      }
+      saveState(state);
+      logSecurityEvent('account_deleted', { requestId, uid: userId });
+      return sendJson(res, 200, { deleted: true });
     }
 
     // Dashboard
     if (clean === 'dashboard' && method === 'GET') {
-      const found = state.users.find((u) => u.id === userId) || state.users[0];
-      const quests = ensureTodayQuests(state, found.id);
-      const userFolders = state.folders.filter((f) => f.userId === found.id).map((f) => hydrateFolder(state, f));
+      const quests = ensureTodayQuests(state, userId);
+      const userFolders = state.folders
+        .filter((f) => f.userId === userId)
+        .map((f) => hydrateFolder(state, f));
       const userFiles = state.files
-        .filter((f) => f.userId === found.id)
+        .filter((f) => f.userId === userId)
         .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
         .map((f) => hydrateFile(state, f));
       const completeQuest = quests.find((q) => q.questKey === 'complete_file');
       const completedToday = completeQuest?.currentCount ?? 0;
       const targetToday = completeQuest?.targetCount ?? 2;
       return sendJson(res, 200, {
-        user: toPublicUser(found),
+        user: toPublicUser(user),
         frogyMood: completedToday >= targetToday ? 'celebrating' : 'happy',
         frogyMessage: 'Yuk lanjutkan belajarmu hari ini bersama Frogy!',
         dailyGoal: {
@@ -1057,19 +695,15 @@ export default async function handler(req: any, res: any) {
     }
 
     if (clean === 'folders' && method === 'POST') {
-      const { name, color } = await readJsonBody(req);
-      if (!String(name || '').trim()) {
-        return sendJson(res, 400, { error: 'Nama folder tidak boleh kosong.' });
-      }
-      const user = state.users.find((u) => u.id === userId)!;
+      const parsed = parseWithSchema(FolderCreateSchema, await readJsonBody(req));
       const beforeXp = user.xp;
       const beforeCoins = user.coins;
-      const beforeLevel = calculateLevel(beforeXp).level;
+      const beforeLevel = calcLevel(beforeXp).level;
 
       const folder: StoredFolder = {
         id: createId('folder'),
-        name: String(name).trim(),
-        color: /^#[0-9A-Fa-f]{6}$/.test(String(color || '')) ? String(color) : '#839174',
+        name: parsed.name,
+        color: parsed.color || '#839174',
         userId,
         createdAt: new Date().toISOString(),
       };
@@ -1107,7 +741,7 @@ export default async function handler(req: any, res: any) {
       return sendJson(res, 200, { deleted: true });
     }
 
-    // Files
+    // Files list
     if (clean === 'files' && method === 'GET') {
       const folderId = query.get('folderId');
       const status = query.get('status');
@@ -1132,28 +766,31 @@ export default async function handler(req: any, res: any) {
     }
 
     if (clean === 'files/note' && method === 'POST') {
-      const { title, content, folderId } = await readJsonBody(req);
-      if (!String(title || '').trim()) {
-        return sendJson(res, 400, { error: 'Judul catatan wajib diisi.' });
+      const parsed = parseWithSchema(NoteCreateSchema, await readJsonBody(req));
+      if (
+        parsed.folderId &&
+        !state.folders.some((f) => f.id === parsed.folderId && f.userId === userId)
+      ) {
+        return sendJson(res, 404, { error: 'Folder tujuan tidak ditemukan.' });
       }
-      const user = state.users.find((u) => u.id === userId)!;
       const beforeXp = user.xp;
       const beforeCoins = user.coins;
-      const beforeLevel = calculateLevel(beforeXp).level;
+      const beforeLevel = calcLevel(beforeXp).level;
       const now = new Date().toISOString();
       const bodyText =
-        String(content || '').trim() ||
-        `# ${String(title).trim()}\n\n## Poin Penting\n- Tulis ringkasan materi di sini...`;
+        parsed.content?.trim() ||
+        `# ${parsed.title}\n\n## Poin Penting\n- Tulis ringkasan materi di sini...`;
       const created: StoredFile = {
         id: createId('file'),
-        title: String(title).trim(),
+        title: parsed.title,
         fileUrl: '#local-study-note',
         fileType: 'MD',
+        mimeType: 'text/markdown; charset=utf-8',
         fileSize: Buffer.byteLength(bodyText, 'utf8'),
         status: 'IN_PROGRESS',
         notes: bodyText,
         contentText: bodyText,
-        folderId: folderId || null,
+        folderId: parsed.folderId || null,
         userId,
         createdAt: now,
         updatedAt: now,
@@ -1180,66 +817,91 @@ export default async function handler(req: any, res: any) {
     }
 
     if ((clean === 'files/upload' || clean === 'files/upload-binary') && method === 'POST') {
-      const contentType = getHeader(req, 'content-type');
-      let filename = 'materi.pdf';
-      let mimeType = '';
-      let title = '';
-      let folderId: string | null = null;
-      let fileSize = 0;
-      let contentText = '';
-
-      if (contentType.includes('multipart/form-data')) {
-        const rawBuf = await readRawBuffer(req);
-        const parts = parseSimpleMultipart(rawBuf, contentType) || [];
-        const filePart = parts.find((p) => p.filename !== undefined);
-        if (!filePart) {
-          return sendJson(res, 400, { error: 'Silakan pilih file untuk diunggah.' });
-        }
-        filename = filePart.filename || 'materi.pdf';
-        mimeType = filePart.contentType || '';
-        fileSize = filePart.data.length;
-        const titlePart = parts.find((p) => p.name === 'title');
-        const folderPart = parts.find((p) => p.name === 'folderId');
-        title = titlePart ? titlePart.data.toString('utf8').trim() : '';
-        folderId = folderPart ? folderPart.data.toString('utf8').trim() || null : null;
-        const inferred = inferFileType(filename, mimeType);
-        if (inferred === 'MD' || inferred === 'TXT') {
-          contentText = filePart.data.toString('utf8').slice(0, 20000);
-        }
-      } else {
-        const body = await readJsonBody(req);
-        filename = String(body.filename || body.title || 'materi.pdf');
-        mimeType = String(body.mimeType || '');
-        title = String(body.title || '').trim();
-        folderId = body.folderId || null;
-        fileSize = Number(body.fileSize || 0);
-        contentText = String(body.contentText || '').slice(0, 20000);
+      const allowed = await enforceRateLimit('upload', userId, res);
+      if (!allowed) {
+        logSecurityEvent('rate_limited', { requestId, uid: userId, route: clean });
+        return;
       }
 
-      const fileType = inferFileType(filename, mimeType);
-      const cleanName = title || path.basename(filename, path.extname(filename)) || 'Materi Baru';
+      const contentType = getHeader(req, 'content-type');
+      if (!contentType.includes('multipart/form-data')) {
+        return sendJson(res, 400, { error: 'Unggahan harus menggunakan multipart/form-data.' });
+      }
+
+      const rawBuf = await readRawBuffer(req);
+      const parts = parseSimpleMultipart(rawBuf, contentType) || [];
+      const filePart = parts.find((p) => p.filename !== undefined);
+      if (!filePart) {
+        return sendJson(res, 400, { error: 'Silakan pilih file untuk diunggah.' });
+      }
+
+      let verified;
+      try {
+        verified = await validateUploadedFile(
+          filePart.data,
+          filePart.filename || 'materi.pdf',
+          filePart.contentType
+        );
+      } catch (err: any) {
+        logSecurityEvent('upload_rejected', {
+          requestId,
+          uid: userId,
+          reason: err?.message || 'invalid_file',
+        });
+        return sendJson(res, 400, {
+          error: err?.message || 'Jenis atau konten file tidak diizinkan.',
+        });
+      }
+
+      const titlePart = parts.find((p) => p.name === 'title');
+      const folderPart = parts.find((p) => p.name === 'folderId');
+      const rawTitle = titlePart ? titlePart.data.toString('utf8').trim() : '';
+      const folderId = folderPart ? folderPart.data.toString('utf8').trim() || null : null;
+
+      if (folderId && !state.folders.some((f) => f.id === folderId && f.userId === userId)) {
+        return sendJson(res, 404, { error: 'Folder tujuan tidak ditemukan.' });
+      }
+
+      const cleanName = (
+        rawTitle ||
+        path.basename(filePart.filename || 'Materi Baru', path.extname(filePart.filename || '')) ||
+        'Materi Baru'
+      ).slice(0, 160);
+
+      let contentText = '';
+      if (verified.fileType === 'MD' || verified.fileType === 'TXT') {
+        contentText = filePart.data.toString('utf8').slice(0, 20000);
+      }
+
+      // Store binary in private owner-scoped path (never public /uploads)
+      const privateDir = getPrivateUserDir(userId);
+      fs.writeFileSync(path.join(privateDir, verified.storageKey), filePart.data);
+
+      const newFileId = createId('file');
+      const privateUrl = `/api/files/${newFileId}/download`;
 
       if (clean === 'files/upload-binary') {
         return sendJson(res, 201, {
           fileUrl: '#local-indexeddb-blob',
-          fileType,
-          fileSize,
+          fileType: verified.fileType,
+          fileSize: filePart.data.length,
           contentText,
           originalName: cleanName,
         });
       }
 
-      const user = state.users.find((u) => u.id === userId)!;
       const beforeXp = user.xp;
       const beforeCoins = user.coins;
-      const beforeLevel = calculateLevel(beforeXp).level;
+      const beforeLevel = calcLevel(beforeXp).level;
       const now = new Date().toISOString();
       const created: StoredFile = {
-        id: createId('file'),
+        id: newFileId,
         title: cleanName,
-        fileUrl: '#local-indexeddb-blob',
-        fileType,
-        fileSize,
+        fileUrl: privateUrl,
+        storageKey: verified.storageKey,
+        mimeType: verified.mimeType,
+        fileType: verified.fileType,
+        fileSize: filePart.data.length,
         status: 'UNREAD',
         notes: '',
         contentText,
@@ -1269,11 +931,117 @@ export default async function handler(req: any, res: any) {
       });
     }
 
+    // Authenticated file download / stream with ownership verification
+    const fileDownloadMatch = clean.match(/^files\/([^/]+)\/download$/);
+    if (fileDownloadMatch && method === 'GET') {
+      const fileId = fileDownloadMatch[1];
+      const file = state.files.find((f) => f.id === fileId && f.userId === userId);
+      if (!file) return sendJson(res, 404, { error: 'File materi tidak ditemukan.' });
+
+      if (file.fileUrl.startsWith('/uploads/')) {
+        const sampleName = path.basename(file.fileUrl);
+        if (!PUBLIC_SAMPLE_PDFS.has(sampleName)) {
+          return sendJson(res, 404, { error: 'Berkas tidak tersedia.' });
+        }
+        const samplePath = path.resolve(process.cwd(), 'public', 'uploads', sampleName);
+        if (!fs.existsSync(samplePath)) return sendJson(res, 404, { error: 'Berkas tidak ditemukan.' });
+        const buf = fs.readFileSync(samplePath);
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="${sampleName}"`);
+        res.statusCode = 200;
+        res.end(buf);
+        return;
+      }
+
+      if (!file.storageKey) {
+        return sendJson(res, 404, { error: 'Berkas fisik tidak ditemukan.' });
+      }
+      const targetPath = path.join(getPrivateUserDir(userId), path.basename(file.storageKey));
+      if (!fs.existsSync(targetPath)) {
+        return sendJson(res, 404, { error: 'Berkas tidak ditemukan di penyimpanan.' });
+      }
+      const buf = fs.readFileSync(targetPath);
+      const mime = file.mimeType || 'application/octet-stream';
+      const safeInline =
+        mime === 'application/pdf' || mime.startsWith('image/');
+      const forceAttach = query.get('download') === '1' || !safeInline;
+      const safeDownloadName =
+        file.title.replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 100) || 'materi';
+      res.setHeader('Content-Type', mime);
+      res.setHeader(
+        'Content-Disposition',
+        `${forceAttach ? 'attachment' : 'inline'}; filename="${safeDownloadName}"`
+      );
+      res.statusCode = 200;
+      res.end(buf);
+      return;
+    }
+
+    // Complete file endpoint (idempotent server-authoritative action)
+    const fileCompleteMatch = clean.match(/^files\/([^/]+)\/complete$/);
+    if (fileCompleteMatch && method === 'POST') {
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
+
+      const fileId = fileCompleteMatch[1];
+      const file = state.files.find((f) => f.id === fileId && f.userId === userId);
+      if (!file) return sendJson(res, 404, { error: 'File tidak ditemukan.' });
+
+      if (file.status === 'COMPLETED') {
+        return sendJson(res, 200, {
+          file: hydrateFile(state, file),
+          user: toPublicUser(user),
+          reward: null,
+        });
+      }
+
+      const beforeXp = user.xp;
+      const beforeCoins = user.coins;
+      const beforeLevel = calcLevel(beforeXp).level;
+      file.status = 'COMPLETED';
+      file.updatedAt = new Date().toISOString();
+      user.xp += FILE_COMPLETE_REWARD.xp;
+      user.coins += FILE_COMPLETE_REWARD.coins;
+      recordTx(
+        state,
+        userId,
+        'file_complete',
+        FILE_COMPLETE_REWARD.xp,
+        FILE_COMPLETE_REWARD.coins,
+        `Menyelesaikan materi: ${file.title}`
+      );
+      const streakRes = touchUserStreak(state, userId);
+      const completedQuests = [];
+      const q = advanceDailyQuest(state, userId, 'complete_file', 1);
+      if (q) completedQuests.push(q);
+      saveState(state);
+      const afterUser = toPublicUser(user);
+      return sendJson(res, 200, {
+        file: hydrateFile(state, file),
+        user: afterUser,
+        reward: {
+          xpGained: afterUser.xp - beforeXp,
+          coinsGained: afterUser.coins - beforeCoins,
+          streakUpdated: streakRes.streakUpdated,
+          newStreak: streakRes.newStreak,
+          streakFreezeUsed: streakRes.streakFreezeUsed,
+          leveledUp: afterUser.level > beforeLevel,
+          newLevel: afterUser.level,
+          completedQuests,
+        },
+      });
+    }
+
     const fileSubMatch = clean.match(/^files\/([^/]+)\/(folder|status|notes|workspace)$/);
     if (fileSubMatch) {
       const fileId = fileSubMatch[1];
       const sub = fileSubMatch[2];
       const file = state.files.find((f) => f.id === fileId && f.userId === userId);
+
+      if (!file) {
+        logSecurityEvent('ownership_denied', { requestId, uid: userId, resource: `file:${fileId}` });
+        return sendJson(res, 404, { error: 'File tidak ditemukan.' });
+      }
 
       if (sub === 'workspace') {
         const wsKey = `${userId}:${fileId}`;
@@ -1285,13 +1053,13 @@ export default async function handler(req: any, res: any) {
           });
         }
         if (method === 'PUT') {
-          if (!file) return sendJson(res, 404, { error: 'File tidak ditemukan.' });
-          const { pages, materialEdit } = await readJsonBody(req);
+          const raw = await readJsonBody(req);
+          const parsed = parseWithSchema(WorkspaceSaveSchema, { pages: raw.pages ?? [] });
           const prev = state.workspaces[wsKey] || { pages: [], materialEdit: null, updatedAt: '' };
           const now = new Date().toISOString();
           state.workspaces[wsKey] = {
-            pages: pages !== undefined ? (Array.isArray(pages) ? pages : []) : prev.pages,
-            materialEdit: materialEdit !== undefined ? materialEdit : prev.materialEdit,
+            pages: parsed.pages,
+            materialEdit: raw.materialEdit !== undefined ? raw.materialEdit : prev.materialEdit,
             updatedAt: now,
           };
           saveState(state);
@@ -1299,33 +1067,44 @@ export default async function handler(req: any, res: any) {
         }
       }
 
-      if (!file) return sendJson(res, 404, { error: 'File tidak ditemukan.' });
-
       if (sub === 'folder' && method === 'PATCH') {
-        const { folderId } = await readJsonBody(req);
-        file.folderId = folderId || null;
+        const parsed = parseWithSchema(FileMoveFolderSchema, await readJsonBody(req));
+        if (
+          parsed.folderId &&
+          !state.folders.some((f) => f.id === parsed.folderId && f.userId === userId)
+        ) {
+          return sendJson(res, 404, { error: 'Folder tujuan tidak ditemukan.' });
+        }
+        file.folderId = parsed.folderId || null;
         file.updatedAt = new Date().toISOString();
         saveState(state);
         return sendJson(res, 200, { updated: true });
       }
 
       if (sub === 'status' && method === 'PATCH') {
-        const { status } = await readJsonBody(req);
-        if (!status || !['UNREAD', 'IN_PROGRESS', 'COMPLETED'].includes(status)) {
-          return sendJson(res, 400, { error: 'Status tidak valid.' });
-        }
+        const allowed = await enforceRateLimit('economy', userId, res);
+        if (!allowed) return;
+
+        const parsed = parseWithSchema(FileStatusUpdateSchema, await readJsonBody(req));
         const prevStatus = file.status;
-        file.status = status;
+        file.status = parsed.status;
         file.updatedAt = new Date().toISOString();
-        const user = state.users.find((u) => u.id === userId)!;
         let reward = null;
 
-        if (status === 'COMPLETED' && prevStatus !== 'COMPLETED') {
+        if (parsed.status === 'COMPLETED' && prevStatus !== 'COMPLETED') {
           const beforeXp = user.xp;
           const beforeCoins = user.coins;
-          const beforeLevel = calculateLevel(beforeXp).level;
-          user.xp += 50;
-          user.coins += 20;
+          const beforeLevel = calcLevel(beforeXp).level;
+          user.xp += FILE_COMPLETE_REWARD.xp;
+          user.coins += FILE_COMPLETE_REWARD.coins;
+          recordTx(
+            state,
+            userId,
+            'file_complete',
+            FILE_COMPLETE_REWARD.xp,
+            FILE_COMPLETE_REWARD.coins,
+            `Menyelesaikan materi: ${file.title}`
+          );
           const streakRes = touchUserStreak(state, userId);
           const completedQuests = [];
           const q = advanceDailyQuest(state, userId, 'complete_file', 1);
@@ -1351,20 +1130,18 @@ export default async function handler(req: any, res: any) {
       }
 
       if (sub === 'notes' && method === 'PATCH') {
-        const { notes } = await readJsonBody(req);
-        const user = state.users.find((u) => u.id === userId)!;
+        const parsed = parseWithSchema(FileNotesUpdateSchema, await readJsonBody(req));
         const beforeXp = user.xp;
         const beforeCoins = user.coins;
-        const beforeLevel = calculateLevel(beforeXp).level;
-        const nextNotes = String(notes ?? '');
+        const beforeLevel = calcLevel(beforeXp).level;
         const nextStatus =
-          file.status === 'UNREAD' && nextNotes.trim().length > 0 ? 'IN_PROGRESS' : file.status;
-        file.notes = nextNotes;
-        if (file.fileType === 'MD') file.contentText = nextNotes;
+          file.status === 'UNREAD' && parsed.notes.trim().length > 0 ? 'IN_PROGRESS' : file.status;
+        file.notes = parsed.notes;
+        if (file.fileType === 'MD') file.contentText = parsed.notes;
         file.status = nextStatus;
         file.updatedAt = new Date().toISOString();
         const completedQuests = [];
-        if (nextNotes.trim().length >= 5) {
+        if (parsed.notes.trim().length >= 5) {
           const q = advanceDailyQuest(state, userId, 'save_notes', 1);
           if (q) completedQuests.push(q);
         }
@@ -1399,6 +1176,14 @@ export default async function handler(req: any, res: any) {
         return sendJson(res, 200, { file: hydrateFile(state, state.files[idx]) });
       }
       if (method === 'DELETE') {
+        const removed = state.files[idx];
+        if (removed.storageKey) {
+          try {
+            fs.unlinkSync(path.join(getPrivateUserDir(userId), path.basename(removed.storageKey)));
+          } catch {
+            // Ignore unlink miss
+          }
+        }
         state.files.splice(idx, 1);
         saveState(state);
         return sendJson(res, 200, { deleted: true });
@@ -1407,9 +1192,8 @@ export default async function handler(req: any, res: any) {
 
     // Shop
     if (clean === 'shop' && method === 'GET') {
-      const user = state.users.find((u) => u.id === userId) || state.users[0];
       const ownedSet = new Set(
-        state.inventory.filter((i) => i.userId === user.id).map((i) => i.shopItemId)
+        state.inventory.filter((i) => i.userId === userId).map((i) => i.shopItemId)
       );
       const activeMascot = user.equippedMascot || 'frogy';
       const items = SHOP_CATALOG.map((item) => {
@@ -1429,11 +1213,13 @@ export default async function handler(req: any, res: any) {
     }
 
     if (clean === 'shop/buy' && method === 'POST') {
-      const { itemId } = await readJsonBody(req);
-      const item = SHOP_CATALOG.find((i) => i.id === itemId);
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
+
+      const parsed = parseWithSchema(ShopBuySchema, await readJsonBody(req));
+      const item = SHOP_CATALOG.find((i) => i.id === parsed.itemId);
       if (!item) return sendJson(res, 404, { error: 'Item toko tidak ditemukan.' });
 
-      const user = state.users.find((u) => u.id === userId)!;
       const isUtility = item.category === 'Utility';
       if (!isUtility) {
         const alreadyOwned =
@@ -1453,9 +1239,11 @@ export default async function handler(req: any, res: any) {
 
       const beforeXp = user.xp;
       const beforeCoinsAfterBuy = user.coins - item.price;
-      const beforeLevel = calculateLevel(beforeXp).level;
+      const beforeLevel = calcLevel(beforeXp).level;
 
       user.coins -= item.price;
+      recordTx(state, userId, 'shop_buy', 0, -item.price, `Membeli: ${item.name}`);
+
       if (isUtility) {
         user.streakFreezes = Math.min(5, (user.streakFreezes ?? 0) + 1);
       } else {
@@ -1493,19 +1281,18 @@ export default async function handler(req: any, res: any) {
     }
 
     if (clean === 'shop/equip' && method === 'POST') {
-      const { itemId, unequipCategory } = await readJsonBody(req);
-      const user = state.users.find((u) => u.id === userId)!;
+      const parsed = parseWithSchema(ShopEquipSchema, await readJsonBody(req));
 
-      if (unequipCategory) {
-        if (unequipCategory === 'Hat') user.equippedHat = null;
-        else if (unequipCategory === 'Glasses') user.equippedGlasses = null;
-        else if (unequipCategory === 'Background') user.equippedBackground = null;
-        else if (unequipCategory === 'Mascot') user.equippedMascot = 'frogy';
+      if (parsed.unequipCategory) {
+        if (parsed.unequipCategory === 'Hat') user.equippedHat = null;
+        else if (parsed.unequipCategory === 'Glasses') user.equippedGlasses = null;
+        else if (parsed.unequipCategory === 'Background') user.equippedBackground = null;
+        else if (parsed.unequipCategory === 'Mascot') user.equippedMascot = 'frogy';
         saveState(state);
         return sendJson(res, 200, { user: toPublicUser(user) });
       }
 
-      const item = SHOP_CATALOG.find((i) => i.id === itemId);
+      const item = SHOP_CATALOG.find((i) => i.id === parsed.itemId);
       if (!item) return sendJson(res, 404, { error: 'Item tidak ditemukan.' });
       const owned =
         item.slug === 'frogy' ||
@@ -1516,7 +1303,7 @@ export default async function handler(req: any, res: any) {
 
       const beforeXp = user.xp;
       const beforeCoins = user.coins;
-      const beforeLevel = calculateLevel(beforeXp).level;
+      const beforeLevel = calcLevel(beforeXp).level;
       user.equippedItem = item.slug;
       if (item.category === 'Hat') user.equippedHat = item.slug;
       else if (item.category === 'Glasses') user.equippedGlasses = item.slug;
@@ -1545,21 +1332,19 @@ export default async function handler(req: any, res: any) {
     // Quests
     if (clean === 'quests' && method === 'GET') {
       const quests = ensureTodayQuests(state, userId);
-      const user = state.users.find((u) => u.id === userId) || state.users[0];
       return sendJson(res, 200, { quests, user: toPublicUser(user) });
     }
 
     if (clean === 'quests/trigger' && method === 'POST') {
-      const { questKey } = await readJsonBody(req);
-      if (!questKey || !['daily_checkin', 'focus_sprint'].includes(String(questKey))) {
-        return sendJson(res, 400, { error: 'Aksi misi tidak valid.' });
-      }
-      const user = state.users.find((u) => u.id === userId)!;
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
+
+      const parsed = parseWithSchema(QuestTriggerSchema, await readJsonBody(req));
       const beforeXp = user.xp;
       const beforeCoins = user.coins;
-      const beforeLevel = calculateLevel(beforeXp).level;
+      const beforeLevel = calcLevel(beforeXp).level;
 
-      const completed = advanceDailyQuest(state, userId, String(questKey), 1);
+      const completed = advanceDailyQuest(state, userId, parsed.questKey, 1);
       if (!completed) {
         return sendJson(res, 400, { error: 'Misi ini sudah dituntaskan hari ini.' });
       }
@@ -1581,17 +1366,139 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    // Leaderboard
+    const questClaimMatch = clean.match(/^quests\/([^/]+)\/claim$/);
+    if (questClaimMatch && method === 'POST') {
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
+
+      const questId = questClaimMatch[1];
+      const quest = state.quests.find((q) => q.id === questId && q.userId === userId);
+      if (!quest) return sendJson(res, 404, { error: 'Misi tidak ditemukan.' });
+      if (quest.isCompleted) {
+        return sendJson(res, 200, { quest, user: toPublicUser(user), reward: null });
+      }
+
+      const beforeXp = user.xp;
+      const beforeCoins = user.coins;
+      const beforeLevel = calcLevel(beforeXp).level;
+      const completed = advanceDailyQuest(state, userId, quest.questKey, quest.targetCount);
+      const streakResult = touchUserStreak(state, userId);
+      saveState(state);
+      const afterUser = toPublicUser(user);
+      return sendJson(res, 200, {
+        quest,
+        user: afterUser,
+        reward: completed
+          ? {
+              xpGained: afterUser.xp - beforeXp,
+              coinsGained: afterUser.coins - beforeCoins,
+              streakUpdated: streakResult.streakUpdated,
+              newStreak: streakResult.newStreak,
+              streakFreezeUsed: streakResult.streakFreezeUsed,
+              leveledUp: afterUser.level > beforeLevel,
+              newLevel: afterUser.level,
+              completedQuests: [completed],
+            }
+          : null,
+      });
+    }
+
+    // Server-authoritative Focus Sessions
+    if (clean === 'focus/start' && method === 'POST') {
+      const parsed = parseWithSchema(FocusStartSchema, await readJsonBody(req));
+      const session: StoredFocusSession = {
+        id: createId('focus'),
+        userId,
+        durationMinutes: parsed.durationMinutes,
+        subjectName: parsed.subjectName || 'Umum',
+        startedAt: new Date().toISOString(),
+        completedAt: null,
+        rewardClaimed: false,
+      };
+      state.focusSessions.push(session);
+      saveState(state);
+      return sendJson(res, 201, { sessionId: session.id, startedAt: session.startedAt });
+    }
+
+    if (clean === 'focus/complete' && method === 'POST') {
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
+
+      const parsed = parseWithSchema(FocusCompleteSchema, await readJsonBody(req));
+      const session = state.focusSessions.find(
+        (s) => s.id === parsed.sessionId && s.userId === userId
+      );
+      if (!session) return sendJson(res, 404, { error: 'Sesi fokus tidak ditemukan.' });
+      if (session.rewardClaimed) {
+        return sendJson(res, 200, { user: toPublicUser(user), reward: null });
+      }
+
+      const elapsedMs = Date.now() - new Date(session.startedAt).getTime();
+      const requiredMs = session.durationMinutes * 60_000 - FOCUS_SESSION_TOLERANCE_MS;
+      if (elapsedMs < requiredMs) {
+        return sendJson(res, 400, {
+          error: 'Sesi fokus belum mencapai durasi minimal yang dipilih.',
+        });
+      }
+
+      const today = getTodayStr();
+      const todayCount = state.transactions.filter(
+        (t) => t.userId === userId && t.type === 'focus_complete' && t.createdAt.startsWith(today)
+      ).length;
+      if (todayCount >= MAX_DAILY_FOCUS_REWARDS) {
+        return sendJson(res, 429, {
+          error: 'Batas hadiah sesi fokus harian tercapai. Istirahat dulu ya!',
+        });
+      }
+
+      const grant = computeServerFocusReward(session.durationMinutes);
+      const beforeXp = user.xp;
+      const beforeCoins = user.coins;
+      const beforeLevel = calcLevel(beforeXp).level;
+      session.completedAt = new Date().toISOString();
+      session.rewardClaimed = true;
+      user.xp += grant.xp;
+      user.coins += grant.coins;
+      recordTx(
+        state,
+        userId,
+        'focus_complete',
+        grant.xp,
+        grant.coins,
+        `Sesi fokus ${session.durationMinutes}m (${session.subjectName})`
+      );
+      const streakRes = touchUserStreak(state, userId);
+      const completedQuests = [];
+      const q = advanceDailyQuest(state, userId, 'focus_sprint', 1);
+      if (q) completedQuests.push(q);
+      saveState(state);
+      const afterUser = toPublicUser(user);
+      return sendJson(res, 200, {
+        user: afterUser,
+        reward: {
+          xpGained: afterUser.xp - beforeXp,
+          coinsGained: afterUser.coins - beforeCoins,
+          streakUpdated: streakRes.streakUpdated,
+          newStreak: streakRes.newStreak,
+          streakFreezeUsed: streakRes.streakFreezeUsed,
+          leveledUp: afterUser.level > beforeLevel,
+          newLevel: afterUser.level,
+          completedQuests,
+        },
+      });
+    }
+
+    // Leaderboard (strictly public display fields; zero emails or peer internal UIDs)
     if (clean === 'leaderboard' && method === 'GET') {
       const sorted = [...state.users].sort((a, b) =>
         b.xp !== a.xp ? b.xp - a.xp : b.streakCount - a.streakCount
       );
       const entries = sorted.map((u, idx) => ({
         rank: idx + 1,
-        id: u.id,
+        id: u.id === userId ? u.id : `scholar_${idx + 1}`,
         name: u.name,
         xp: u.xp,
-        level: calculateLevel(u.xp).level,
+        level: calcLevel(u.xp).level,
         streakCount: u.streakCount,
         completedFiles: state.files.filter((f) => f.userId === u.id && f.status === 'COMPLETED').length,
         equippedHat: u.equippedHat,
@@ -1603,19 +1510,37 @@ export default async function handler(req: any, res: any) {
       return sendJson(res, 200, { entries });
     }
 
-    // Arena reward
+    // Arena reward (server-computed from validated score & capped daily)
     if (clean === 'arena/reward' && method === 'POST') {
-      const { xpGained, coinsGained } = await readJsonBody(req);
-      const safeXp = Math.max(0, Math.min(250, Math.round(Number(xpGained) || 0)));
-      const safeCoins = Math.max(0, Math.min(150, Math.round(Number(coinsGained) || 0)));
-      const user = state.users.find((u) => u.id === userId);
-      if (!user) return sendJson(res, 404, { error: 'Pengguna tidak ditemukan.' });
+      const allowed = await enforceRateLimit('economy', userId, res);
+      if (!allowed) return;
+
+      const parsed = parseWithSchema(ArenaRewardSchema, await readJsonBody(req));
+      const grant = computeServerArenaReward(parsed);
+
+      const today = getTodayStr();
+      const todayArenaTxs = state.transactions.filter(
+        (t) => t.userId === userId && t.type === 'arena_reward' && t.createdAt.startsWith(today)
+      );
+      const usedXp = todayArenaTxs.reduce((acc, t) => acc + t.xpDelta, 0);
+      const usedCoins = todayArenaTxs.reduce((acc, t) => acc + t.coinsDelta, 0);
+
+      const xpDelta = Math.max(0, Math.min(grant.xp, MAX_DAILY_ARENA_XP - usedXp));
+      const coinsDelta = Math.max(0, Math.min(grant.coins, MAX_DAILY_ARENA_COINS - usedCoins));
 
       const beforeXp = user.xp;
       const beforeCoins = user.coins;
-      const beforeLevel = calculateLevel(beforeXp).level;
-      user.xp += safeXp;
-      user.coins += safeCoins;
+      const beforeLevel = calcLevel(beforeXp).level;
+      user.xp += xpDelta;
+      user.coins += coinsDelta;
+      recordTx(
+        state,
+        userId,
+        'arena_reward',
+        xpDelta,
+        coinsDelta,
+        `Arena ${parsed.mode} (${parsed.correctCount}/${parsed.totalItems})`
+      );
       const streakRes = touchUserStreak(state, userId);
       saveState(state);
       const afterUser = toPublicUser(user);
@@ -1647,26 +1572,24 @@ export default async function handler(req: any, res: any) {
         return sendJson(res, 200, { entries });
       }
       if (method === 'POST') {
-        const profile = state.users.find((u) => u.id === userId);
-        if (!profile) return sendJson(res, 404, { error: 'Profil pengguna tidak ditemukan.' });
-        const body = await readJsonBody(req);
-        const existing = state.townPresence[userId];
+        const parsed = parseWithSchema(LobbyPresenceSchema, await readJsonBody(req));
+        const existing = state.townPresence[userId] as { cheerCount?: number } | undefined;
         const entry = {
           id: userId,
-          name: profile.name,
-          zoneId: body.zoneId || 'library',
-          seatIndex: Math.max(0, Math.min(20, Number(body.seatIndex) || 0)),
-          statusText: String(body.statusText || '').slice(0, 140),
-          activeFileId: body.activeFileId ? String(body.activeFileId).slice(0, 128) : null,
-          activeFileTitle: body.activeFileTitle ? String(body.activeFileTitle).slice(0, 160) : null,
-          focusMinutes: Math.max(1, Math.min(180, Number(body.focusMinutes) || 25)),
-          focusEndsAt: body.focusEndsAt ? String(body.focusEndsAt).slice(0, 40) : null,
-          isFocusing: Boolean(body.isFocusing),
-          mood: body.mood || 'happy',
-          equippedHat: profile.equippedHat ?? null,
-          equippedGlasses: profile.equippedGlasses ?? null,
-          equippedBackground: profile.equippedBackground ?? null,
-          equippedMascot: profile.equippedMascot ?? 'frogy',
+          name: user.name,
+          zoneId: parsed.zoneId || 'library',
+          seatIndex: parsed.seatIndex ?? 0,
+          statusText: parsed.statusText || '',
+          activeFileId: parsed.activeFileId ?? null,
+          activeFileTitle: parsed.activeFileTitle ?? null,
+          focusMinutes: parsed.focusMinutes ?? 25,
+          focusEndsAt: parsed.focusEndsAt ?? null,
+          isFocusing: Boolean(parsed.isFocusing),
+          mood: parsed.mood || 'happy',
+          equippedHat: user.equippedHat ?? null,
+          equippedGlasses: user.equippedGlasses ?? null,
+          equippedBackground: user.equippedBackground ?? null,
+          equippedMascot: user.equippedMascot ?? 'frogy',
           cheerCount: existing?.cheerCount ?? 0,
           updatedAt: new Date().toISOString(),
         };
@@ -1684,7 +1607,9 @@ export default async function handler(req: any, res: any) {
     const cheerMatch = clean.match(/^lobby\/presence\/([^/]+)\/cheer$/);
     if (cheerMatch && method === 'POST') {
       const targetId = cheerMatch[1];
-      const existing = state.townPresence[targetId];
+      const existing = state.townPresence[targetId] as
+        | { cheerCount?: number; updatedAt?: string }
+        | undefined;
       if (!existing) return sendJson(res, 404, { error: 'Pelajar tidak lagi di FocusTown.' });
       existing.cheerCount = (existing.cheerCount || 0) + 1;
       existing.updatedAt = new Date().toISOString();
@@ -1693,7 +1618,7 @@ export default async function handler(req: any, res: any) {
     }
 
     return sendJson(res, 404, { error: `Endpoint /api/${clean} tidak ditemukan.` });
-  } catch (err: any) {
-    return sendJson(res, 500, { error: err?.message || 'Terjadi kesalahan server internal.' });
+  } catch (err: unknown) {
+    return sendSafeError(res, err, requestId);
   }
 }

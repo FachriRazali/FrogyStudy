@@ -1758,3 +1758,66 @@ export async function fsSendRoomMessage(
     handleFirestoreError(err, OperationType.CREATE, path);
   }
 }
+
+export async function fsExportUserData(uid: string): Promise<Record<string, unknown>> {
+  const subcollections = [
+    'folders',
+    'files',
+    'dailyQuests',
+    'inventory',
+    'studyLogs',
+    'reminders',
+    'transactions',
+  ];
+  const [userSnap, ...subSnaps] = await Promise.all([
+    getDoc(doc(db, 'users', uid)),
+    ...subcollections.map((name) => getDocs(collection(db, `users/${uid}/${name}`))),
+  ]);
+
+  const collectionsData: Record<string, unknown[]> = {};
+  subcollections.forEach((name, idx) => {
+    collectionsData[name] = subSnaps[idx].docs.map((d) => d.data());
+  });
+
+  return {
+    exportedAt: new Date().toISOString(),
+    uid,
+    profile: userSnap.exists() ? userSnap.data() : null,
+    ...collectionsData,
+  };
+}
+
+export async function fsDeleteUserAccountData(uid: string): Promise<void> {
+  const subcollections = [
+    'folders',
+    'files',
+    'dailyQuests',
+    'inventory',
+    'studyLogs',
+    'reminders',
+    'transactions',
+    'fileBlobs',
+    'workspaces',
+    'materialEdits',
+  ];
+
+  for (const name of subcollections) {
+    try {
+      const snap = await getDocs(collection(db, `users/${uid}/${name}`));
+      if (!snap.empty) {
+        const batch = writeBatch(db);
+        snap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    } catch {
+      // Continue deleting remaining collections
+    }
+  }
+
+  await Promise.allSettled([
+    deleteDoc(doc(db, 'leaderboard', uid)),
+    deleteDoc(doc(db, 'townPresence', uid)),
+    deleteDoc(doc(db, 'users', uid)),
+  ]);
+}
+

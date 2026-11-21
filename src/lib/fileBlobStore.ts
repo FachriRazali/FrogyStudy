@@ -10,6 +10,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { StudyFile } from '../types';
+import { apiFetchBlob } from './api';
 import { decryptJsonFromStorage, encryptJsonForStorage, isEncryptedEnvelope } from './clientCrypto';
 
 const IDB_NAME = 'frogystudy_store_v1';
@@ -432,21 +433,29 @@ export async function loadStudyFileBinary(
     (file.fileUrl.startsWith('/') || file.fileUrl.startsWith('http'))
   ) {
     try {
-      const res = await fetch(file.fileUrl);
-      if (res.ok) {
-        const ct = (res.headers.get('content-type') || '').toLowerCase();
-        if (!ct.includes('text/html')) {
-          const buffer = await res.arrayBuffer();
-          if (buffer.byteLength > 0) {
-            // Double check magic bytes aren't <!doctype html
-            const head = new TextDecoder().decode(buffer.slice(0, 64)).trim().toLowerCase();
-            if (!head.startsWith('<!doctype html') && !head.startsWith('<html')) {
-              const mimeType = ct || inferMimeFromFileType(file.fileType);
-              const fileName = makeSafeFilename(file.title, inferExtFromFileType(file.fileType));
-              await saveFileBlobToIdb(file.id, buffer, mimeType, fileName);
-              return { buffer, mimeType, fileName };
-            }
-          }
+      let buffer: ArrayBuffer;
+      let ct = '';
+
+      if (file.fileUrl.startsWith('/api/')) {
+        const fetched = await apiFetchBlob(file.fileUrl);
+        ct = fetched.contentType.toLowerCase();
+        buffer = await fetched.blob.arrayBuffer();
+      } else {
+        const res = await fetch(file.fileUrl);
+        if (!res.ok) return null;
+        ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('text/html')) return null;
+        buffer = await res.arrayBuffer();
+      }
+
+      if (buffer.byteLength > 0) {
+        // Double check magic bytes aren't <!doctype html
+        const head = new TextDecoder().decode(buffer.slice(0, 64)).trim().toLowerCase();
+        if (!head.startsWith('<!doctype html') && !head.startsWith('<html')) {
+          const mimeType = ct || inferMimeFromFileType(file.fileType);
+          const fileName = makeSafeFilename(file.title, inferExtFromFileType(file.fileType));
+          await saveFileBlobToIdb(file.id, buffer, mimeType, fileName);
+          return { buffer, mimeType, fileName };
         }
       }
     } catch {

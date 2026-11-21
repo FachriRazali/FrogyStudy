@@ -22,7 +22,6 @@ import { useApp } from '../context/AppContext';
 import { useReducedMotionPref } from '../context/MotionPreferencesContext';
 import { StudyFile } from '../types';
 import { FrogyMascot } from '../components/FrogyMascot';
-import { OnboardingTour } from '../components/OnboardingTour';
 import {
   Badge,
   Button,
@@ -223,8 +222,6 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <OnboardingTour />
-
       {/* Top Greeting Header */}
       <PageHeader
         title={getGreeting(user.name, language)}

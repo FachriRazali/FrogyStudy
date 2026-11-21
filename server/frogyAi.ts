@@ -1,4 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
+import {
+  logSecurityEvent,
+  PROMPT_INJECTION_GUARD,
+  wrapUntrustedMaterial,
+} from '../api/_lib/security';
 
 export type FrogyModelId = 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
 
@@ -62,6 +67,7 @@ function buildSystemInstruction(ctx: FrogyContextPayload): string {
   const prefLang = ctx.preferredLanguage === 'en' ? 'en' : 'id';
 
   return [
+    PROMPT_INJECTION_GUARD,
     'Kamu adalah Frogy, tutor AI & maskot belajar yang cerdas, hangat, sistematis, dan sangat membantu di aplikasi belajar FrogyStudy.',
     'Peran utamamu saat ini adalah mendampingi pengguna melalui panel penuh di sisi kanan layar untuk merangkum, membedah konsep, menjawab pertanyaan mendalam, serta melatih pemahaman materi secara lengkap.',
     '',
@@ -88,16 +94,16 @@ function buildSystemInstruction(ctx: FrogyContextPayload): string {
     'Konteks Sesi Belajar Saat Ini:',
     `- Nama pelajar: ${studentName}`,
     `- Streak belajar: ${streak} hari`,
-    `- Judul materi: "${title}" (Format: ${fileType})`,
+    `- Judul materi: ${wrapUntrustedMaterial('document_title', title)} (Format: ${fileType})`,
     `- Status materi: ${ctx.isCompleted ? 'Sudah ditandai tuntas' : 'Sedang aktif dipelajari'}`,
     ctx.activityHint ? `- Aktivitas saat ini: ${ctx.activityHint}` : '',
     materialExcerpt
-      ? `\nIsi / Kutipan File Materi "${title}":\n"""\n${materialExcerpt}\n"""`
+      ? `\nIsi / Kutipan File Materi:\n${wrapUntrustedMaterial('document_content', materialExcerpt)}`
       : hasImage
         ? '\n(File materi dilampirkan sebagai gambar visual — baca teks/diagram di gambar tersebut.)'
         : '\n(Kutipan teks materi tidak tersedia — mungkin file belum selesai dimuat atau berupa dokumen kosong.)',
     notesExcerpt
-      ? `\nCatatan pribadi pelajar saat ini:\n"""\n${notesExcerpt}\n"""`
+      ? `\nCatatan pribadi pelajar saat ini:\n${wrapUntrustedMaterial('student_notes', notesExcerpt)}`
       : '',
   ]
     .filter(Boolean)
@@ -214,6 +220,12 @@ export async function runFrogyChat(params: {
       err.statusCode = 502;
       throw err;
     }
+    logSecurityEvent('ai_usage', {
+      route: 'frogy_chat',
+      model: modelId,
+      excerptChars: (ctx.materialExcerpt || '').length,
+      outputChars: reply.length,
+    });
     return { reply, model: modelId };
   };
 
@@ -289,6 +301,12 @@ export async function generateFrogyTip(params: {
       throw err;
     }
 
+    logSecurityEvent('ai_usage', {
+      route: 'frogy_tip',
+      model,
+      excerptChars: (ctx.materialExcerpt || '').length,
+      outputChars: tip.length,
+    });
     return { tip, model };
   } catch (err: any) {
     const info = extractErrorMessage(err);

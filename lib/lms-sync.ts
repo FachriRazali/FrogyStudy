@@ -1,9 +1,9 @@
 import { db, createId } from '../server/db';
 import { encryptToken, decryptToken } from './crypto';
 import {
+  assertSafeMoodleUrl,
   autoCheckInMoodleAttendance,
   createMoodleForumDiscussion,
-  fetchStandardMoodleToken,
   getMoodleAnnouncements,
   getMoodleAssignments,
   getMoodleAssignmentSubmission,
@@ -72,33 +72,10 @@ export interface SyncedAnnouncementView {
 
 export interface LmsDashboardState {
   connected: boolean;
-  sessionToken?: string;
   connection: LmsConnectionView | null;
   courses: SyncedCourseView[];
   assignments: SyncedAssignmentView[];
   announcements: SyncedAnnouncementView[];
-}
-
-interface StoredAutoCreds {
-  username: string;
-  password: string;
-}
-
-interface StoredTokenEnvelope {
-  v: 2;
-  token: string;
-  autoCreds?: StoredAutoCreds;
-}
-
-interface EncryptedRestorePayload {
-  v: 1;
-  baseUrl: string;
-  universityName: string;
-  authType: 'standard' | 'sso';
-  moodleUserId: number;
-  moodleFullName: string;
-  token: string;
-  autoCreds?: StoredAutoCreds;
 }
 
 interface RawConnectionRow {
@@ -116,52 +93,24 @@ interface RawConnectionRow {
   updated_at: string;
 }
 
-function packEncryptedSecret(token: string, autoCreds?: StoredAutoCreds): string {
-  if (autoCreds && autoCreds.username && autoCreds.password) {
-    const envelope: StoredTokenEnvelope = { v: 2, token, autoCreds };
-    return encryptToken(JSON.stringify(envelope));
-  }
-  return encryptToken(token);
+function packEncryptedToken(token: string): string {
+  // Never store campus passwords; encrypt only the Moodle web service token.
+  return encryptToken(token, 'lms-token');
 }
 
-function unpackEncryptedSecret(ciphertext: string): { token: string; autoCreds?: StoredAutoCreds } {
-  const plain = decryptToken(ciphertext);
+function unpackEncryptedToken(ciphertext: string): string {
+  const plain = decryptToken(ciphertext, 'lms-token');
   if (plain.startsWith('{')) {
     try {
-      const parsed = JSON.parse(plain) as Partial<StoredTokenEnvelope>;
-      if (parsed?.v === 2 && typeof parsed.token === 'string' && parsed.token) {
-        return {
-          token: parsed.token,
-          autoCreds:
-            parsed.autoCreds?.username && parsed.autoCreds?.password
-              ? parsed.autoCreds
-              : undefined,
-        };
+      const parsed = JSON.parse(plain) as { token?: string };
+      if (typeof parsed?.token === 'string' && parsed.token) {
+        return parsed.token;
       }
     } catch {
       // treat as raw token string
     }
   }
-  return { token: plain };
-}
-
-function buildPortableSessionToken(conn: RawConnectionRow): string | undefined {
-  try {
-    const { token, autoCreds } = unpackEncryptedSecret(conn.encrypted_token);
-    const payload: EncryptedRestorePayload = {
-      v: 1,
-      baseUrl: conn.base_url,
-      universityName: conn.university_name,
-      authType: conn.auth_type,
-      moodleUserId: Number(conn.moodle_user_id),
-      moodleFullName: conn.moodle_full_name || 'Mahasiswa',
-      token,
-      ...(autoCreds ? { autoCreds } : {}),
-    };
-    return encryptToken(JSON.stringify(payload));
-  } catch {
-    return undefined;
-  }
+  return plain;
 }
 
 function getRawConnection(userId: string): RawConnectionRow | undefined {
@@ -181,9 +130,9 @@ async function runWithConnectionToken<T>(
   conn: RawConnectionRow,
   fn: (token: string) => Promise<T>
 ): Promise<T> {
-  let secret: { token: string; autoCreds?: StoredAutoCreds };
+  let activeToken: string;
   try {
-    secret = unpackEncryptedSecret(conn.encrypted_token);
+    activeToken = unpackEncryptedToken(conn.encrypted_token);
   } catch {
     markConnectionExpired(conn.id);
     throw new MoodleTokenExpiredError(
@@ -192,28 +141,9 @@ async function runWithConnectionToken<T>(
   }
 
   try {
-    return await fn(secret.token);
+    return await fn(activeToken);
   } catch (err) {
     if (err instanceof MoodleTokenExpiredError) {
-      if (secret.autoCreds?.username && secret.autoCreds?.password) {
-        try {
-          const freshToken = await fetchStandardMoodleToken(
-            conn.base_url,
-            secret.autoCreds.username,
-            secret.autoCreds.password
-          );
-          const { cleanToken } = await validateMoodleToken(conn.base_url, freshToken);
-          const nextEncrypted = packEncryptedSecret(cleanToken, secret.autoCreds);
-          db.prepare(
-            `UPDATE lms_connections SET encrypted_token = ?, status = 'active', updated_at = ? WHERE id = ?`
-          ).run(nextEncrypted, new Date().toISOString(), conn.id);
-          conn.encrypted_token = nextEncrypted;
-          conn.status = 'active';
-          return await fn(cleanToken);
-        } catch {
-          // Fall through and mark expired
-        }
-      }
       markConnectionExpired(conn.id);
     }
     throw err;
@@ -304,7 +234,6 @@ export function getLmsStateForUser(userId: string): LmsDashboardState {
 
   return {
     connected: true,
-    sessionToken: buildPortableSessionToken(conn),
     connection: {
       id: conn.id,
       universityName: conn.university_name,
@@ -327,17 +256,17 @@ export async function saveAndSyncLmsConnection(input: {
   universityName?: string;
   authType: 'standard' | 'sso';
   token: string;
-  autoCreds?: StoredAutoCreds;
 }): Promise<LmsDashboardState> {
   const normalizedUrl = normalizeMoodleBaseUrl(input.baseUrl);
+  await assertSafeMoodleUrl(normalizedUrl);
+
   const rawToken = input.token.trim();
   if (!rawToken) {
     throw new Error('Token Moodle tidak boleh kosong.');
   }
 
-  // Validate token via core_webservice_get_site_info before storing (also decodes moodlemobile://token=...)
   const { siteInfo, cleanToken } = await validateMoodleToken(normalizedUrl, rawToken);
-  const encryptedToken = packEncryptedSecret(cleanToken, input.autoCreds);
+  const encryptedToken = packEncryptedToken(cleanToken);
   const universityName =
     input.universityName?.trim() || siteInfo.sitename || new URL(normalizedUrl).hostname;
   const moodleFullName = siteInfo.fullname || siteInfo.username || 'Mahasiswa';
@@ -388,79 +317,6 @@ export async function saveAndSyncLmsConnection(input: {
   return await syncLmsForUser(input.userId);
 }
 
-export async function restoreLmsConnectionFromToken(
-  userId: string,
-  sessionToken: string
-): Promise<LmsDashboardState> {
-  if (!sessionToken || typeof sessionToken !== 'string') {
-    throw new MoodleTokenExpiredError('Token sesi LMS tidak ditemukan.');
-  }
-  let parsed: EncryptedRestorePayload;
-  try {
-    parsed = JSON.parse(decryptToken(sessionToken.trim())) as EncryptedRestorePayload;
-  } catch {
-    throw new MoodleTokenExpiredError('Token sesi LMS tidak valid atau kedaluwarsa.');
-  }
-  if (
-    !parsed ||
-    parsed.v !== 1 ||
-    typeof parsed.baseUrl !== 'string' ||
-    typeof parsed.token !== 'string' ||
-    typeof parsed.moodleUserId !== 'number'
-  ) {
-    throw new MoodleTokenExpiredError('Data sesi LMS tidak lengkap.');
-  }
-
-  const normalizedUrl = normalizeMoodleBaseUrl(parsed.baseUrl);
-  const now = new Date().toISOString();
-  const encryptedSecret = packEncryptedSecret(parsed.token, parsed.autoCreds);
-  const existing = getRawConnection(userId);
-
-  if (existing) {
-    db.prepare(
-      `UPDATE lms_connections
-       SET university_name = ?, base_url = ?, auth_type = ?, encrypted_token = ?,
-           moodle_user_id = ?, moodle_full_name = ?, status = 'active', updated_at = ?
-       WHERE id = ?`
-    ).run(
-      parsed.universityName || existing.university_name,
-      normalizedUrl,
-      parsed.authType || 'sso',
-      encryptedSecret,
-      parsed.moodleUserId,
-      parsed.moodleFullName || existing.moodle_full_name,
-      now,
-      existing.id
-    );
-  } else {
-    db.prepare(
-      `INSERT INTO lms_connections (
-        id, user_id, university_name, base_url, auth_type, encrypted_token,
-        moodle_user_id, moodle_full_name, status, last_synced_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`
-    ).run(
-      createId('lms'),
-      userId,
-      parsed.universityName || new URL(normalizedUrl).hostname,
-      normalizedUrl,
-      parsed.authType || 'sso',
-      encryptedSecret,
-      parsed.moodleUserId,
-      parsed.moodleFullName || 'Mahasiswa',
-      now,
-      now,
-      now
-    );
-  }
-
-  try {
-    return await syncLmsForUser(userId);
-  } catch (err) {
-    if (err instanceof MoodleTokenExpiredError) throw err;
-    return getLmsStateForUser(userId);
-  }
-}
-
 export async function syncLmsForUser(userId: string): Promise<LmsDashboardState> {
   const conn = getRawConnection(userId);
   if (!conn) {
@@ -490,11 +346,9 @@ export async function syncLmsForUser(userId: string): Promise<LmsDashboardState>
   );
 
   try {
-
     const now = new Date().toISOString();
 
     const tx = db.transaction(() => {
-      // Preserve local course hidden state
       const existingCourses = db
         .prepare('SELECT id, moodle_course_id, is_hidden FROM lms_courses WHERE connection_id = ?')
         .all(conn.id) as Array<{ id: string; moodle_course_id: number; is_hidden: number }>;
@@ -502,7 +356,6 @@ export async function syncLmsForUser(userId: string): Promise<LmsDashboardState>
         existingCourses.map((c) => [c.moodle_course_id, { id: c.id, isHidden: c.is_hidden }])
       );
 
-      // Preserve local assignment completion state
       const existingAssignments = db
         .prepare(
           `SELECT a.moodle_assign_id, a.is_completed
@@ -539,14 +392,12 @@ export async function syncLmsForUser(userId: string): Promise<LmsDashboardState>
         }
       }
 
-      // Remove stale courses no longer returned
       for (const old of existingCourses) {
         if (!syncedMoodleCourseIds.has(old.moodle_course_id)) {
           db.prepare('DELETE FROM lms_courses WHERE id = ?').run(old.id);
         }
       }
 
-      // Refresh assignments for active courses while keeping local isCompleted state
       db.prepare(
         `DELETE FROM lms_assignments WHERE course_id IN (SELECT id FROM lms_courses WHERE connection_id = ?)`
       ).run(conn.id);
@@ -574,7 +425,6 @@ export async function syncLmsForUser(userId: string): Promise<LmsDashboardState>
         );
       }
 
-      // Refresh announcements
       db.prepare(
         `DELETE FROM lms_announcements WHERE course_id IN (SELECT id FROM lms_courses WHERE connection_id = ?)`
       ).run(conn.id);
@@ -677,10 +527,10 @@ export async function getLmsCourseContentsForUser(
   );
 }
 
-export function resolveAuthorizedLmsFileUrl(
+export async function resolveAuthorizedLmsFileUrl(
   userId: string,
   rawFileUrl: string
-): { authenticatedUrl: string; filenameHint: string } {
+): Promise<{ authenticatedUrl: string; filenameHint: string }> {
   const conn = getRawConnection(userId);
   if (!conn) {
     throw new Error('Belum ada koneksi LMS aktif.');
@@ -699,11 +549,14 @@ export function resolveAuthorizedLmsFileUrl(
     throw new Error('URL berkas tidak berasal dari domain LMS yang terhubung.');
   }
 
-  const { token } = unpackEncryptedSecret(conn.encrypted_token);
+  await assertSafeMoodleUrl(parsedFile.toString());
+
+  const token = unpackEncryptedToken(conn.encrypted_token);
   parsedFile.searchParams.set('token', token);
 
   const pathParts = parsedFile.pathname.split('/').filter(Boolean);
-  const filenameHint = decodeURIComponent(pathParts[pathParts.length - 1] || 'materi-lms');
+  const rawName = decodeURIComponent(pathParts[pathParts.length - 1] || 'materi-lms');
+  const filenameHint = rawName.replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 120) || 'materi-lms';
 
   return {
     authenticatedUrl: parsedFile.toString(),
@@ -723,7 +576,7 @@ function getActiveDecryptedConnection(userId: string) {
   }
   let token: string;
   try {
-    token = unpackEncryptedSecret(conn.encrypted_token).token;
+    token = unpackEncryptedToken(conn.encrypted_token);
   } catch {
     markConnectionExpired(conn.id);
     throw new MoodleTokenExpiredError('Sesi LMS kedaluwarsa, silakan hubungkan ulang.');

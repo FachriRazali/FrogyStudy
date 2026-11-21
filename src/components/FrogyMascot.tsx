@@ -41,6 +41,11 @@ const SPECIES_LABELS: Record<MascotSpecies, string> = {
   kitsune: 'Sora Si Rubah',
 };
 
+export function getMascotDisplayName(raw?: string | null): string {
+  const species = resolveMascotSpecies(raw);
+  return SPECIES_LABELS[species];
+}
+
 const SPECIES_PAW_COLORS: Record<MascotSpecies, { fill: string; stroke: string }> = {
   frogy: { fill: '#7A896B', stroke: '#5E6B51' },
   neko: { fill: '#E89B5C', stroke: '#B96E34' },
