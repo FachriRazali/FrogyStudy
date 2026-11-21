@@ -744,6 +744,7 @@ export const APP_COPY = {
       copiedBtn: 'Tersalin',
       tipAiBtn: 'Tips AI',
       askFrogyBtn: 'Buka Rangkuman AI',
+      askFrogyTopBtn: 'Tanya Frogy',
       loadingTip: 'Menyiapkan tips belajar...',
       welcomeCompleted: (name: string, title: string) =>
         `Halo${name}! Materi **${title}** sudah selesai! Ketuk **Rangkum Lengkap** di bawah atau tanya apa saja di panel ini.`,
@@ -949,7 +950,7 @@ export const APP_COPY = {
       passwordLabel: 'Kata Sandi',
       togglePasswordAria: 'Tampilkan atau sembunyikan kata sandi',
       passwordPrivacyNote:
-        'Kata sandi hanya dipakai untuk mengambil kunci akses resmi Moodle dan dienkripsi aman dengan AES-256-GCM.',
+        'Kata sandi dipakai untuk mengambil kunci akses resmi Moodle dan dilindungi enkripsi simetris AES-256-GCM (lokal & server).',
       keepSessionLabel: 'Tetap masuk otomatis (perbarui sesi otomatis tanpa logout berulang)',
       sessionRestoredToast: 'Sesi LMS dipulihkan otomatis!',
       connectingBtn: 'Menghubungkan & Sinkronisasi...',
@@ -985,7 +986,8 @@ export const APP_COPY = {
       verifyingBtn: 'Memverifikasi Kunci & Sinkronisasi...',
       verifyBtn: 'Verifikasi & Hubungkan LMS',
       securityTitle: 'Keamanan & Privasi Koneksi',
-      secBullet1: 'Kunci akses dienkripsi dengan standar AES-256-GCM sebelum disimpan.',
+      secBullet1:
+        'Kunci akses, kata sandi presensi, dan data penting dienkripsi simetris AES-256-GCM di browser dan server.',
       secBullet2:
         'Seluruh panggilan Moodle & unduhan berkas diproksikan lewat server aman agar kunci aksesmu tetap terlindungi.',
       secBullet3: 'Tampilan bersih langsung di AnimalStudy tanpa halaman Moodle yang berat di HP.',
@@ -2221,6 +2223,7 @@ export const APP_COPY = {
       copiedBtn: 'Copied',
       tipAiBtn: 'AI Tip',
       askFrogyBtn: 'Open AI Summary',
+      askFrogyTopBtn: 'Ask Frogy',
       loadingTip: 'Crafting a quick study tip...',
       welcomeCompleted: (name: string, title: string) =>
         `Hi${name}! You've completed **${title}**! Tap **Full Summary** below or ask anything in this panel.`,
@@ -2426,7 +2429,7 @@ export const APP_COPY = {
       passwordLabel: 'Password',
       togglePasswordAria: 'Show or hide password',
       passwordPrivacyNote:
-        'Your password is exchanged for an official Moodle access key and stored inside an AES-256-GCM encrypted session.',
+        'Your password is exchanged for an official Moodle access key and protected with AES-256-GCM symmetric encryption (local & server).',
       keepSessionLabel: 'Stay signed in automatically (auto-refresh session without repeated logouts)',
       sessionRestoredToast: 'LMS session restored automatically!',
       connectingBtn: 'Connecting & Syncing...',
@@ -2462,7 +2465,8 @@ export const APP_COPY = {
       verifyingBtn: 'Verifying Key & Syncing...',
       verifyBtn: 'Verify & Connect LMS',
       securityTitle: 'Connection Security & Privacy',
-      secBullet1: 'Access keys are encrypted using AES-256-GCM before storage.',
+      secBullet1:
+        'Access keys, attendance passwords, and sensitive records are protected with AES-256-GCM symmetric encryption on client & server.',
       secBullet2:
         'All Moodle requests & file downloads proxy securely through our server to protect your access key.',
       secBullet3: 'Clean native AnimalStudy interface without heavy mobile Moodle iframes.',

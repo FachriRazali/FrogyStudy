@@ -3,6 +3,7 @@ import confetti from 'canvas-confetti';
 import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { apiRequest, setStoredToken } from '../lib/api';
+import { readEncryptedStorage, writeEncryptedStorage } from '../lib/clientCrypto';
 import {
   auth,
   db,
@@ -391,48 +392,76 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const hydratePreviewPhase4 = useCallback((resolvedUser: UserProfile) => {
+  const hydratePreviewPhase4 = useCallback(async (resolvedUser: UserProfile) => {
     let finalUser = resolvedUser;
-    try {
-      const savedCampusRaw = localStorage.getItem(PREVIEW_PROFILE_KEY);
-      if (savedCampusRaw) {
-        const savedCampus = JSON.parse(savedCampusRaw);
-        finalUser = {
-          ...resolvedUser,
-          campus: savedCampus.campus ?? resolvedUser.campus ?? null,
-          classGroup: savedCampus.classGroup ?? resolvedUser.classGroup ?? null,
-          referredBy: savedCampus.referredBy ?? resolvedUser.referredBy ?? null,
-          referralCode: savedCampus.referralCode ?? resolvedUser.referralCode ?? 'FRG-NADIA1',
-        };
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const savedCampus = await readEncryptedStorage<{
+          campus?: string | null;
+          classGroup?: string | null;
+          referredBy?: string | null;
+          referralCode?: string | null;
+        }>(window.localStorage, PREVIEW_PROFILE_KEY, 'preview_user_data', resolvedUser.id);
+        if (savedCampus) {
+          finalUser = {
+            ...resolvedUser,
+            campus: savedCampus.campus ?? resolvedUser.campus ?? null,
+            classGroup: savedCampus.classGroup ?? resolvedUser.classGroup ?? null,
+            referredBy: savedCampus.referredBy ?? resolvedUser.referredBy ?? null,
+            referralCode: savedCampus.referralCode ?? resolvedUser.referralCode ?? 'FRG-NADIA1',
+          };
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
-    }
 
-    try {
-      const rawLogs = localStorage.getItem(PREVIEW_LOGS_KEY);
-      if (rawLogs) {
-        setStudyLogs(JSON.parse(rawLogs));
-      } else {
-        const seed = getDemoStudyLogs(finalUser.id);
-        setStudyLogs(seed);
-        localStorage.setItem(PREVIEW_LOGS_KEY, JSON.stringify(seed));
+      try {
+        const savedLogs = await readEncryptedStorage<StudyLogEntry[]>(
+          window.localStorage,
+          PREVIEW_LOGS_KEY,
+          'preview_user_data',
+          finalUser.id
+        );
+        if (Array.isArray(savedLogs) && savedLogs.length > 0) {
+          setStudyLogs(savedLogs);
+        } else {
+          const seed = getDemoStudyLogs(finalUser.id);
+          setStudyLogs(seed);
+          void writeEncryptedStorage(
+            window.localStorage,
+            PREVIEW_LOGS_KEY,
+            seed,
+            'preview_user_data',
+            finalUser.id
+          );
+        }
+      } catch {
+        setStudyLogs(getDemoStudyLogs(finalUser.id));
       }
-    } catch {
-      setStudyLogs(getDemoStudyLogs(finalUser.id));
-    }
 
-    try {
-      const rawRems = localStorage.getItem(PREVIEW_REMINDERS_KEY);
-      if (rawRems) {
-        setReminders(JSON.parse(rawRems));
-      } else {
-        const seedRems = getDemoReminders(finalUser.id);
-        setReminders(seedRems);
-        localStorage.setItem(PREVIEW_REMINDERS_KEY, JSON.stringify(seedRems));
+      try {
+        const savedRems = await readEncryptedStorage<CalendarReminderItem[]>(
+          window.localStorage,
+          PREVIEW_REMINDERS_KEY,
+          'preview_user_data',
+          finalUser.id
+        );
+        if (Array.isArray(savedRems)) {
+          setReminders(savedRems);
+        } else {
+          const seedRems = getDemoReminders(finalUser.id);
+          setReminders(seedRems);
+          void writeEncryptedStorage(
+            window.localStorage,
+            PREVIEW_REMINDERS_KEY,
+            seedRems,
+            'preview_user_data',
+            finalUser.id
+          );
+        }
+      } catch {
+        setReminders(getDemoReminders(finalUser.id));
       }
-    } catch {
-      setReminders(getDemoReminders(finalUser.id));
     }
 
     setStudyRooms((prev) => (prev.length > 0 ? prev : getDemoStudyRooms(finalUser)));
@@ -454,7 +483,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!meRes?.user) throw new Error('BACKEND_UNAVAILABLE');
       setLocalBackendAvailable(true);
       setIsExpressRealtime(!Boolean(meRes.serverless));
-      const hydratedUser = hydratePreviewPhase4(meRes.user);
+      const hydratedUser = await hydratePreviewPhase4(meRes.user);
       setUser(hydratedUser);
       setQuests(questRes.quests);
       setRawFolders(folderRes.folders);
@@ -472,7 +501,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setLocalBackendAvailable(false);
       setIsExpressRealtime(false);
       const preview = getStaticPreviewData();
-      const hydratedUser = hydratePreviewPhase4(preview.user);
+      const hydratedUser = await hydratePreviewPhase4(preview.user);
       setUser((prev) => prev || hydratedUser);
       setQuests((prev) => (prev.length > 0 ? prev : preview.quests));
       setRawFolders((prev) => (prev.length > 0 ? prev : preview.folders));
@@ -1618,14 +1647,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               : e
           )
         );
-        try {
-          const prevSaved = JSON.parse(localStorage.getItem(PREVIEW_PROFILE_KEY) || '{}');
-          localStorage.setItem(
-            PREVIEW_PROFILE_KEY,
-            JSON.stringify({ ...prevSaved, campus: cleanCampus, classGroup: cleanClass })
-          );
-        } catch {
-          // ignore
+        if (typeof window !== 'undefined' && window.localStorage) {
+          try {
+            const prevSaved =
+              (await readEncryptedStorage<Record<string, unknown>>(
+                window.localStorage,
+                PREVIEW_PROFILE_KEY,
+                'preview_user_data',
+                user.id
+              )) || {};
+            await writeEncryptedStorage(
+              window.localStorage,
+              PREVIEW_PROFILE_KEY,
+              { ...prevSaved, campus: cleanCampus, classGroup: cleanClass },
+              'preview_user_data',
+              user.id
+            );
+          } catch {
+            // ignore
+          }
         }
       }
     },
@@ -1681,10 +1721,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               },
             ];
           }
-          try {
-            localStorage.setItem(PREVIEW_LOGS_KEY, JSON.stringify(nextList));
-          } catch {
-            // ignore
+          if (typeof window !== 'undefined' && window.localStorage) {
+            void writeEncryptedStorage(
+              window.localStorage,
+              PREVIEW_LOGS_KEY,
+              nextList,
+              'preview_user_data',
+              user.id
+            );
           }
           return nextList;
         });
@@ -1749,12 +1793,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         streakFreezes: Math.min(5, (user.streakFreezes ?? 0) + 1),
         referredBy: code,
       });
-      try {
-        const prevSaved = JSON.parse(localStorage.getItem(PREVIEW_PROFILE_KEY) || '{}');
-        localStorage.setItem(PREVIEW_PROFILE_KEY, JSON.stringify({ ...prevSaved, referredBy: code }));
-        localStorage.removeItem('frogystudy_pending_ref');
-      } catch {
-        // ignore
+      if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          const prevSaved =
+            (await readEncryptedStorage<Record<string, unknown>>(
+              window.localStorage,
+              PREVIEW_PROFILE_KEY,
+              'preview_user_data',
+              user.id
+            )) || {};
+          await writeEncryptedStorage(
+            window.localStorage,
+            PREVIEW_PROFILE_KEY,
+            { ...prevSaved, referredBy: code },
+            'preview_user_data',
+            user.id
+          );
+          window.localStorage.removeItem('frogystudy_pending_ref');
+        } catch {
+          // ignore
+        }
       }
     },
     [firebaseUser, user, completedFilesCount, language]
@@ -1782,10 +1840,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const next = [...prev, item].sort(
           (a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()
         );
-        try {
-          localStorage.setItem(PREVIEW_REMINDERS_KEY, JSON.stringify(next));
-        } catch {
-          // ignore
+        if (typeof window !== 'undefined' && window.localStorage) {
+          void writeEncryptedStorage(
+            window.localStorage,
+            PREVIEW_REMINDERS_KEY,
+            next,
+            'preview_user_data',
+            user?.id || 'demo_preview'
+          );
         }
         return next;
       });
@@ -1805,10 +1867,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ? { ...r, isCompleted: nextCompleted, updatedAt: new Date().toISOString() }
             : r
         );
-        try {
-          localStorage.setItem(PREVIEW_REMINDERS_KEY, JSON.stringify(next));
-        } catch {
-          // ignore
+        if (typeof window !== 'undefined' && window.localStorage) {
+          void writeEncryptedStorage(
+            window.localStorage,
+            PREVIEW_REMINDERS_KEY,
+            next,
+            'preview_user_data',
+            user?.id || 'demo_preview'
+          );
         }
         return next;
       });
@@ -1824,10 +1890,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       setReminders((prev) => {
         const next = prev.filter((r) => r.id !== reminderId);
-        try {
-          localStorage.setItem(PREVIEW_REMINDERS_KEY, JSON.stringify(next));
-        } catch {
-          // ignore
+        if (typeof window !== 'undefined' && window.localStorage) {
+          void writeEncryptedStorage(
+            window.localStorage,
+            PREVIEW_REMINDERS_KEY,
+            next,
+            'preview_user_data',
+            user?.id || 'demo_preview'
+          );
         }
         return next;
       });

@@ -18,6 +18,7 @@ import { FrogyMood } from '../types';
 import { getStoredToken } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { APP_COPY } from '../lib/i18n';
+import { readEncryptedStorage, writeEncryptedStorage } from '../lib/clientCrypto';
 
 async function parseApiJson<T>(res: Response, lang: 'id' | 'en' = 'id'): Promise<T> {
   const rawText = await res.text();
@@ -78,6 +79,9 @@ interface ViewerMascotBuddyProps {
   equippedGlasses?: string | null;
   equippedMascot?: string | null;
   activityHint?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideFloatingButton?: boolean;
 }
 
 function renderFormattedText(text: string, isUser = false): React.ReactNode {
@@ -107,16 +111,32 @@ export function ViewerMascotBuddy({
   equippedGlasses,
   equippedMascot,
   activityHint,
+  open,
+  onOpenChange,
+  hideFloatingButton = false,
 }: ViewerMascotBuddyProps) {
-  const { language } = useApp();
+  const { language, user, firebaseUser } = useApp();
   const copy = APP_COPY[language].frogy;
+  const activeUid = firebaseUser?.uid || user?.id || 'default';
 
-  const [chatOpen, setChatOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const chatOpen = open !== undefined ? open : internalOpen;
+  const setChatOpen = useCallback(
+    (next: boolean) => {
+      if (open === undefined) {
+        setInternalOpen(next);
+      }
+      onOpenChange?.(next);
+    },
+    [open, onOpenChange]
+  );
+
   const [wideMode, setWideMode] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [selectedModel, setSelectedModel] = useState<FrogyModelId>('gemini-4-hydrogen');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [historyHydrated, setHistoryHydrated] = useState(false);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
@@ -137,21 +157,36 @@ export function ViewerMascotBuddy({
   }, [fileId, fileTitle, fileType, isCompleted, userName, copy]);
 
   useEffect(() => {
+    let cancelled = false;
     setChatError(null);
-    try {
-      const saved = sessionStorage.getItem(`frogy_chat_${fileId}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setMessages(parsed);
-          return;
+    setHistoryHydrated(false);
+    (async () => {
+      try {
+        if (typeof window !== 'undefined' && window.sessionStorage) {
+          const parsed = await readEncryptedStorage<ChatMessage[]>(
+            window.sessionStorage,
+            `frogy_chat_${fileId}`,
+            'frogy_chat',
+            activeUid
+          );
+          if (!cancelled && Array.isArray(parsed) && parsed.length > 0) {
+            setMessages(parsed);
+            setHistoryHydrated(true);
+            return;
+          }
         }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
-    }
-    setMessages([buildWelcomeMessage()]);
-  }, [fileId, buildWelcomeMessage]);
+      if (!cancelled) {
+        setMessages([buildWelcomeMessage()]);
+        setHistoryHydrated(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fileId, activeUid, buildWelcomeMessage]);
 
   useEffect(() => {
     setMessages((prev) => {
@@ -163,17 +198,23 @@ export function ViewerMascotBuddy({
   }, [language, buildWelcomeMessage]);
 
   useEffect(() => {
-    if (messages.length === 0) return;
-    try {
-      sessionStorage.setItem(`frogy_chat_${fileId}`, JSON.stringify(messages.slice(-30)));
-    } catch {
-      // ignore
+    if (!historyHydrated || messages.length === 0) return;
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      void writeEncryptedStorage(
+        window.sessionStorage,
+        `frogy_chat_${fileId}`,
+        messages.slice(-30),
+        'frogy_chat',
+        activeUid
+      );
     }
-  }, [fileId, messages]);
+  }, [fileId, activeUid, messages, historyHydrated]);
 
   useEffect(() => {
     if (chatOpen) {
       threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 160);
+      return () => window.clearTimeout(timer);
     }
   }, [chatOpen, messages, sending]);
 
@@ -512,8 +553,8 @@ export function ViewerMascotBuddy({
         )}
       </AnimatePresence>
 
-      {/* Single Clean Floating Mascot Button at Bottom-Right (No auto popup!) */}
-      {!chatOpen && (
+      {/* Floating Mascot Button (only shown when caller does not embed trigger in top bar) */}
+      {!hideFloatingButton && !chatOpen && (
         <button
           type="button"
           onClick={openFrogyPanel}

@@ -10,6 +10,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { StudyFile } from '../types';
+import { decryptJsonFromStorage, encryptJsonForStorage, isEncryptedEnvelope } from './clientCrypto';
 
 const IDB_NAME = 'frogystudy_store_v1';
 const IDB_VERSION = 1;
@@ -113,12 +114,13 @@ export async function deleteFileBlobFromIdb(fileId: string): Promise<void> {
 
 export async function saveWorkspaceCacheToIdb(fileId: string, pages: unknown[]): Promise<void> {
   try {
+    const encryptedPages = await encryptJsonForStorage(pages, 'workspace_pages', fileId);
     const idb = await openIdb();
     await new Promise<void>((resolve) => {
       const tx = idb.transaction(WORKSPACE_STORE, 'readwrite');
       tx.objectStore(WORKSPACE_STORE).put({
         fileId,
-        pages,
+        encryptedPages,
         updatedAt: Date.now(),
       });
       tx.oncomplete = () => resolve();
@@ -132,16 +134,29 @@ export async function saveWorkspaceCacheToIdb(fileId: string, pages: unknown[]):
 export async function getWorkspaceCacheFromIdb<T = unknown>(fileId: string): Promise<T[] | null> {
   try {
     const idb = await openIdb();
-    return await new Promise<T[] | null>((resolve) => {
+    const res = await new Promise<any>((resolve) => {
       const tx = idb.transaction(WORKSPACE_STORE, 'readonly');
       const req = tx.objectStore(WORKSPACE_STORE).get(fileId);
-      req.onsuccess = () => {
-        const res = req.result;
-        if (res && Array.isArray(res.pages)) resolve(res.pages as T[]);
-        else resolve(null);
-      };
+      req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => resolve(null);
     });
+    if (!res) return null;
+
+    if (typeof res.encryptedPages === 'string' && isEncryptedEnvelope(res.encryptedPages)) {
+      const { data } = await decryptJsonFromStorage<T[]>(
+        res.encryptedPages,
+        'workspace_pages',
+        fileId
+      );
+      return Array.isArray(data) ? data : null;
+    }
+
+    if (Array.isArray(res.pages)) {
+      // Automatically migrate legacy plaintext IndexedDB workspace pages to AES-256-GCM
+      void saveWorkspaceCacheToIdb(fileId, res.pages);
+      return res.pages as T[];
+    }
+    return null;
   } catch {
     return null;
   }
@@ -149,12 +164,13 @@ export async function getWorkspaceCacheFromIdb<T = unknown>(fileId: string): Pro
 
 export async function saveMaterialEditCacheToIdb(fileId: string, edit: unknown): Promise<void> {
   try {
+    const encryptedEdit = await encryptJsonForStorage(edit, 'workspace_edit', fileId);
     const idb = await openIdb();
     await new Promise<void>((resolve) => {
       const tx = idb.transaction(WORKSPACE_STORE, 'readwrite');
       tx.objectStore(WORKSPACE_STORE).put({
         fileId: `${fileId}__edit`,
-        edit,
+        encryptedEdit,
         updatedAt: Date.now(),
       });
       tx.oncomplete = () => resolve();
@@ -168,16 +184,29 @@ export async function saveMaterialEditCacheToIdb(fileId: string, edit: unknown):
 export async function getMaterialEditCacheFromIdb<T = unknown>(fileId: string): Promise<T | null> {
   try {
     const idb = await openIdb();
-    return await new Promise<T | null>((resolve) => {
+    const res = await new Promise<any>((resolve) => {
       const tx = idb.transaction(WORKSPACE_STORE, 'readonly');
       const req = tx.objectStore(WORKSPACE_STORE).get(`${fileId}__edit`);
-      req.onsuccess = () => {
-        const res = req.result;
-        if (res && res.edit) resolve(res.edit as T);
-        else resolve(null);
-      };
+      req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => resolve(null);
     });
+    if (!res) return null;
+
+    if (typeof res.encryptedEdit === 'string' && isEncryptedEnvelope(res.encryptedEdit)) {
+      const { data } = await decryptJsonFromStorage<T>(
+        res.encryptedEdit,
+        'workspace_edit',
+        fileId
+      );
+      return data ?? null;
+    }
+
+    if (res.edit) {
+      // Automatically migrate legacy plaintext IndexedDB edit cache to AES-256-GCM
+      void saveMaterialEditCacheToIdb(fileId, res.edit);
+      return res.edit as T;
+    }
+    return null;
   } catch {
     return null;
   }

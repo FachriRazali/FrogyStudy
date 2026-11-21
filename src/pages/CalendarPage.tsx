@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { APP_COPY } from '../lib/i18n';
-import { LmsCachedDeadline, readCachedLmsSnapshot } from '../lib/lmsSyncHelper';
+import { LmsCachedDeadline, LmsCachedSnapshot, readCachedLmsSnapshot } from '../lib/lmsSyncHelper';
 import {
   checkAndNotifyUpcomingDeadlines,
   getNotificationPermission,
@@ -66,7 +66,19 @@ export function CalendarPage() {
   const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
   const [notifPrefs, setNotifPrefs] = useState(() => getNotificationPrefs());
 
-  const lmsSnapshot = useMemo(() => readCachedLmsSnapshot(activeUid), [activeUid]);
+  const [lmsSnapshot, setLmsSnapshot] = useState<LmsCachedSnapshot | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void readCachedLmsSnapshot(activeUid).then((snap) => {
+      if (!cancelled) {
+        setLmsSnapshot(snap);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeUid]);
 
   const allDeadlines = useMemo<LmsCachedDeadline[]>(() => {
     const fromLms: LmsCachedDeadline[] = (lmsSnapshot?.assignments || []).map((a) => ({

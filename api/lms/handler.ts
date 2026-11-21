@@ -98,11 +98,35 @@ function resolveSubRoute(req: any): string {
   return 'status';
 }
 
-// --- AES-256-GCM SESSION ENCRYPTION ---
+// --- AES-256-GCM SESSION ENCRYPTION (v2 HKDF + AAD, v1 backward compatible) ---
 const ALGORITHM = 'aes-256-gcm';
-const PREFIX = 'v1';
+const V1_PREFIX = 'v1';
+const V2_PREFIX = 'v2';
 
-function getEncryptionKey(): Buffer {
+function getMasterKey(): Buffer {
+  const raw = process.env.LMS_ENCRYPTION_KEY?.trim();
+  if (raw && raw !== 'replace-with-strong-32-byte-secret-key') {
+    return /^[0-9a-fA-F]{64}$/.test(raw)
+      ? Buffer.from(raw, 'hex')
+      : crypto.createHash('sha256').update(raw, 'utf8').digest();
+  }
+  const fallbackSeed = process.env.JWT_SECRET || 'frogystudy-local-dev-secret-2026';
+  return crypto.createHash('sha256').update(`lms-master:${fallbackSeed}`, 'utf8').digest();
+}
+
+function deriveSessionKey(purpose = 'lms-session'): Buffer {
+  return Buffer.from(
+    crypto.hkdfSync(
+      'sha256',
+      getMasterKey(),
+      Buffer.from('animalstudy-hkdf-salt-v2', 'utf8'),
+      Buffer.from(`animalstudy:${purpose}`, 'utf8'),
+      32
+    )
+  );
+}
+
+function getLegacyV1Key(): Buffer {
   const raw = process.env.LMS_ENCRYPTION_KEY?.trim();
   if (!raw || raw === 'replace-with-strong-32-byte-secret-key') {
     const fallbackSeed = process.env.JWT_SECRET || 'frogystudy-local-dev-secret-2026';
@@ -114,35 +138,50 @@ function getEncryptionKey(): Buffer {
   return crypto.createHash('sha256').update(raw, 'utf8').digest();
 }
 
-function encryptToken(plaintext: string): string {
+function encryptToken(plaintext: string, purpose = 'lms-session'): string {
   if (!plaintext) {
     throw new Error('Token tidak boleh kosong untuk dienkripsi.');
   }
-  const key = getEncryptionKey();
+  const key = deriveSessionKey(purpose);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
+  cipher.setAAD(Buffer.from(`animalstudy:${purpose}:v2`, 'utf8'));
   const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   const authTag = cipher.getAuthTag();
-  return `${PREFIX}:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
+  return `${V2_PREFIX}:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
 }
 
-function decryptToken(ciphertext: string): string {
+function decryptToken(ciphertext: string, purpose = 'lms-session'): string {
   if (!ciphertext || typeof ciphertext !== 'string') {
     throw new Error('Token terenkripsi tidak valid.');
   }
   const parts = ciphertext.split(':');
-  if (parts.length !== 4 || parts[0] !== PREFIX) {
+  if (parts.length !== 4) {
     throw new Error('Format token terenkripsi tidak dikenali.');
   }
-  const [, ivHex, tagHex, dataHex] = parts;
-  const key = getEncryptionKey();
-  const decipher = crypto.createDecipheriv(ALGORITHM, key, Buffer.from(ivHex, 'hex'));
-  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-  const decrypted = Buffer.concat([
-    decipher.update(Buffer.from(dataHex, 'hex')),
-    decipher.final(),
-  ]);
-  return decrypted.toString('utf8');
+  const [version, ivHex, tagHex, dataHex] = parts;
+  const iv = Buffer.from(ivHex, 'hex');
+  const authTag = Buffer.from(tagHex, 'hex');
+  const encrypted = Buffer.from(dataHex, 'hex');
+
+  if (version === V2_PREFIX) {
+    const key = deriveSessionKey(purpose);
+    const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+    decipher.setAAD(Buffer.from(`animalstudy:${purpose}:v2`, 'utf8'));
+    decipher.setAuthTag(authTag);
+    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+    return decrypted.toString('utf8');
+  }
+
+  if (version === V1_PREFIX) {
+    const key = getLegacyV1Key();
+    const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+    decipher.setAuthTag(authTag);
+    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+    return decrypted.toString('utf8');
+  }
+
+  throw new Error('Versi token terenkripsi tidak dikenali.');
 }
 
 // --- MOODLE CLIENT & ERROR CLASSES ---

@@ -37,6 +37,7 @@ import { useReward } from '../context/RewardContext';
 import { useReducedMotionPref } from '../context/MotionPreferencesContext';
 import { useMascot } from '../context/MascotContext';
 import { APP_COPY } from '../lib/i18n';
+import { FrogyMascot } from '../components/FrogyMascot';
 import { ViewerMascotBuddy } from '../components/ViewerMascotBuddy';
 import { InkCanvas } from '../components/InkCanvas';
 import { MaterialRenderer, renderMarkdownBlocks } from '../components/MaterialRenderer';
@@ -248,6 +249,7 @@ export function ViewerPage() {
   const [downloading, setDownloading] = useState(false);
   const [materialReloadTick, setMaterialReloadTick] = useState(0);
   const [completing, setCompleting] = useState(false);
+  const [frogyOpen, setFrogyOpen] = useState(false);
 
   const hydratedFileIdRef = useRef<string | null>(null);
   const lastSavedNotesRef = useRef<string>('');
@@ -1135,8 +1137,30 @@ export function ViewerPage() {
             </div>
           </div>
 
-          {/* Right: Desktop Mode Switcher + Lainnya (⋯) + Tandai Selesai */}
+          {/* Right: Ask Frogy + Desktop Mode Switcher + Lainnya (⋯) + Tandai Selesai */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setFrogyOpen((v) => !v)}
+              aria-expanded={frogyOpen}
+              aria-label={APP_COPY[language].frogy.askFrogyTopBtn}
+              className={`inline-flex items-center gap-2 min-h-[44px] px-3 sm:px-3.5 rounded-[14px] border text-[14px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                frogyOpen
+                  ? 'bg-[var(--green)] text-white border-[var(--green)] shadow-[0_2px_8px_rgba(47,158,107,0.25)]'
+                  : 'bg-[var(--green-light)] hover:bg-[var(--green)]/20 text-[var(--green-dark)] dark:text-[#7CE0B0] border-[var(--green)]/35 shadow-[0_1px_4px_rgba(47,158,107,0.12)]'
+              }`}
+            >
+              <FrogyMascot
+                size="xs"
+                mood={isCompleted ? 'celebrating' : 'studying'}
+                equippedMascot={user?.equippedMascot}
+                equippedHat={user?.equippedHat}
+                equippedGlasses={user?.equippedGlasses}
+                className="!w-6 !h-6 shrink-0"
+              />
+              <span>{APP_COPY[language].frogy.askFrogyTopBtn}</span>
+            </button>
+
             <div className="hidden lg:block">
               <SegmentedControl<ViewerFocusMode>
                 value={viewFocusMode}
@@ -1924,7 +1948,7 @@ export function ViewerPage() {
         </section>
       </div>
 
-      {/* Single Clean Floating Mascot Button (Bottom-Right) */}
+      {/* Ask Frogy AI Assistant Drawer (triggered cleanly from top bar) */}
       <ViewerMascotBuddy
         fileId={file.id}
         fileTitle={file.title}
@@ -1939,6 +1963,9 @@ export function ViewerPage() {
         equippedHat={user?.equippedHat}
         equippedGlasses={user?.equippedGlasses}
         activityHint={activeHintForAi}
+        open={frogyOpen}
+        onOpenChange={setFrogyOpen}
+        hideFloatingButton
       />
     </div>
   );

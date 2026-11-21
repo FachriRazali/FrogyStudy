@@ -1,3 +1,5 @@
+import { decryptJsonFromStorage, readEncryptedStorage, writeEncryptedStorage } from './clientCrypto';
+
 export interface LmsCachedCourse {
   id: string;
   moodleCourseId?: number;
@@ -33,12 +35,18 @@ export interface LmsCachedSnapshot {
 const STATELESS_STORAGE_PREFIX = 'frogystudy_lms_stateless_v1_';
 const SNAPSHOT_STORAGE_PREFIX = 'frogystudy_lms_calendar_cache_v1_';
 
-export function saveLmsCalendarSnapshot(uid: string, snapshot: LmsCachedSnapshot) {
-  try {
-    localStorage.setItem(`${SNAPSHOT_STORAGE_PREFIX}${uid}`, JSON.stringify(snapshot));
-  } catch {
-    // ignore storage quota errors
-  }
+export async function saveLmsCalendarSnapshot(
+  uid: string,
+  snapshot: LmsCachedSnapshot
+): Promise<void> {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  await writeEncryptedStorage(
+    window.localStorage,
+    `${SNAPSHOT_STORAGE_PREFIX}${uid}`,
+    snapshot,
+    'lms_calendar_snapshot',
+    uid
+  );
 }
 
 export function clearLmsCalendarSnapshot(uid: string) {
@@ -49,11 +57,29 @@ export function clearLmsCalendarSnapshot(uid: string) {
   }
 }
 
-export function readCachedLmsSnapshot(uid: string): LmsCachedSnapshot | null {
+export async function readCachedLmsSnapshot(uid: string): Promise<LmsCachedSnapshot | null> {
   try {
-    const rawStateless = localStorage.getItem(`${STATELESS_STORAGE_PREFIX}${uid}`);
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+
+    const rawStateless = window.localStorage.getItem(`${STATELESS_STORAGE_PREFIX}${uid}`);
     if (rawStateless) {
-      const parsed = JSON.parse(rawStateless);
+      const { data: parsed, wasLegacyPlaintext } = await decryptJsonFromStorage<{
+        connected?: boolean;
+        connection?: { universityName?: string; baseUrl?: string; lastSyncedAt?: string };
+        courses?: LmsCachedCourse[];
+        assignments?: any[];
+      }>(rawStateless, 'lms_stateless_state', uid);
+
+      if (parsed && wasLegacyPlaintext) {
+        await writeEncryptedStorage(
+          window.localStorage,
+          `${STATELESS_STORAGE_PREFIX}${uid}`,
+          parsed,
+          'lms_stateless_state',
+          uid
+        );
+      }
+
       if (parsed?.connected && Array.isArray(parsed.assignments)) {
         return {
           connected: true,
@@ -68,12 +94,15 @@ export function readCachedLmsSnapshot(uid: string): LmsCachedSnapshot | null {
         };
       }
     }
-    const rawSnap = localStorage.getItem(`${SNAPSHOT_STORAGE_PREFIX}${uid}`);
-    if (rawSnap) {
-      const parsed = JSON.parse(rawSnap) as LmsCachedSnapshot;
-      if (parsed && Array.isArray(parsed.assignments)) {
-        return parsed;
-      }
+
+    const parsedSnap = await readEncryptedStorage<LmsCachedSnapshot>(
+      window.localStorage,
+      `${SNAPSHOT_STORAGE_PREFIX}${uid}`,
+      'lms_calendar_snapshot',
+      uid
+    );
+    if (parsedSnap && Array.isArray(parsedSnap.assignments)) {
+      return parsedSnap;
     }
   } catch {
     // ignore

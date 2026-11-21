@@ -18,6 +18,7 @@ import {
   calculateLevel,
 } from './server/db';
 import { Readable } from 'stream';
+import { encryptSensitiveData, decryptSensitiveData } from './lib/crypto';
 import {
   FrogyChatTurn,
   FrogyContextPayload,
@@ -305,19 +306,24 @@ async function startServer() {
       .all(userId)
       .map((f: any) => ({ ...f, completedCount: f.completedCount || 0 }));
 
-    const recentFiles = db
-      .prepare(
-        `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
-                fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
-                fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
-                fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
-         FROM file_items fi
-         LEFT JOIN folders f ON fi.folder_id = f.id
-         WHERE fi.user_id = ?
-         ORDER BY fi.updated_at DESC
-         LIMIT 5`
-      )
-      .all(userId);
+    const recentFiles = (
+      db
+        .prepare(
+          `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
+                  fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
+                  fi.folder_id as folderId, f.name as folderName, f.color as folderColor,
+                  fi.user_id as userId, fi.created_at as createdAt, fi.updated_at as updatedAt
+           FROM file_items fi
+           LEFT JOIN folders f ON fi.folder_id = f.id
+           WHERE fi.user_id = ?
+           ORDER BY fi.updated_at DESC
+           LIMIT 5`
+        )
+        .all(userId) as any[]
+    ).map((f) => ({
+      ...f,
+      notes: decryptSensitiveData(f.notes, 'file-notes'),
+    }));
 
     const fileStats = db
       .prepare(
@@ -460,7 +466,10 @@ async function startServer() {
     }
     sql += ' ORDER BY fi.created_at DESC';
 
-    let files = db.prepare(sql).all(...params) as any[];
+    let files = (db.prepare(sql).all(...params) as any[]).map((f) => ({
+      ...f,
+      notes: decryptSensitiveData(f.notes, 'file-notes'),
+    }));
     if (q) {
       files = files.filter(
         (f) =>
@@ -484,12 +493,17 @@ async function startServer() {
          LEFT JOIN folders f ON fi.folder_id = f.id
          WHERE fi.id = ? AND fi.user_id = ?`
       )
-      .get(req.params.id, req.userId!);
+      .get(req.params.id, req.userId!) as any;
 
     if (!file) {
       return res.status(404).json({ error: 'File materi tidak ditemukan.' });
     }
-    res.json({ file });
+    res.json({
+      file: {
+        ...file,
+        notes: decryptSensitiveData(file.notes, 'file-notes'),
+      },
+    });
   });
 
   app.post('/api/files/upload', attachUser, upload.single('file'), (req: AuthedRequest, res) => {
@@ -620,7 +634,7 @@ async function startServer() {
       title.trim(),
       `/uploads/${filename}`,
       Buffer.byteLength(bodyText, 'utf8'),
-      bodyText,
+      encryptSensitiveData(bodyText, 'file-notes'),
       bodyText,
       folderId || null,
       userId,
@@ -633,7 +647,7 @@ async function startServer() {
     if (questBonus) completedQuests.push(questBonus);
 
     const afterUser = getUserProfile(userId)!;
-    const createdFile = db
+    const createdFileRaw = db
       .prepare(
         `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
                 fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
@@ -643,7 +657,10 @@ async function startServer() {
          LEFT JOIN folders f ON fi.folder_id = f.id
          WHERE fi.id = ?`
       )
-      .get(id);
+      .get(id) as any;
+    const createdFile = createdFileRaw
+      ? { ...createdFileRaw, notes: decryptSensitiveData(createdFileRaw.notes, 'file-notes') }
+      : createdFileRaw;
 
     broadcastUpdate('files_updated', { userId });
     res.status(201).json({
@@ -735,7 +752,7 @@ async function startServer() {
       };
     }
 
-    const updatedFile = db
+    const updatedFileRaw = db
       .prepare(
         `SELECT fi.id, fi.title, fi.file_url as fileUrl, fi.file_type as fileType,
                 fi.file_size as fileSize, fi.status, fi.notes, fi.content_text as contentText,
@@ -745,7 +762,10 @@ async function startServer() {
          LEFT JOIN folders f ON fi.folder_id = f.id
          WHERE fi.id = ?`
       )
-      .get(existing.id);
+      .get(existing.id) as any;
+    const updatedFile = updatedFileRaw
+      ? { ...updatedFileRaw, notes: decryptSensitiveData(updatedFileRaw.notes, 'file-notes') }
+      : updatedFileRaw;
 
     const user = getUserProfile(userId)!;
     broadcastUpdate('files_updated', { userId });
@@ -769,9 +789,10 @@ async function startServer() {
       ? 'IN_PROGRESS'
       : existing.status;
     const nextContentText = existing.fileType === 'MD' ? (notes ?? '') : existing.contentText;
+    const encryptedNotes = encryptSensitiveData(notes ?? '', 'file-notes');
 
     db.prepare('UPDATE file_items SET notes = ?, content_text = ?, status = ?, updated_at = ? WHERE id = ?').run(
-      notes ?? '',
+      encryptedNotes,
       nextContentText,
       nextStatus,
       now,
@@ -846,14 +867,16 @@ async function startServer() {
     let pages: unknown[] = [];
     let materialEdit: unknown = null;
     try {
-      const parsed = JSON.parse(row.pages_json);
+      const decryptedPages = decryptSensitiveData(row.pages_json, 'workspace-pages');
+      const parsed = JSON.parse(decryptedPages || '[]');
       if (Array.isArray(parsed)) pages = parsed;
     } catch {
       pages = [];
     }
     try {
-      if (row.material_edit_json && row.material_edit_json !== '{}') {
-        const parsedEdit = JSON.parse(row.material_edit_json);
+      const decryptedEdit = decryptSensitiveData(row.material_edit_json, 'workspace-edits');
+      if (decryptedEdit && decryptedEdit !== '{}') {
+        const parsedEdit = JSON.parse(decryptedEdit);
         if (parsedEdit && typeof parsedEdit === 'object') materialEdit = parsedEdit;
       }
     } catch {
@@ -880,12 +903,12 @@ async function startServer() {
     const now = new Date().toISOString();
     const pagesJson =
       pages !== undefined
-        ? JSON.stringify(Array.isArray(pages) ? pages : [])
-        : existingRow?.pages_json || '[]';
+        ? encryptSensitiveData(JSON.stringify(Array.isArray(pages) ? pages : []), 'workspace-pages')
+        : existingRow?.pages_json || encryptSensitiveData('[]', 'workspace-pages');
     const editJson =
       materialEdit !== undefined
-        ? JSON.stringify(materialEdit || {})
-        : existingRow?.material_edit_json || '{}';
+        ? encryptSensitiveData(JSON.stringify(materialEdit || {}), 'workspace-edits')
+        : existingRow?.material_edit_json || encryptSensitiveData('{}', 'workspace-edits');
 
     db.prepare(`
       INSERT INTO file_workspaces (file_id, user_id, pages_json, material_edit_json, updated_at)

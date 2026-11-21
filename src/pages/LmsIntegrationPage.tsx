@@ -52,6 +52,7 @@ import { useApp } from '../context/AppContext';
 import { getStoredToken } from '../lib/api';
 import { APP_COPY } from '../lib/i18n';
 import { clearLmsCalendarSnapshot, saveLmsCalendarSnapshot } from '../lib/lmsSyncHelper';
+import { readEncryptedStorage, writeEncryptedStorage } from '../lib/clientCrypto';
 
 interface DiscoveryResponse {
   baseUrl: string;
@@ -126,13 +127,23 @@ interface LmsState {
 const STATELESS_STORAGE_PREFIX = 'frogystudy_lms_stateless_v1_';
 const STATELESS_LAST_KEY = 'frogystudy_lms_stateless_last_v1';
 
-function readStatelessLmsState(uid: string): LmsState | null {
+async function readStatelessLmsState(uid: string): Promise<LmsState | null> {
   try {
-    const raw =
-      localStorage.getItem(`${STATELESS_STORAGE_PREFIX}${uid}`) ||
-      localStorage.getItem(STATELESS_LAST_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as LmsState;
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const primary = await readEncryptedStorage<LmsState>(
+      window.localStorage,
+      `${STATELESS_STORAGE_PREFIX}${uid}`,
+      'lms_stateless_state',
+      uid
+    );
+    const parsed =
+      primary ||
+      (await readEncryptedStorage<LmsState>(
+        window.localStorage,
+        STATELESS_LAST_KEY,
+        'lms_stateless_state',
+        'last_active'
+      ));
     if (parsed && parsed.connected && parsed.connection && parsed.sessionToken) {
       return parsed;
     }
@@ -142,17 +153,25 @@ function readStatelessLmsState(uid: string): LmsState | null {
   }
 }
 
-function writeStatelessLmsState(uid: string, nextState: LmsState | null) {
+async function writeStatelessLmsState(uid: string, nextState: LmsState | null): Promise<void> {
   try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
     const key = `${STATELESS_STORAGE_PREFIX}${uid}`;
     if (!nextState || !nextState.connected || !nextState.sessionToken) {
-      localStorage.removeItem(key);
-      localStorage.removeItem(STATELESS_LAST_KEY);
+      window.localStorage.removeItem(key);
+      window.localStorage.removeItem(STATELESS_LAST_KEY);
       return;
     }
-    const serialized = JSON.stringify(nextState);
-    localStorage.setItem(key, serialized);
-    localStorage.setItem(STATELESS_LAST_KEY, serialized);
+    await Promise.all([
+      writeEncryptedStorage(window.localStorage, key, nextState, 'lms_stateless_state', uid),
+      writeEncryptedStorage(
+        window.localStorage,
+        STATELESS_LAST_KEY,
+        nextState,
+        'lms_stateless_state',
+        'last_active'
+      ),
+    ]);
   } catch {
     // ignore storage quota errors
   }
@@ -342,65 +361,93 @@ function isRuleActiveAt(rule: AutoAttendScheduleRule, now: Date): boolean {
   return curr >= start || curr <= end;
 }
 
-function readAutoAttendPrefs(uid: string): AutoAttendPrefs {
-  try {
-    const raw =
-      localStorage.getItem(`${AUTO_ATTEND_PREFS_PREFIX}${uid}`) ||
-      localStorage.getItem(`${AUTO_ATTEND_PREFS_PREFIX}last_active`);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<AutoAttendPrefs>;
-      const rules: AutoAttendScheduleRule[] = Array.isArray(parsed.rules)
-        ? parsed.rules
-            .filter((r) => r && Number.isFinite(Number(r.moodleCourseId)))
-            .map((r, idx) => ({
-              id: typeof r.id === 'string' && r.id ? r.id : `rule_${idx}_${Date.now()}`,
-              moodleCourseId: Number(r.moodleCourseId),
-              enabled: r.enabled !== false,
-              dayOfWeek: Number.isFinite(Number(r.dayOfWeek)) ? Number(r.dayOfWeek) : -1,
-              startTime: typeof r.startTime === 'string' && r.startTime ? r.startTime : '08:00',
-              endTime: typeof r.endTime === 'string' && r.endTime ? r.endTime : '10:00',
-              useTimeWindow: r.useTimeWindow !== false,
-              password: typeof r.password === 'string' ? r.password : '',
-              role:
-                r.role === 'late' || r.role === 'excused'
-                  ? r.role
-                  : 'present',
-            }))
-        : [];
-      return {
-        autoEnabled: Boolean(parsed.autoEnabled),
-        preferredRole:
-          parsed.preferredRole === 'late' || parsed.preferredRole === 'excused'
-            ? parsed.preferredRole
-            : 'present',
-        selectedCourseIds: Array.isArray(parsed.selectedCourseIds)
-          ? parsed.selectedCourseIds.map(Number).filter(Number.isFinite)
-          : [],
-        globalPassword: typeof parsed.globalPassword === 'string' ? parsed.globalPassword : '',
-        rules,
-        recordedSessionIds: Array.isArray(parsed.recordedSessionIds)
-          ? parsed.recordedSessionIds.map(Number).filter(Number.isFinite)
-          : [],
-      };
-    }
-  } catch {
-    // ignore
-  }
+const DEFAULT_AUTO_ATTEND_PREFS: AutoAttendPrefs = {
+  autoEnabled: false,
+  preferredRole: 'present',
+  selectedCourseIds: [],
+  globalPassword: '',
+  rules: [],
+  recordedSessionIds: [],
+};
+
+function normalizeAutoAttendPrefs(parsed: Partial<AutoAttendPrefs> | null): AutoAttendPrefs {
+  if (!parsed) return { ...DEFAULT_AUTO_ATTEND_PREFS };
+  const rules: AutoAttendScheduleRule[] = Array.isArray(parsed.rules)
+    ? parsed.rules
+        .filter((r) => r && Number.isFinite(Number(r.moodleCourseId)))
+        .map((r, idx) => ({
+          id: typeof r.id === 'string' && r.id ? r.id : `rule_${idx}_${Date.now()}`,
+          moodleCourseId: Number(r.moodleCourseId),
+          enabled: r.enabled !== false,
+          dayOfWeek: Number.isFinite(Number(r.dayOfWeek)) ? Number(r.dayOfWeek) : -1,
+          startTime: typeof r.startTime === 'string' && r.startTime ? r.startTime : '08:00',
+          endTime: typeof r.endTime === 'string' && r.endTime ? r.endTime : '10:00',
+          useTimeWindow: r.useTimeWindow !== false,
+          password: typeof r.password === 'string' ? r.password : '',
+          role: r.role === 'late' || r.role === 'excused' ? r.role : 'present',
+        }))
+    : [];
   return {
-    autoEnabled: false,
-    preferredRole: 'present',
-    selectedCourseIds: [],
-    globalPassword: '',
-    rules: [],
-    recordedSessionIds: [],
+    autoEnabled: Boolean(parsed.autoEnabled),
+    preferredRole:
+      parsed.preferredRole === 'late' || parsed.preferredRole === 'excused'
+        ? parsed.preferredRole
+        : 'present',
+    selectedCourseIds: Array.isArray(parsed.selectedCourseIds)
+      ? parsed.selectedCourseIds.map(Number).filter(Number.isFinite)
+      : [],
+    globalPassword: typeof parsed.globalPassword === 'string' ? parsed.globalPassword : '',
+    rules,
+    recordedSessionIds: Array.isArray(parsed.recordedSessionIds)
+      ? parsed.recordedSessionIds.map(Number).filter(Number.isFinite)
+      : [],
   };
 }
 
-function writeAutoAttendPrefs(uid: string, prefs: AutoAttendPrefs) {
+async function readAutoAttendPrefs(uid: string): Promise<AutoAttendPrefs> {
   try {
-    const serialized = JSON.stringify(prefs);
-    localStorage.setItem(`${AUTO_ATTEND_PREFS_PREFIX}${uid}`, serialized);
-    localStorage.setItem(`${AUTO_ATTEND_PREFS_PREFIX}last_active`, serialized);
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { ...DEFAULT_AUTO_ATTEND_PREFS };
+    }
+    const primary = await readEncryptedStorage<Partial<AutoAttendPrefs>>(
+      window.localStorage,
+      `${AUTO_ATTEND_PREFS_PREFIX}${uid}`,
+      'lms_auto_attend',
+      uid
+    );
+    const parsed =
+      primary ||
+      (await readEncryptedStorage<Partial<AutoAttendPrefs>>(
+        window.localStorage,
+        `${AUTO_ATTEND_PREFS_PREFIX}last_active`,
+        'lms_auto_attend',
+        'last_active'
+      ));
+    return normalizeAutoAttendPrefs(parsed);
+  } catch {
+    return { ...DEFAULT_AUTO_ATTEND_PREFS };
+  }
+}
+
+async function writeAutoAttendPrefs(uid: string, prefs: AutoAttendPrefs): Promise<void> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    await Promise.all([
+      writeEncryptedStorage(
+        window.localStorage,
+        `${AUTO_ATTEND_PREFS_PREFIX}${uid}`,
+        prefs,
+        'lms_auto_attend',
+        uid
+      ),
+      writeEncryptedStorage(
+        window.localStorage,
+        `${AUTO_ATTEND_PREFS_PREFIX}last_active`,
+        prefs,
+        'lms_auto_attend',
+        'last_active'
+      ),
+    ]);
   } catch {
     // ignore
   }
@@ -412,22 +459,53 @@ function getPreferredAcronymsForRole(role: AutoAttendRole): string[] {
   return ['H', 'P', 'HADIR', 'PRESENT'];
 }
 
-function readPersonalAttendance(uid: string): Record<string, PersonalCourseAttendance> {
+async function readPersonalAttendance(
+  uid: string
+): Promise<Record<string, PersonalCourseAttendance>> {
   try {
-    const raw =
-      localStorage.getItem(`${ATTENDANCE_LOG_PREFIX}${uid}`) ||
-      localStorage.getItem(`${ATTENDANCE_LOG_PREFIX}last_active`);
-    return raw ? (JSON.parse(raw) as Record<string, PersonalCourseAttendance>) : {};
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const primary = await readEncryptedStorage<Record<string, PersonalCourseAttendance>>(
+      window.localStorage,
+      `${ATTENDANCE_LOG_PREFIX}${uid}`,
+      'lms_attendance_log',
+      uid
+    );
+    const parsed =
+      primary ||
+      (await readEncryptedStorage<Record<string, PersonalCourseAttendance>>(
+        window.localStorage,
+        `${ATTENDANCE_LOG_PREFIX}last_active`,
+        'lms_attendance_log',
+        'last_active'
+      ));
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
   }
 }
 
-function writePersonalAttendance(uid: string, data: Record<string, PersonalCourseAttendance>) {
+async function writePersonalAttendance(
+  uid: string,
+  data: Record<string, PersonalCourseAttendance>
+): Promise<void> {
   try {
-    const serialized = JSON.stringify(data);
-    localStorage.setItem(`${ATTENDANCE_LOG_PREFIX}${uid}`, serialized);
-    localStorage.setItem(`${ATTENDANCE_LOG_PREFIX}last_active`, serialized);
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    await Promise.all([
+      writeEncryptedStorage(
+        window.localStorage,
+        `${ATTENDANCE_LOG_PREFIX}${uid}`,
+        data,
+        'lms_attendance_log',
+        uid
+      ),
+      writeEncryptedStorage(
+        window.localStorage,
+        `${ATTENDANCE_LOG_PREFIX}last_active`,
+        data,
+        'lms_attendance_log',
+        'last_active'
+      ),
+    ]);
   } catch {
     // ignore
   }
@@ -588,7 +666,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       const fallbackSession =
         statelessSessionRef.current ||
         stateRef.current?.sessionToken ||
-        readStatelessLmsState(activeUid)?.sessionToken;
+        (await readStatelessLmsState(activeUid))?.sessionToken;
       if (fallbackSession && !headers.has('X-Lms-Session')) {
         headers.set('X-Lms-Session', fallbackSession);
       }
@@ -722,9 +800,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const [submittingSessionId, setSubmittingSessionId] = useState<number | null>(null);
   const [personalAttendance, setPersonalAttendance] = useState<
     Record<string, PersonalCourseAttendance>
-  >(() => readPersonalAttendance(activeUid));
-  const [autoPrefs, setAutoPrefs] = useState<AutoAttendPrefs>(() => readAutoAttendPrefs(activeUid));
-  const [autoQrInput, setAutoQrInput] = useState(() => readAutoAttendPrefs(activeUid).globalPassword);
+  >({});
+  const [autoPrefs, setAutoPrefs] = useState<AutoAttendPrefs>(() => ({
+    ...DEFAULT_AUTO_ATTEND_PREFS,
+  }));
+  const [autoPrefsHydrated, setAutoPrefsHydrated] = useState(false);
+  const [autoQrInput, setAutoQrInput] = useState('');
   const [runningAutoAttend, setRunningAutoAttend] = useState(false);
   const [autoAttendResults, setAutoAttendResults] = useState<AutoCheckInSessionResult[]>([]);
   const [manualLogCourseId, setManualLogCourseId] = useState<string>('');
@@ -805,7 +886,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   );
 
   const loadStatus = useCallback(async () => {
-    const savedLocal = readStatelessLmsState(activeUid);
+    const savedLocal = await readStatelessLmsState(activeUid);
     if (savedLocal) {
       statelessSessionRef.current = savedLocal.sessionToken || null;
       setState((prev) => prev ?? savedLocal);
@@ -1137,8 +1218,20 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   }, [activeTab, expandedCourseId, state?.connected, fetchCourseMaterials]);
 
   useEffect(() => {
-    setPersonalAttendance(readPersonalAttendance(activeUid));
-    setAutoPrefs(readAutoAttendPrefs(activeUid));
+    let cancelled = false;
+    setAutoPrefsHydrated(false);
+    void Promise.all([readPersonalAttendance(activeUid), readAutoAttendPrefs(activeUid)]).then(
+      ([attendance, prefs]) => {
+        if (cancelled) return;
+        setPersonalAttendance(attendance);
+        setAutoPrefs(prefs);
+        setAutoQrInput(prefs.globalPassword);
+        setAutoPrefsHydrated(true);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
   }, [activeUid]);
 
   const recordSessionInPersonalLog = useCallback(
@@ -1357,6 +1450,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     if (
       activeTab === 'attendance' &&
       state?.connected &&
+      autoPrefsHydrated &&
       autoPrefs.autoEnabled &&
       !autoRunOnTabRef.current
     ) {
@@ -1364,7 +1458,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       lastAutoBgRunRef.current = Date.now();
       void handleRunAutoAttendance({ silentIfNoOpen: true, scheduledOnly: true });
     }
-  }, [activeTab, state?.connected, autoPrefs.autoEnabled, handleRunAutoAttendance]);
+  }, [activeTab, state?.connected, autoPrefsHydrated, autoPrefs.autoEnabled, handleRunAutoAttendance]);
 
   // Background 60s scheduler for time-windowed auto-attendance
   useEffect(() => {
