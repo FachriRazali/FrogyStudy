@@ -32,6 +32,8 @@ async function readJsonBody(req: any): Promise<Record<string, any>> {
     }
   }
 
+  if (req.readableEnded) return {};
+
   return await new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (chunk: any) => {
@@ -170,19 +172,21 @@ function extractErrorMessage(err: any): {
 }
 
 export default async function handler(req: any, res: any) {
-  const requestId = applyApiSecurityHeaders(req, res);
-
-  if (req.method === 'OPTIONS') {
-    sendJson(res, 200, { ok: true });
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { error: 'Metode tidak diizinkan. Gunakan POST.' });
-    return;
-  }
+  let requestId = 'unknown';
 
   try {
+    requestId = applyApiSecurityHeaders(req, res);
+
+    if (req.method === 'OPTIONS') {
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: 'Metode tidak diizinkan. Gunakan POST.' });
+      return;
+    }
+
     const user = await requireUser(req);
 
     const hourlyOk = await enforceRateLimit('ai', user.uid, res);
@@ -196,7 +200,7 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    const apiKey = process.env.GEMINI_API_KEY?.trim().replace(/^["']+|["']+$/g, '').trim();
     if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
       sendJson(res, 500, {
         error: 'Layanan AI belum dikonfigurasi di server.',

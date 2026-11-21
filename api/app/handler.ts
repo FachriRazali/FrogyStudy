@@ -431,6 +431,7 @@ function getHeader(req: any, name: string): string {
 async function readRawBuffer(req: any, maxBytes = MAX_UPLOAD_BYTES + 1024 * 1024): Promise<Buffer> {
   if (Buffer.isBuffer(req.body)) return req.body;
   if (typeof req.body === 'string') return Buffer.from(req.body, 'utf8');
+  if (req.readableEnded) return Buffer.alloc(0);
   return await new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
@@ -554,15 +555,16 @@ function getPrivateUserDir(uid: string): string {
 }
 
 export default async function handler(req: any, res: any) {
-  const requestId = applyApiSecurityHeaders(req, res);
-
-  if (req.method === 'OPTIONS') {
-    res.statusCode = 204;
-    res.end();
-    return;
-  }
+  let requestId = 'unknown';
 
   try {
+    requestId = applyApiSecurityHeaders(req, res);
+
+    if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
     const { clean, query } = parseRoute(req);
     const method = String(req.method || 'GET').toUpperCase();
 

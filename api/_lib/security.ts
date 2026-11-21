@@ -110,15 +110,14 @@ export function applyApiSecurityHeaders(
 }
 
 function writeSafeJsonResponse(res: any, status: number, body: unknown) {
+  if (!res || res.headersSent) return undefined;
   if (typeof res?.status === 'function' && typeof res?.json === 'function') {
     return res.status(status).json(body);
   }
   if (typeof res?.setHeader === 'function') {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
   }
-  if (res) {
-    res.statusCode = status;
-  }
+  res.statusCode = status;
   if (typeof res?.end === 'function') {
     res.end(JSON.stringify(body));
   }
