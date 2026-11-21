@@ -643,11 +643,22 @@ export default async function handler(req: any, res: any) {
         return sendJson(res, 400, { error: 'ID tugas LMS tidak valid.' });
       }
       let fileBuffer: Buffer | undefined;
-      if (typeof body.fileBase64 === 'string' && body.fileBase64.trim() && body.fileName) {
-        const cleanB64 = body.fileBase64.includes(',') ? body.fileBase64.split(',')[1] : body.fileBase64;
+      const trimmedFileName = typeof body.fileName === 'string' ? body.fileName.trim() : '';
+      if (typeof body.fileBase64 === 'string' && trimmedFileName) {
+        const cleanB64 = body.fileBase64.includes(',')
+          ? body.fileBase64.split(',')[1] || ''
+          : body.fileBase64;
+        if (!cleanB64.trim()) {
+          return sendJson(res, 400, { error: 'Berkas kosong (0 byte) tidak dapat diunggah.' });
+        }
         fileBuffer = Buffer.from(cleanB64, 'base64');
-        if (fileBuffer.length > MAX_PROXY_FILE_BYTES) {
-          return sendJson(res, 413, { error: 'Lampiran melebihi batas maksimal 20 MB.' });
+        if (fileBuffer.length === 0) {
+          return sendJson(res, 400, { error: 'Berkas kosong (0 byte) tidak dapat diunggah.' });
+        }
+        if (fileBuffer.length > 3.5 * 1024 * 1024) {
+          return sendJson(res, 413, {
+            error: 'Ukuran lampiran melebihi batas 3 MB untuk pengiriman langsung. Gunakan "Buka di LMS" untuk file lebih besar.',
+          });
         }
       }
       const result = await submitMoodleAssignment({
@@ -656,7 +667,7 @@ export default async function handler(req: any, res: any) {
         assignId,
         moodleUserId: session.moodleUserId,
         onlineText: typeof body.onlineText === 'string' ? body.onlineText : undefined,
-        fileName: typeof body.fileName === 'string' ? body.fileName.trim() : undefined,
+        fileName: trimmedFileName || undefined,
         fileBuffer,
         fileMime: typeof body.fileMime === 'string' ? body.fileMime : undefined,
         finalize: Boolean(body.finalize),
@@ -832,7 +843,12 @@ export default async function handler(req: any, res: any) {
       });
     }
     if (err instanceof MoodleApiError) {
-      return sendJson(res, err.statusCode, { error: err.message, requestId });
+      return sendJson(res, err.statusCode, {
+        error: err.message,
+        errorcode: err.errorcode,
+        wsSupported: err.errorcode !== 'accessexception',
+        requestId,
+      });
     }
     sendSafeError(res, err, requestId);
   }

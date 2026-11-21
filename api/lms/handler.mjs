@@ -1151,9 +1151,10 @@ async function getMoodleAssignments(baseUrl, token, courseIds, moodleUserId) {
         limitnum: 40
       });
       for (const ev of calRes?.events || []) {
+        if (ev.modulename && ev.modulename !== "assign") continue;
         const courseId = Number(ev.course?.id || 0);
         if (!courseId || courseIds.length > 0 && !courseIds.includes(courseId)) continue;
-        const evId = Number(ev.instance || ev.id);
+        const evId = Number(ev.instance || 0);
         if (!evId || seenAssignIds.has(evId)) continue;
         seenAssignIds.add(evId);
         results.push({
@@ -1277,6 +1278,41 @@ async function getMoodleCourseContents(baseUrl, token, moodleCourseId) {
     }))
   })).filter((s) => s.modules.length > 0 || s.summary.trim().length > 0);
 }
+function escapeHtmlText(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function extractMoodleWarningMessage(result) {
+  const warnings = Array.isArray(result) ? result : result && typeof result === "object" && Array.isArray(result.warnings) ? result.warnings : [];
+  if (warnings.length === 0) return null;
+  const first = warnings[0];
+  if (!first || typeof first !== "object") return null;
+  const msg = String(first.message || first.warningcode || "").trim();
+  return msg || null;
+}
+function formatMoodleSubmissionError(err, fallbackMessage) {
+  if (err instanceof MoodleTokenExpiredError) {
+    return err;
+  }
+  if (err instanceof MoodleApiError) {
+    if (err.errorcode === "accessexception" || err.errorcode === "nopermission") {
+      return new MoodleApiError(
+        'Server Moodle kampus membatasi pengiriman tugas melalui API eksternal. Silakan gunakan tombol "Buka di LMS" untuk mengumpulkan langsung.',
+        { errorcode: err.errorcode, statusCode: 403 }
+      );
+    }
+    if (err.errorcode === "submissionnoteditable" || err.errorcode === "locked") {
+      return new MoodleApiError(
+        "Pengumpulan tugas ini sedang dikunci atau sudah terkumpul permanen di Moodle.",
+        { errorcode: err.errorcode, statusCode: 400 }
+      );
+    }
+    return err;
+  }
+  return new MoodleApiError(
+    err instanceof Error && err.message ? err.message : fallbackMessage,
+    { statusCode: 400 }
+  );
+}
 async function getMoodleAssignmentSubmission(baseUrl, token, assignId, moodleUserId) {
   const data = await callMoodleRest(
     baseUrl,
@@ -1289,14 +1325,18 @@ async function getMoodleAssignmentSubmission(baseUrl, token, assignId, moodleUse
   const plugins = Array.isArray(submission?.plugins) ? submission.plugins : [];
   let onlineText = "";
   const submittedFiles = [];
+  let hasOnlineTextPlugin = false;
+  let hasFilePlugin = false;
   for (const p of plugins) {
     if (p.type === "onlinetext") {
+      hasOnlineTextPlugin = true;
       const editorField = (p.editorfields || []).find((f) => f.name === "onlinetext");
       if (editorField?.text) {
         onlineText = stripHtmlToPlainText(String(editorField.text), 4e3);
       }
     }
     if (p.type === "file") {
+      hasFilePlugin = true;
       for (const area of p.fileareas || []) {
         for (const f of area.files || []) {
           if (!f.fileurl) continue;
@@ -1321,12 +1361,18 @@ async function getMoodleAssignmentSubmission(baseUrl, token, assignId, moodleUse
       }
     }
   }
+  const locked = Boolean(attempt?.locked);
+  const allowOnlineText = plugins.length > 0 ? hasOnlineTextPlugin : true;
+  const allowFileUpload = plugins.length > 0 ? hasFilePlugin : true;
   return {
     assignId,
     status: String(submission?.status || "new"),
     gradingStatus: String(attempt?.gradingstatus || "notgraded"),
-    canSubmit: Boolean(attempt?.cansubmit ?? true),
-    canEdit: Boolean(attempt?.canedit ?? true),
+    canSubmit: Boolean(attempt?.cansubmit ?? true) && !locked,
+    canEdit: Boolean(attempt?.canedit ?? true) && !locked,
+    locked,
+    allowOnlineText,
+    allowFileUpload,
     grade: data?.feedback?.gradefordisplay ? stripHtmlToPlainText(String(data.feedback.gradefordisplay), 120) : null,
     feedbackHtml,
     onlineText,
@@ -1335,11 +1381,17 @@ async function getMoodleAssignmentSubmission(baseUrl, token, assignId, moodleUse
   };
 }
 async function uploadMoodleDraftFile(baseUrl, token, fileName, fileBuffer, mimeType) {
+  if (!fileBuffer || fileBuffer.length === 0) {
+    throw new MoodleApiError("Berkas kosong (0 byte) tidak dapat diunggah.", { statusCode: 400 });
+  }
   const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
+  const cleanToken = token.trim();
   const uploadUrl = new URL(`${normalizedBase}/webservice/upload.php`);
-  uploadUrl.searchParams.set("token", token.trim());
+  uploadUrl.searchParams.set("token", cleanToken);
   uploadUrl.searchParams.set("itemid", "0");
   const formData = new FormData();
+  formData.append("token", cleanToken);
+  formData.append("itemid", "0");
   const blob = new Blob([new Uint8Array(fileBuffer)], {
     type: mimeType || "application/octet-stream"
   });
@@ -1352,15 +1404,23 @@ async function uploadMoodleDraftFile(baseUrl, token, fileName, fileBuffer, mimeT
   try {
     data = await res.json();
   } catch {
-    throw new MoodleApiError("Gagal mengunggah berkas ke server Moodle.", { statusCode: 502 });
-  }
-  if (data?.error || data?.exception) {
     throw new MoodleApiError(
-      data?.error || data?.message || "Moodle menolak berkas yang diunggah.",
-      { statusCode: 400 }
+      `Gagal mengunggah berkas ke server Moodle (${res.status}).`,
+      { statusCode: 502 }
     );
   }
   const first = Array.isArray(data) ? data[0] : data;
+  const errCode = String(first?.errorcode || data?.errorcode || "");
+  const errMsg = first?.error || first?.message || data?.error || data?.message;
+  if (errCode === "invalidtoken" || errCode === "expiredtoken") {
+    throw new MoodleTokenExpiredError("Sesi LMS kedaluwarsa, silakan hubungkan ulang.");
+  }
+  if (!res.ok || data?.error || data?.exception || first?.error || first?.exception) {
+    throw new MoodleApiError(
+      String(errMsg || "Moodle menolak berkas yang diunggah."),
+      { errorcode: errCode || void 0, statusCode: 400 }
+    );
+  }
   const itemId = Number(first?.itemid || 0);
   if (!itemId) {
     throw new MoodleApiError("Moodle tidak mengembalikan ID draft berkas.", { statusCode: 502 });
@@ -1369,8 +1429,9 @@ async function uploadMoodleDraftFile(baseUrl, token, fileName, fileBuffer, mimeT
 }
 async function submitMoodleAssignment(input) {
   const plugindata = {};
-  if (typeof input.onlineText === "string" && input.onlineText.trim().length > 0) {
-    const htmlBody = input.onlineText.trim().split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, "<br />")}</p>`).join("");
+  const trimmedText = typeof input.onlineText === "string" ? input.onlineText.trim() : "";
+  if (trimmedText.length > 0) {
+    const htmlBody = trimmedText.split(/\n{2,}/).map((p) => `<p>${escapeHtmlText(p).replace(/\n/g, "<br />")}</p>`).join("");
     plugindata.onlinetext_editor = {
       text: htmlBody,
       format: 1,
@@ -1378,6 +1439,9 @@ async function submitMoodleAssignment(input) {
     };
   }
   if (input.fileBuffer && input.fileName) {
+    if (input.fileBuffer.length === 0) {
+      throw new MoodleApiError("Berkas kosong (0 byte) tidak dapat diunggah.", { statusCode: 400 });
+    }
     const draftItemId = await uploadMoodleDraftFile(
       input.baseUrl,
       input.token,
@@ -1387,22 +1451,78 @@ async function submitMoodleAssignment(input) {
     );
     plugindata.files_filemanager = draftItemId;
   }
+  let hasDraftToFinalizeOnly = false;
   if (Object.keys(plugindata).length === 0) {
-    throw new MoodleApiError("Isi teks jawaban atau lampirkan file sebelum mengirim tugas.", {
-      statusCode: 400
-    });
+    if (input.finalize) {
+      const current = await getMoodleAssignmentSubmission(
+        input.baseUrl,
+        input.token,
+        input.assignId,
+        input.moodleUserId
+      );
+      if (current.locked || !current.canEdit && !current.canSubmit) {
+        throw new MoodleApiError(
+          "Pengumpulan tugas ini sudah dikunci atau tidak dapat diubah lagi di Moodle.",
+          { statusCode: 400 }
+        );
+      }
+      if (current.onlineText.trim().length > 0 || current.submittedFiles.length > 0) {
+        hasDraftToFinalizeOnly = true;
+      }
+    }
+    if (!hasDraftToFinalizeOnly) {
+      throw new MoodleApiError("Isi teks jawaban atau lampirkan file sebelum mengirim tugas.", {
+        statusCode: 400
+      });
+    }
   }
-  await callMoodleRest(input.baseUrl, input.token, "mod_assign_save_submission", {
-    assignmentid: input.assignId,
-    plugindata
-  });
+  if (!hasDraftToFinalizeOnly) {
+    let saveRes;
+    try {
+      saveRes = await callMoodleRest(input.baseUrl, input.token, "mod_assign_save_submission", {
+        assignmentid: input.assignId,
+        plugindata
+      });
+    } catch (err) {
+      throw formatMoodleSubmissionError(err, "Gagal menyimpan jawaban tugas ke Moodle.");
+    }
+    const saveWarning = extractMoodleWarningMessage(saveRes);
+    if (saveWarning) {
+      throw new MoodleApiError(`Moodle menolak penyimpanan tugas: ${saveWarning}`, {
+        statusCode: 400
+      });
+    }
+  }
+  let finalizeErr = null;
+  let finalizeWarning = null;
   if (input.finalize) {
     try {
-      await callMoodleRest(input.baseUrl, input.token, "mod_assign_submit_for_grading", {
-        assignmentid: input.assignId,
-        acceptsubmissionstatement: 1
-      });
-    } catch {
+      const gradeRes = await callMoodleRest(
+        input.baseUrl,
+        input.token,
+        "mod_assign_submit_for_grading",
+        {
+          assignmentid: input.assignId,
+          acceptsubmissionstatement: 1
+        }
+      );
+      finalizeWarning = extractMoodleWarningMessage(gradeRes);
+    } catch (err) {
+      if (err instanceof MoodleApiError && err.errorcode === "invalidparameter") {
+        try {
+          const retryRes = await callMoodleRest(
+            input.baseUrl,
+            input.token,
+            "mod_assign_submit_for_grading",
+            { assignmentid: input.assignId }
+          );
+          finalizeWarning = extractMoodleWarningMessage(retryRes);
+        } catch (retryErr) {
+          finalizeErr = retryErr;
+        }
+      } else {
+        finalizeErr = err;
+      }
     }
   }
   const submission = await getMoodleAssignmentSubmission(
@@ -1411,9 +1531,27 @@ async function submitMoodleAssignment(input) {
     input.assignId,
     input.moodleUserId
   );
+  const normalizedStatus = submission.status.toLowerCase();
+  const isNowSubmitted = normalizedStatus === "submitted" || submission.gradingStatus.toLowerCase() === "graded";
+  if (input.finalize && !isNowSubmitted && (finalizeErr || finalizeWarning)) {
+    if (finalizeErr) {
+      const formatted = formatMoodleSubmissionError(
+        finalizeErr,
+        "Draft tersimpan, namun finalisasi pengumpulan di Moodle gagal."
+      );
+      throw new MoodleApiError(
+        hasDraftToFinalizeOnly ? formatted.message : `Draft tersimpan, tetapi pengumpulan final gagal: ${formatted.message}`,
+        { errorcode: formatted.errorcode, statusCode: formatted.statusCode }
+      );
+    }
+    throw new MoodleApiError(
+      hasDraftToFinalizeOnly ? `Gagal mengumpulkan tugas: ${finalizeWarning}` : `Draft tersimpan, tetapi pengumpulan final ditolak Moodle: ${finalizeWarning}`,
+      { statusCode: 400 }
+    );
+  }
   return {
     submitted: true,
-    finalized: Boolean(input.finalize),
+    finalized: Boolean(input.finalize) && (isNowSubmitted || !finalizeErr && !finalizeWarning),
     submission
   };
 }
@@ -2303,11 +2441,20 @@ async function handler(req, res) {
         return sendJson(res, 400, { error: "ID tugas LMS tidak valid." });
       }
       let fileBuffer;
-      if (typeof body.fileBase64 === "string" && body.fileBase64.trim() && body.fileName) {
-        const cleanB64 = body.fileBase64.includes(",") ? body.fileBase64.split(",")[1] : body.fileBase64;
+      const trimmedFileName = typeof body.fileName === "string" ? body.fileName.trim() : "";
+      if (typeof body.fileBase64 === "string" && trimmedFileName) {
+        const cleanB64 = body.fileBase64.includes(",") ? body.fileBase64.split(",")[1] || "" : body.fileBase64;
+        if (!cleanB64.trim()) {
+          return sendJson(res, 400, { error: "Berkas kosong (0 byte) tidak dapat diunggah." });
+        }
         fileBuffer = Buffer.from(cleanB64, "base64");
-        if (fileBuffer.length > MAX_PROXY_FILE_BYTES) {
-          return sendJson(res, 413, { error: "Lampiran melebihi batas maksimal 20 MB." });
+        if (fileBuffer.length === 0) {
+          return sendJson(res, 400, { error: "Berkas kosong (0 byte) tidak dapat diunggah." });
+        }
+        if (fileBuffer.length > 3.5 * 1024 * 1024) {
+          return sendJson(res, 413, {
+            error: 'Ukuran lampiran melebihi batas 3 MB untuk pengiriman langsung. Gunakan "Buka di LMS" untuk file lebih besar.'
+          });
         }
       }
       const result = await submitMoodleAssignment({
@@ -2316,7 +2463,7 @@ async function handler(req, res) {
         assignId,
         moodleUserId: session.moodleUserId,
         onlineText: typeof body.onlineText === "string" ? body.onlineText : void 0,
-        fileName: typeof body.fileName === "string" ? body.fileName.trim() : void 0,
+        fileName: trimmedFileName || void 0,
         fileBuffer,
         fileMime: typeof body.fileMime === "string" ? body.fileMime : void 0,
         finalize: Boolean(body.finalize)
@@ -2460,7 +2607,12 @@ async function handler(req, res) {
       });
     }
     if (err instanceof MoodleApiError) {
-      return sendJson(res, err.statusCode, { error: err.message, requestId });
+      return sendJson(res, err.statusCode, {
+        error: err.message,
+        errorcode: err.errorcode,
+        wsSupported: err.errorcode !== "accessexception",
+        requestId
+      });
     }
     sendSafeError(res, err, requestId);
   }

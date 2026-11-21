@@ -39,7 +39,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.96 }}
             transition={reducedMotion ? { duration: 0.14 } : EASINGS.toastSpring}
-            className="fixed bottom-24 lg:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-50 sm:max-w-sm sm:w-full rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 shadow-[var(--shadow-soft)] flex items-start gap-3"
+            className="fixed bottom-24 lg:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-[70] sm:max-w-sm sm:w-full rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 shadow-[var(--shadow-soft)] flex items-start gap-3"
           >
             {toast.tone === 'error' ? (
               <AlertCircle className="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" />

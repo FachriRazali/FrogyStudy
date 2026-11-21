@@ -196,11 +196,24 @@ interface AssignmentSubmissionInfo {
   gradingStatus: string;
   canSubmit: boolean;
   canEdit: boolean;
+  locked?: boolean;
+  allowOnlineText?: boolean;
+  allowFileUpload?: boolean;
   grade: string | null;
   feedbackHtml: string;
   onlineText: string;
   submittedFiles: ModuleFile[];
   timemodified: string | null;
+}
+
+const MAX_DIRECT_SUBMISSION_BYTES = 3 * 1024 * 1024; // 3 MB raw (~4.1 MB base64 JSON, under Vercel 4.5 MB limit)
+
+function resolveMoodleAssignId(assign: SyncedAssignment | null | undefined): number {
+  if (!assign) return 0;
+  const direct = Number(assign.moodleAssignId);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  const parsed = Number(String(assign.id || '').replace(/^sassign_/, '').trim());
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
 interface AttendanceStatusOption {
@@ -670,7 +683,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       }
 
       if (!res.ok) {
-        if (res.status === 401) {
+        if (res.status === 401 && !data?.expired) {
           setAuthModalOpen(true);
         }
         const err = new Error(data?.error || t.requestFailedError(res.status)) as Error & {
@@ -766,6 +779,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const [submittingAssign, setSubmittingAssign] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [creatingNoteAssignId, setCreatingNoteAssignId] = useState<string | null>(null);
+  const submissionErrorRef = React.useRef<HTMLDivElement | null>(null);
 
   // Attendance & Auto-Input Attendance states
   const [attendanceData, setAttendanceData] = useState<{
@@ -1426,16 +1440,33 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     }
   }, [activeTab, state?.connected, academicOverview, loadingAcademic, fetchAcademicOverview]);
 
+  const focusSubmissionError = useCallback((message: string) => {
+    setSubmissionError(message);
+    window.requestAnimationFrame(() => {
+      submissionErrorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  }, []);
+
   const handleOpenSubmissionModal = async (assign: SyncedAssignment) => {
+    const assignId = resolveMoodleAssignId(assign);
     setSubmissionModalAssign(assign);
     setSubmissionInfo(null);
     setSubmissionText('');
     setSubmissionFile(null);
     setSubmissionError(null);
+    if (!assignId) {
+      setLoadingSubmission(false);
+      focusSubmissionError(
+        language === 'en'
+          ? 'Assignment ID is unavailable. Click Sync Now and try again, or open the assignment directly in LMS.'
+          : 'ID tugas LMS tidak tersedia. Tekan Sync Sekarang lalu coba lagi, atau buka tugas langsung di LMS.'
+      );
+      return;
+    }
     setLoadingSubmission(true);
     try {
       const res = await lmsFetch<{ submission: AssignmentSubmissionInfo }>(
-        `/api/lms/assignments/${assign.moodleAssignId}/submission`
+        `/api/lms/assignments/${assignId}/submission`
       );
       setSubmissionInfo(res.submission);
       setSubmissionText(res.submission?.onlineText || '');
@@ -1463,23 +1494,68 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
         return next;
       });
     } catch (err: any) {
-      setSubmissionError(err?.message || t.submitFailToast);
+      focusSubmissionError(err?.message || t.submitFailToast);
     } finally {
       setLoadingSubmission(false);
     }
   };
 
   const handleSubmitAssignmentToMoodle = async (finalize: boolean) => {
-    if (!submissionModalAssign) return;
+    if (!submissionModalAssign || submittingAssign) return;
     setSubmissionError(null);
 
-    if (submissionFile && submissionFile.size > 8 * 1024 * 1024) {
-      setSubmissionError(
+    const assignId = resolveMoodleAssignId(submissionModalAssign);
+    if (!assignId) {
+      focusSubmissionError(
         language === 'en'
-          ? 'File exceeds 8 MB limit for direct submission. Please use Open in LMS for larger files.'
-          : 'Ukuran file melebihi batas 8 MB untuk pengiriman langsung. Gunakan Buka di LMS untuk file lebih besar.'
+          ? 'Assignment ID is invalid. Please re-sync or use Open in LMS.'
+          : 'ID tugas LMS tidak valid. Silakan Sync ulang atau gunakan Buka di LMS.'
       );
       return;
+    }
+
+    if (submissionInfo?.locked || (submissionInfo && !submissionInfo.canEdit && !submissionInfo.canSubmit)) {
+      focusSubmissionError(
+        language === 'en'
+          ? 'This assignment is locked or already finalized in Moodle. Use Open in LMS to inspect details.'
+          : 'Tugas ini sedang dikunci atau sudah dikumpulkan final di Moodle. Gunakan Buka di LMS untuk melihat detailnya.'
+      );
+      return;
+    }
+
+    const canSendText = submissionInfo?.allowOnlineText !== false;
+    const trimmedText = canSendText ? submissionText.trim() : '';
+    const hasExistingDraft = Boolean(
+      submissionInfo &&
+        (submissionInfo.onlineText.trim().length > 0 || submissionInfo.submittedFiles.length > 0)
+    );
+
+    if (!trimmedText && !submissionFile && !(finalize && hasExistingDraft)) {
+      const msg =
+        language === 'en'
+          ? 'Enter an online text response or choose a file before submitting.'
+          : 'Isi teks jawaban atau pilih file lampiran terlebih dahulu sebelum mengirim.';
+      focusSubmissionError(msg);
+      return;
+    }
+
+    if (submissionFile) {
+      if (submissionFile.size === 0) {
+        focusSubmissionError(
+          language === 'en'
+            ? 'Selected file is empty (0 bytes) and cannot be uploaded.'
+            : 'File yang dipilih kosong (0 byte) sehingga tidak dapat diunggah.'
+        );
+        return;
+      }
+      if (submissionFile.size > MAX_DIRECT_SUBMISSION_BYTES) {
+        focusSubmissionError(
+          language === 'en'
+            ? 'File exceeds 3 MB limit for direct submission. Please use Open in LMS for larger files.'
+            : 'Ukuran file melebihi batas 3 MB untuk pengiriman langsung. Gunakan Buka di LMS untuk file lebih besar.'
+        );
+        return;
+      }
     }
 
     setSubmittingAssign(true);
@@ -1498,21 +1574,25 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
         submitted: boolean;
         finalized: boolean;
         submission: AssignmentSubmissionInfo;
-      }>(`/api/lms/assignments/${submissionModalAssign.moodleAssignId}/submit`, {
+      }>(`/api/lms/assignments/${assignId}/submit`, {
         method: 'POST',
         body: JSON.stringify({
-          onlineText: submissionText,
+          onlineText: canSendText ? submissionText : undefined,
           fileBase64,
           fileName: submissionFile?.name,
-          fileMime: submissionFile?.type,
+          fileMime: submissionFile?.type || 'application/octet-stream',
           finalize,
         }),
       });
 
       setSubmissionInfo(res.submission);
       setSubmissionFile(null);
+      if (typeof res.submission?.onlineText === 'string') {
+        setSubmissionText(res.submission.onlineText);
+      }
       const nextSubStatus = String(res.submission?.status || (finalize ? 'submitted' : 'draft'));
       const nextGradStatus = String(res.submission?.gradingStatus || 'notgraded');
+      const isNowDone = nextSubStatus.toLowerCase() === 'submitted' || nextGradStatus.toLowerCase() === 'graded';
       setState((prev) => {
         if (!prev) return prev;
         const next: LmsState = {
@@ -1523,7 +1603,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   ...a,
                   submissionStatus: nextSubStatus,
                   gradingStatus: nextGradStatus,
-                  isCompleted: a.isCompleted || finalize || nextSubStatus === 'submitted',
+                  isCompleted: a.isCompleted || isNowDone,
                 }
               : a
           ),
@@ -1532,10 +1612,16 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
         syncCalendarCache(next);
         return next;
       });
-      showToast(t.submitSuccessToast, submissionModalAssign.title, 'sage');
+      const successTitle = finalize
+        ? t.submitSuccessToast
+        : language === 'en'
+          ? 'Assignment draft saved to LMS!'
+          : 'Draft tugas tersimpan di LMS!';
+      showToast(successTitle, submissionModalAssign.title, 'sage');
     } catch (err: any) {
-      setSubmissionError(err?.message || t.submitFailToast);
-      showToast(t.submitFailToast, err?.message || t.openInLms, 'error');
+      const msg = err?.message || t.submitFailToast;
+      focusSubmissionError(msg);
+      showToast(t.submitFailToast, msg, 'error');
     } finally {
       setSubmittingAssign(false);
     }
@@ -4678,14 +4764,27 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
       {/* ASSIGNMENT SUBMISSION MODAL */}
       {submissionModalAssign && (
-        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lms-submit-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !submittingAssign) {
+              setSubmissionModalAssign(null);
+            }
+          }}
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="w-full max-w-xl rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-[13px] font-semibold text-[var(--green-dark)]">
                   {submissionModalAssign.courseShortname} · {t.submitModalTitle}
                 </p>
-                <h3 className="font-display text-[19px] font-semibold text-[var(--ink)] mt-0.5">
+                <h3
+                  id="lms-submit-modal-title"
+                  className="font-display text-[19px] font-semibold text-[var(--ink)] mt-0.5"
+                >
                   {submissionModalAssign.title}
                 </h3>
                 <p className="text-[13px] tabular-nums text-[var(--muted)] mt-0.5">
@@ -4694,9 +4793,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               </div>
               <button
                 type="button"
+                disabled={submittingAssign}
                 onClick={() => setSubmissionModalAssign(null)}
                 aria-label="Close"
-                className="p-2 rounded-[12px] text-[var(--muted)] hover:bg-[var(--soft)] cursor-pointer"
+                className="p-2 rounded-[12px] text-[var(--muted)] hover:bg-[var(--soft)] disabled:opacity-50 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -4772,11 +4872,116 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         />
                       </div>
                     )}
+
+                    {(submissionInfo.locked ||
+                      (!submissionInfo.canEdit && !submissionInfo.canSubmit)) && (
+                      <div className="pt-2 border-t border-[var(--line)] text-[13px] text-[var(--yellow)] font-medium">
+                        {language === 'en'
+                          ? 'Submissions are currently locked or finalized in Moodle.'
+                          : 'Pengumpulan tugas sedang dikunci atau sudah dikumpulkan final di Moodle.'}
+                      </div>
+                    )}
                   </div>
                 )}
 
+                <div className="space-y-3">
+                  {submissionInfo?.allowOnlineText !== false && (
+                    <div>
+                      <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1.5">
+                        {t.onlineTextLabel}
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={submissionText}
+                        disabled={
+                          submittingAssign || Boolean(submissionInfo && !submissionInfo.canEdit)
+                        }
+                        onChange={(e) => {
+                          setSubmissionText(e.target.value);
+                          if (submissionError) setSubmissionError(null);
+                        }}
+                        placeholder={t.onlineTextPlaceholder}
+                        className="w-full p-3.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 disabled:opacity-60 focus:outline-none focus:border-[var(--green)]"
+                      />
+                    </div>
+                  )}
+
+                  {submissionInfo?.allowFileUpload !== false && (
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label className="block text-[13px] font-semibold text-[var(--ink)]">
+                          {t.attachFileLabel}{' '}
+                          <span className="font-normal text-[var(--muted)]">
+                            ({language === 'en' ? 'Max 3 MB' : 'Maks. 3 MB'})
+                          </span>
+                        </label>
+                        {submissionFile && (
+                          <button
+                            type="button"
+                            disabled={submittingAssign}
+                            onClick={() => setSubmissionFile(null)}
+                            className="text-[12px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                          >
+                            {language === 'en' ? 'Remove file' : 'Hapus file'}
+                          </button>
+                        )}
+                      </div>
+                      <label
+                        className={`flex items-center justify-between gap-2 min-h-[48px] px-3.5 py-2 rounded-[14px] border border-dashed border-[var(--line)] bg-[var(--soft)] text-[13px] ${
+                          submissionInfo && !submissionInfo.canEdit
+                            ? 'opacity-60 cursor-not-allowed'
+                            : 'cursor-pointer hover:border-[var(--green)]'
+                        }`}
+                      >
+                        <span className="truncate text-[var(--ink)] font-medium">
+                          {submissionFile
+                            ? `${submissionFile.name} (${formatBytes(submissionFile.size)})`
+                            : t.chooseUploadFile}
+                        </span>
+                        <UploadCloud className="w-4 h-4 text-[var(--green)] shrink-0" />
+                        <input
+                          type="file"
+                          className="sr-only"
+                          disabled={
+                            submittingAssign || Boolean(submissionInfo && !submissionInfo.canEdit)
+                          }
+                          onChange={(e) => {
+                            const picked = e.target.files?.[0] || null;
+                            e.target.value = '';
+                            if (!picked) return;
+                            if (picked.size === 0) {
+                              setSubmissionFile(null);
+                              focusSubmissionError(
+                                language === 'en'
+                                  ? 'Selected file is empty (0 bytes) and cannot be uploaded.'
+                                  : 'File yang dipilih kosong (0 byte) sehingga tidak dapat diunggah.'
+                              );
+                              return;
+                            }
+                            if (picked.size > MAX_DIRECT_SUBMISSION_BYTES) {
+                              setSubmissionFile(null);
+                              focusSubmissionError(
+                                language === 'en'
+                                  ? 'File exceeds 3 MB limit for direct submission. Please use Open in LMS for larger files.'
+                                  : 'Ukuran file melebihi batas 3 MB untuk pengiriman langsung. Gunakan Buka di LMS untuk file lebih besar.'
+                              );
+                              return;
+                            }
+                            setSubmissionError(null);
+                            setSubmissionFile(picked);
+                          }}
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+
                 {submissionError && (
-                  <div className="rounded-[14px] border border-rose-500/35 bg-rose-500/10 p-3 text-[13px] text-rose-700 dark:text-rose-300 space-y-1.5">
+                  <div
+                    ref={submissionErrorRef}
+                    role="alert"
+                    className="rounded-[14px] border border-rose-500/35 bg-rose-500/10 p-3 text-[13px] text-rose-700 dark:text-rose-300 space-y-1.5"
+                  >
                     <p>{submissionError}</p>
                     <a
                       href={submissionModalAssign.courseUrl}
@@ -4789,40 +4994,6 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     </a>
                   </div>
                 )}
-
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1.5">
-                      {t.onlineTextLabel}
-                    </label>
-                    <textarea
-                      rows={4}
-                      value={submissionText}
-                      onChange={(e) => setSubmissionText(e.target.value)}
-                      placeholder={t.onlineTextPlaceholder}
-                      className="w-full p-3.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)] text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1.5">
-                      {t.attachFileLabel}
-                    </label>
-                    <label className="flex items-center justify-between gap-2 min-h-[48px] px-3.5 py-2 rounded-[14px] border border-dashed border-[var(--line)] bg-[var(--soft)] text-[13px] cursor-pointer hover:border-[var(--green)]">
-                      <span className="truncate text-[var(--ink)] font-medium">
-                        {submissionFile
-                          ? `${submissionFile.name} (${formatBytes(submissionFile.size)})`
-                          : t.chooseUploadFile}
-                      </span>
-                      <UploadCloud className="w-4 h-4 text-[var(--green)] shrink-0" />
-                      <input
-                        type="file"
-                        className="sr-only"
-                        onChange={(e) => setSubmissionFile(e.target.files?.[0] || null)}
-                      />
-                    </label>
-                  </div>
-                </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--line)]">
                   <a
@@ -4838,18 +5009,30 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={submittingAssign}
+                      disabled={
+                        submittingAssign ||
+                        loadingSubmission ||
+                        Boolean(submissionInfo && !submissionInfo.canEdit)
+                      }
                       onClick={() => handleSubmitAssignmentToMoodle(false)}
-                      className="min-h-[44px] px-4 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] disabled:opacity-60 cursor-pointer transition-colors"
+                      className="min-h-[44px] px-4 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
                     >
                       {t.saveDraftBtn}
                     </button>
 
                     <button
                       type="button"
-                      disabled={submittingAssign}
+                      disabled={
+                        submittingAssign ||
+                        loadingSubmission ||
+                        Boolean(
+                          submissionInfo &&
+                            (submissionInfo.locked ||
+                              (!submissionInfo.canEdit && !submissionInfo.canSubmit))
+                        )
+                      }
                       onClick={() => handleSubmitAssignmentToMoodle(true)}
-                      className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-60 text-white text-[13px] font-bold cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-50 disabled:cursor-not-allowed text-white text-[13px] font-bold cursor-pointer transition-colors"
                     >
                       {submittingAssign ? (
                         <>

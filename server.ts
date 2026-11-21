@@ -2270,9 +2270,16 @@ export function createApp() {
         finalize?: boolean;
       };
       let fileBuffer: Buffer | undefined;
-      if (typeof fileBase64 === 'string' && fileBase64.trim() && fileName?.trim()) {
-        const cleanB64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
+      const trimmedFileName = fileName?.trim() || '';
+      if (typeof fileBase64 === 'string' && trimmedFileName) {
+        const cleanB64 = fileBase64.includes(',') ? fileBase64.split(',')[1] || '' : fileBase64;
+        if (!cleanB64.trim()) {
+          return res.status(400).json({ error: 'Berkas kosong (0 byte) tidak dapat diunggah.' });
+        }
         fileBuffer = Buffer.from(cleanB64, 'base64');
+        if (fileBuffer.length === 0) {
+          return res.status(400).json({ error: 'Berkas kosong (0 byte) tidak dapat diunggah.' });
+        }
         if (fileBuffer.length > MAX_UPLOAD_BYTES) {
           return res.status(413).json({ error: 'Lampiran melebihi batas maksimal 20 MB.' });
         }
@@ -2280,7 +2287,7 @@ export function createApp() {
       const result = await submitLmsAssignmentForUser(req.userId!, {
         moodleAssignId: assignId,
         onlineText,
-        fileName: fileName?.trim(),
+        fileName: trimmedFileName || undefined,
         fileBuffer,
         fileMime,
         finalize: Boolean(finalize),
