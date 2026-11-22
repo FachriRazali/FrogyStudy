@@ -135,6 +135,7 @@ export interface NormalizedAttendanceSession {
   durationMinutes: number;
   description: string;
   activityName?: string;
+  sectionName?: string;
   sessionType?: AttendanceSessionType;
   groupId?: number | null;
   groupName?: string | null;
@@ -153,6 +154,7 @@ export interface NormalizedAttendanceActivity {
   cmid: number;
   instanceId: number;
   name: string;
+  sectionName?: string;
   courseId: number;
   courseShortname: string;
   courseFullname: string;
@@ -1536,15 +1538,25 @@ export function normalizeOccToken(text?: string | null): string {
 
 export function classifyAttendanceSessionType(input: {
   activityName?: string | null;
+  sectionName?: string | null;
   description?: string | null;
   groupName?: string | null;
   groupId?: number | null;
 }): AttendanceSessionType {
-  const combined = `${input.activityName || ''} ${input.description || ''} ${input.groupName || ''}`.trim();
-  if (/\b(tutorial|tut|lab|amali|praktikum|bengkel|workshop)\b/i.test(combined)) {
+  const combined =
+    `${input.activityName || ''} ${input.sectionName || ''} ${input.description || ''} ${input.groupName || ''}`.trim();
+  if (
+    /\b(?:tutorial|tut|tuto|lab|labs|laboratory|amali|praktikum|bengkel|workshop)(?:\s*[-:#]?\s*\d+[a-z]?)?\b/i.test(
+      combined
+    )
+  ) {
     return 'tutorial';
   }
-  if (/\b(lecture|lec|kuliah|syarahan|plenary)\b/i.test(combined)) {
+  if (
+    /\b(?:lecture|lec|lect|kuliah|syarahan|plenary)(?:\s*[-:#]?\s*\d+[a-z]?)?\b/i.test(
+      combined
+    )
+  ) {
     return 'lecture';
   }
   if (
@@ -1601,8 +1613,8 @@ export function sessionMatchesTutorialOcc(
     }
   }
 
-  // Common session (groupId === 0 or no specific Occ tag): allow unless user wants strict Occ-only
-  return !session.groupId || session.groupId === 0;
+  // Common session (groupId === 0) or unknown group without conflicting Occ tag stays visible
+  return true;
 }
 
 async function getMoodleCourseUserGroups(
@@ -1811,10 +1823,10 @@ export async function getMoodleAttendanceOverview(
     if (err instanceof MoodleTokenExpiredError) throw err;
   }
 
-  // 2. Scan course contents across up to 16 courses to find any mod_attendance modules
+  // 2. Scan course contents across up to 24 courses to find any mod_attendance modules
   const nowSec = Math.floor(Date.now() / 1000);
   await Promise.all(
-    courses.slice(0, 16).map(async (course) => {
+    courses.slice(0, 24).map(async (course) => {
       try {
         const sections = await getMoodleCourseContents(normalizedBase, token, course.moodleCourseId);
         const userCourseGroupMap = groupsByCourse.get(course.moodleCourseId);
@@ -1822,23 +1834,36 @@ export async function getMoodleAttendanceOverview(
           for (const mod of sec.modules) {
             if (mod.modname !== 'attendance') continue;
             const instanceId = Number(mod.instance || mod.id);
-            const modGroupName = extractOccLabel(mod.name);
+            const modGroupName = extractOccLabel(mod.name) || extractOccLabel(sec.name);
+            const resolvedActivityType = classifyAttendanceSessionType({
+              activityName: mod.name,
+              sectionName: sec.name,
+              description: mod.description,
+              groupName: modGroupName,
+            });
             if (!seenActivityIds.has(instanceId)) {
               seenActivityIds.add(instanceId);
               activities.push({
                 cmid: mod.id,
                 instanceId,
                 name: mod.name,
+                sectionName: sec.name,
                 courseId: course.moodleCourseId,
                 courseShortname: course.shortname,
                 courseFullname: course.fullname,
-                sessionType: classifyAttendanceSessionType({
-                  activityName: mod.name,
-                  groupName: modGroupName,
-                }),
+                sessionType: resolvedActivityType,
                 groupName: modGroupName,
                 url: mod.url || `${normalizedBase}/mod/attendance/view.php?id=${mod.id}`,
               });
+            } else {
+              const existingAct = activities.find((a) => a.instanceId === instanceId);
+              if (existingAct) {
+                existingAct.sectionName = existingAct.sectionName || sec.name;
+                existingAct.groupName = existingAct.groupName || modGroupName;
+                if (resolvedActivityType === 'tutorial') {
+                  existingAct.sessionType = 'tutorial';
+                }
+              }
             }
             if (mod.instance) {
               try {
@@ -1866,7 +1891,7 @@ export async function getMoodleAttendanceOverview(
                     const bDiff = Math.abs(Number(b.sessdate || 0) - nowSec);
                     return aDiff - bDiff;
                   });
-                  for (const s of prioritizedSessions.slice(0, 60)) {
+                  for (const s of prioritizedSessions.slice(0, 180)) {
                     const sid = Number(s.id || 0);
                     if (!sid || seenSessionIds.has(sid)) continue;
                     seenSessionIds.add(sid);
@@ -1904,8 +1929,10 @@ export async function getMoodleAttendanceOverview(
                       durationMinutes: Math.round(Number(s.duration || 3600) / 60),
                       description: cleanDesc,
                       activityName: mod.name,
+                      sectionName: sec.name,
                       sessionType: classifyAttendanceSessionType({
                         activityName: mod.name,
+                        sectionName: sec.name,
                         description: cleanDesc,
                         groupName: groupMeta.groupName,
                         groupId: groupMeta.groupId,

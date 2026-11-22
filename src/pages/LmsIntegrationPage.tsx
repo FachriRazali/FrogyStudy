@@ -237,6 +237,7 @@ interface AttendanceSessionItem {
   durationMinutes: number;
   description: string;
   activityName?: string;
+  sectionName?: string;
   sessionType?: AttendanceSessionType;
   groupId?: number | null;
   groupName?: string | null;
@@ -255,6 +256,7 @@ interface AttendanceActivityItem {
   cmid: number;
   instanceId: number;
   name: string;
+  sectionName?: string;
   courseId: number;
   courseShortname: string;
   courseFullname: string;
@@ -713,20 +715,30 @@ function doesSessionMatchTutorialOcc(
     }
   }
 
-  return !session.groupId || session.groupId === 0;
+  return true;
 }
 
 function classifyAttendanceSessionTypeClient(input: {
   activityName?: string | null;
+  sectionName?: string | null;
   description?: string | null;
   groupName?: string | null;
   groupId?: number | null;
 }): AttendanceSessionType {
-  const combined = `${input.activityName || ''} ${input.description || ''} ${input.groupName || ''}`.trim();
-  if (/\b(tutorial|tut|lab|amali|praktikum|bengkel|workshop)\b/i.test(combined)) {
+  const combined =
+    `${input.activityName || ''} ${input.sectionName || ''} ${input.description || ''} ${input.groupName || ''}`.trim();
+  if (
+    /\b(?:tutorial|tut|tuto|lab|labs|laboratory|amali|praktikum|bengkel|workshop)(?:\s*[-:#]?\s*\d+[a-z]?)?\b/i.test(
+      combined
+    )
+  ) {
     return 'tutorial';
   }
-  if (/\b(lecture|lec|kuliah|syarahan|plenary)\b/i.test(combined)) {
+  if (
+    /\b(?:lecture|lec|lect|kuliah|syarahan|plenary)(?:\s*[-:#]?\s*\d+[a-z]?)?\b/i.test(
+      combined
+    )
+  ) {
     return 'lecture';
   }
   if (
@@ -736,6 +748,20 @@ function classifyAttendanceSessionTypeClient(input: {
     return 'tutorial';
   }
   return 'lecture';
+}
+
+function isGenericAttendanceActivityClient(act: AttendanceActivityItem): boolean {
+  const combined = `${act.name || ''} ${act.sectionName || ''} ${act.groupName || ''}`.trim();
+  const hasExplicitLecture =
+    /\b(?:lecture|lec|lect|kuliah|syarahan|plenary)(?:\s*[-:#]?\s*\d+[a-z]?)?\b/i.test(
+      combined
+    );
+  const hasExplicitTutorial =
+    /\b(?:tutorial|tut|tuto|lab|labs|laboratory|amali|praktikum|bengkel|workshop)(?:\s*[-:#]?\s*\d+[a-z]?)?\b/i.test(
+      combined
+    ) ||
+    /\b(?:occ(?:urrence)?|group|kumpulan)\s*[-:#]?\s*(?:[0-9]+[a-z]?|[a-z])\b/i.test(combined);
+  return !hasExplicitLecture && !hasExplicitTutorial;
 }
 
 function resolveEntrySessionType(entry: {
@@ -1213,7 +1239,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const [sessionFallbackKey, setSessionFallbackKey] = useState<Record<number, AttendanceStatusKey>>({});
   const [sessionNotes, setSessionNotes] = useState<Record<number, string>>({});
   const [sessionErrors, setSessionErrors] = useState<Record<number, { message: string; blockedByCampus: boolean }>>({});
-  const [editingActivityId, setEditingActivityId] = useState<number | null>(null);
+  const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
   const [activityDraftStatus, setActivityDraftStatus] = useState<AttendanceStatusKey>('present');
   const [activityDraftOcc, setActivityDraftOcc] = useState<string>('');
   const [activityDraftDate, setActivityDraftDate] = useState<string>(() => toLocalDateTimeInput());
@@ -1663,6 +1689,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       if (session.sessionType) return session.sessionType;
       return classifyAttendanceSessionTypeClient({
         activityName: session.activityName,
+        sectionName: session.sectionName,
         description: session.description,
         groupName: session.groupName,
         groupId: session.groupId,
@@ -1678,6 +1705,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       if (act.sessionType) return act.sessionType;
       return classifyAttendanceSessionTypeClient({
         activityName: act.name,
+        sectionName: act.sectionName,
         groupName: act.groupName,
       });
     },
@@ -2717,10 +2745,13 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     );
   };
 
-  const handleSaveActivityWebAttendance = (act: AttendanceActivityItem) => {
+  const handleSaveActivityWebAttendance = (
+    act: AttendanceActivityItem,
+    targetSpaceType?: AttendanceSessionType
+  ) => {
     const matchedCourse = state?.courses.find((c) => c.moodleCourseId === act.courseId);
     const courseId = matchedCourse?.id || `scourse_${act.courseId}`;
-    const resolvedType = getEffectiveActivityType(act);
+    const resolvedType = targetSpaceType || getEffectiveActivityType(act);
     const resolvedOcc =
       resolvedType === 'tutorial'
         ? activityDraftOcc.trim() || act.groupName?.trim() || courseOccMap[courseId]?.trim() || undefined
@@ -3392,15 +3423,21 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     const lec: AttendanceActivityItem[] = [];
     const tut: AttendanceActivityItem[] = [];
 
-    for (const a of list) {
-      if (selectedCourseObj && a.courseId !== selectedCourseObj.moodleCourseId) continue;
+    const matchesFilter = (a: AttendanceActivityItem): boolean => {
+      if (selectedCourseObj && a.courseId !== selectedCourseObj.moodleCourseId) return false;
       if (q) {
         const hit =
           a.courseShortname.toLowerCase().includes(q) ||
           a.courseFullname.toLowerCase().includes(q) ||
-          a.name.toLowerCase().includes(q);
-        if (!hit) continue;
+          a.name.toLowerCase().includes(q) ||
+          String(a.sectionName || '').toLowerCase().includes(q);
+        if (!hit) return false;
       }
+      return true;
+    };
+
+    for (const a of list) {
+      if (!matchesFilter(a)) continue;
       const aType = getEffectiveActivityType(a);
       if (aType === 'lecture') {
         lec.push(a);
@@ -3416,6 +3453,25 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       }
     }
 
+    const coursesWithDedicatedTut = new Set<number>([
+      ...tut.map((a) => a.courseId),
+      ...tutorialSessions.map((s) => s.courseId),
+    ]);
+
+    for (const a of lec) {
+      if (coursesWithDedicatedTut.has(a.courseId)) continue;
+      if (sessionTypeOverrides[`act_${a.instanceId}`] === 'lecture') continue;
+      if (!isGenericAttendanceActivityClient(a)) continue;
+      if (filterSessionsByOcc && a.groupName) {
+        const courseKey = courseIdByMoodleId.get(a.courseId) || `scourse_${a.courseId}`;
+        const targetOcc = courseOccMap[courseKey];
+        if (targetOcc && !doesOccMatchTarget(a.groupName, targetOcc)) {
+          continue;
+        }
+      }
+      tut.push(a);
+    }
+
     return { lectureActivities: lec, tutorialActivities: tut };
   }, [
     attendanceData?.activities,
@@ -3425,6 +3481,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     getEffectiveActivityType,
     searchQuery,
     selectedCourseObj,
+    sessionTypeOverrides,
+    tutorialSessions,
   ]);
 
   const tutorialOccStatsByCourse = useMemo(() => {
@@ -3873,10 +3931,30 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
         )}
 
         {/* Moodle Sessions & Activities for this Space */}
-        {attendanceData &&
-        (spaceSessions.length > 0 ||
-          spaceActivities.length > 0 ||
-          (!isLecture && hiddenOtherOccSessionsCount > 0)) ? (
+        {(() => {
+          const sessionAttendanceIds = new Set(spaceSessions.map((s) => s.attendanceId));
+          const spaceActivitiesWithoutSessions = spaceActivities.filter(
+            (act) => !sessionAttendanceIds.has(act.instanceId)
+          );
+          const hasMoodleBlock =
+            attendanceData &&
+            (spaceSessions.length > 0 ||
+              spaceActivitiesWithoutSessions.length > 0 ||
+              (!isLecture && hiddenOtherOccSessionsCount > 0));
+          if (!hasMoodleBlock) {
+            return !loadingAttendance ? (
+              <div className="rounded-[14px] border border-dashed border-[var(--line)] bg-[var(--soft)]/35 p-3.5 text-[13px] text-[var(--muted)]">
+                {isLecture
+                  ? language === 'en'
+                    ? 'No active Moodle Lecture sessions detected. You can record Lecture attendance below or move a Moodle activity here if needed.'
+                    : 'Belum ada sesi Moodle Lecture yang terdeteksi. Kamu tetap bisa catat absen Lecture di bawah atau pindahkan sesi Moodle ke sini.'
+                  : language === 'en'
+                    ? 'No active Moodle Tutorial sessions detected for your Occ. You can record Tutorial attendance below or move a Moodle activity here if needed.'
+                    : 'Belum ada sesi Moodle Tutorial yang terdeteksi untuk Occ kamu. Kamu tetap bisa catat absen Tutorial di bawah atau pindahkan sesi Moodle ke sini.'}
+              </div>
+            ) : null;
+          }
+          return (
           <div className="space-y-3">
             {!attendanceData.wsSupported && (
               <div className="rounded-[14px] border border-[var(--yellow)]/35 bg-[var(--yellow-light)] p-3 text-[13px] text-[var(--yellow)]">
@@ -4201,10 +4279,11 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               );
             })}
 
-            {spaceActivities.length > 0 && spaceSessions.length === 0 && (
+            {spaceActivitiesWithoutSessions.length > 0 && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {spaceActivities.map((act) => {
-                  const isFillingActivity = editingActivityId === act.instanceId;
+                {spaceActivitiesWithoutSessions.map((act) => {
+                  const actEditKey = `${spaceType}::${act.instanceId}`;
+                  const isFillingActivity = editingActivityId === actEditKey;
                   const actCourseKey =
                     courseIdByMoodleId.get(act.courseId) || `scourse_${act.courseId}`;
                   const defaultActOcc = !isLecture
@@ -4212,7 +4291,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     : act.groupName || '';
                   return (
                     <div
-                      key={`${act.courseId}-${act.instanceId}`}
+                      key={`${spaceType}-${act.courseId}-${act.instanceId}`}
                       className="rounded-[18px] border border-[var(--line)] bg-[var(--soft)]/35 p-4 space-y-3"
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -4256,7 +4335,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             if (isFillingActivity) {
                               setEditingActivityId(null);
                             } else {
-                              setEditingActivityId(act.instanceId);
+                              setEditingActivityId(actEditKey);
                               setActivityDraftStatus('present');
                               setActivityDraftOcc(defaultActOcc);
                               setActivityDraftDate(toLocalDateTimeInput());
@@ -4338,7 +4417,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             />
                             <button
                               type="button"
-                              onClick={() => handleSaveActivityWebAttendance(act)}
+                              onClick={() => handleSaveActivityWebAttendance(act, spaceType)}
                               className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap cursor-pointer"
                             >
                               <Check className="w-4 h-4" />
@@ -4355,19 +4434,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               </div>
             )}
           </div>
-        ) : (
-          !loadingAttendance && (
-            <div className="rounded-[14px] border border-dashed border-[var(--line)] bg-[var(--soft)]/35 p-3.5 text-[13px] text-[var(--muted)]">
-              {isLecture
-                ? language === 'en'
-                  ? 'No active Moodle Lecture sessions detected. You can record Lecture attendance below or move a Moodle activity here if needed.'
-                  : 'Belum ada sesi Moodle Lecture yang terdeteksi. Kamu tetap bisa catat absen Lecture di bawah atau pindahkan sesi Moodle ke sini.'
-                : language === 'en'
-                  ? 'No active Moodle Tutorial sessions detected for your Occ. You can record Tutorial attendance below or move a Moodle activity here if needed.'
-                  : 'Belum ada sesi Moodle Tutorial yang terdeteksi untuk Occ kamu. Kamu tetap bisa catat absen Tutorial di bawah atau pindahkan sesi Moodle ke sini.'}
-            </div>
-          )
-        )}
+          );
+        })()}
 
         {/* Quick Manual Entry Form for this Space */}
         {visibleCourses.length > 0 && (

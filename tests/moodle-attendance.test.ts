@@ -282,6 +282,15 @@ describe('Moodle Attendance Overview & Submit Fixes', () => {
         isMyGroup: true,
       })
     ).toBe(true);
+
+    // Session with groupId > 0 but unknown groupName/isMyGroup (and no conflicting Occ tag) stays visible
+    expect(
+      sessionMatchesTutorialOcc('Occ 2', {
+        groupId: 45,
+        groupName: null,
+        description: 'Tutorial Week 6',
+      })
+    ).toBe(true);
   });
 
   it('tags userGroups and prioritizes user Tutorial Occ sessions in getMoodleAttendanceOverview', async () => {
@@ -464,6 +473,18 @@ describe('Moodle Attendance Overview & Submit Fixes', () => {
     ).toBe('tutorial');
     expect(
       classifyAttendanceSessionType({ activityName: 'Attendance', description: 'Regular session' })
+    ).toBe('lecture');
+    expect(
+      classifyAttendanceSessionType({ activityName: 'Attendance', sectionName: 'Tutorial' })
+    ).toBe('tutorial');
+    expect(
+      classifyAttendanceSessionType({ activityName: 'Tut1', description: 'Week 3' })
+    ).toBe('tutorial');
+    expect(
+      classifyAttendanceSessionType({ activityName: 'Lab2', description: 'Week 3' })
+    ).toBe('tutorial');
+    expect(
+      classifyAttendanceSessionType({ activityName: 'Lect1', description: 'Week 3' })
     ).toBe('lecture');
 
     const nowSec = Math.floor(Date.now() / 1000);

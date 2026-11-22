@@ -1575,11 +1575,15 @@ function normalizeOccToken(text) {
   return String(text || "").toLowerCase().replace(/occurrence/g, "occ").replace(/[^a-z0-9]+/g, " ").trim();
 }
 function classifyAttendanceSessionType(input) {
-  const combined = `${input.activityName || ""} ${input.description || ""} ${input.groupName || ""}`.trim();
-  if (/\b(tutorial|tut|lab|amali|praktikum|bengkel|workshop)\b/i.test(combined)) {
+  const combined = `${input.activityName || ""} ${input.sectionName || ""} ${input.description || ""} ${input.groupName || ""}`.trim();
+  if (/\b(?:tutorial|tut|tuto|lab|labs|laboratory|amali|praktikum|bengkel|workshop)(?:\s*[-:#]?\s*\d+[a-z]?)?\b/i.test(
+    combined
+  )) {
     return "tutorial";
   }
-  if (/\b(lecture|lec|kuliah|syarahan|plenary)\b/i.test(combined)) {
+  if (/\b(?:lecture|lec|lect|kuliah|syarahan|plenary)(?:\s*[-:#]?\s*\d+[a-z]?)?\b/i.test(
+    combined
+  )) {
     return "lecture";
   }
   if (input.groupId && input.groupId > 0 || /\b(?:occ(?:urrence)?|group|kumpulan)\s*[-:#]?\s*(?:[0-9]+[a-z]?|[a-z])\b/i.test(combined)) {
@@ -1610,7 +1614,7 @@ function sessionMatchesTutorialOcc(targetOcc, session) {
       return false;
     }
   }
-  return !session.groupId || session.groupId === 0;
+  return true;
 }
 async function getMoodleCourseUserGroups(baseUrl, token, moodleUserId, courseIds) {
   const userGroups = [];
@@ -1767,7 +1771,7 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
   }
   const nowSec = Math.floor(Date.now() / 1e3);
   await Promise.all(
-    courses.slice(0, 16).map(async (course) => {
+    courses.slice(0, 24).map(async (course) => {
       try {
         const sections = await getMoodleCourseContents(normalizedBase, token, course.moodleCourseId);
         const userCourseGroupMap = groupsByCourse.get(course.moodleCourseId);
@@ -1775,23 +1779,36 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
           for (const mod of sec.modules) {
             if (mod.modname !== "attendance") continue;
             const instanceId = Number(mod.instance || mod.id);
-            const modGroupName = extractOccLabel(mod.name);
+            const modGroupName = extractOccLabel(mod.name) || extractOccLabel(sec.name);
+            const resolvedActivityType = classifyAttendanceSessionType({
+              activityName: mod.name,
+              sectionName: sec.name,
+              description: mod.description,
+              groupName: modGroupName
+            });
             if (!seenActivityIds.has(instanceId)) {
               seenActivityIds.add(instanceId);
               activities.push({
                 cmid: mod.id,
                 instanceId,
                 name: mod.name,
+                sectionName: sec.name,
                 courseId: course.moodleCourseId,
                 courseShortname: course.shortname,
                 courseFullname: course.fullname,
-                sessionType: classifyAttendanceSessionType({
-                  activityName: mod.name,
-                  groupName: modGroupName
-                }),
+                sessionType: resolvedActivityType,
                 groupName: modGroupName,
                 url: mod.url || `${normalizedBase}/mod/attendance/view.php?id=${mod.id}`
               });
+            } else {
+              const existingAct = activities.find((a) => a.instanceId === instanceId);
+              if (existingAct) {
+                existingAct.sectionName = existingAct.sectionName || sec.name;
+                existingAct.groupName = existingAct.groupName || modGroupName;
+                if (resolvedActivityType === "tutorial") {
+                  existingAct.sessionType = "tutorial";
+                }
+              }
             }
             if (mod.instance) {
               try {
@@ -1816,7 +1833,7 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
                     const bDiff = Math.abs(Number(b.sessdate || 0) - nowSec);
                     return aDiff - bDiff;
                   });
-                  for (const s of prioritizedSessions.slice(0, 60)) {
+                  for (const s of prioritizedSessions.slice(0, 180)) {
                     const sid = Number(s.id || 0);
                     if (!sid || seenSessionIds.has(sid)) continue;
                     seenSessionIds.add(sid);
@@ -1846,8 +1863,10 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
                       durationMinutes: Math.round(Number(s.duration || 3600) / 60),
                       description: cleanDesc,
                       activityName: mod.name,
+                      sectionName: sec.name,
                       sessionType: classifyAttendanceSessionType({
                         activityName: mod.name,
+                        sectionName: sec.name,
                         description: cleanDesc,
                         groupName: groupMeta.groupName,
                         groupId: groupMeta.groupId
