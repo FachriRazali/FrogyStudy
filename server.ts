@@ -2341,7 +2341,8 @@ export function createApp() {
       const status = err instanceof MoodleApiError ? err.statusCode : 400;
       res.status(status).json({
         error: err?.message || 'Gagal mencatat presensi ke Moodle.',
-        wsSupported: false,
+        errorcode: err?.errorcode,
+        wsSupported: err?.errorcode !== 'accessexception',
       });
     }
   });

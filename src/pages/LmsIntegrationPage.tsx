@@ -31,6 +31,7 @@ import {
   MessageSquare,
   MoreHorizontal,
   NotebookPen,
+  Pencil,
   Play,
   Plus,
   QrCode,
@@ -232,9 +233,11 @@ interface AttendanceSessionItem {
   sessionDate: string;
   durationMinutes: number;
   description: string;
+  statusId?: number | null;
   statusLabel: string | null;
   statusAcronym: string | null;
   canTakeAttendance: boolean;
+  canEdit?: boolean;
   hasPassword: boolean;
   statuses: AttendanceStatusOption[];
   url: string;
@@ -255,6 +258,34 @@ interface PersonalCourseAttendance {
   late: number;
   excused: number;
   absent: number;
+}
+
+type AttendanceStatusKey = keyof PersonalCourseAttendance;
+
+interface WebSessionOverride {
+  statusKey: AttendanceStatusKey;
+  statusLabel: string;
+  statusAcronym: string;
+  note?: string;
+  source: 'moodle' | 'web';
+  updatedAt: string;
+}
+
+interface AttendanceEntryRecord {
+  id: string;
+  courseId: string;
+  courseShortname: string;
+  date: string;
+  status: AttendanceStatusKey;
+  note: string;
+  source: 'moodle' | 'web';
+  moodleSessionId?: number;
+  updatedAt: string;
+}
+
+interface StoredWebAttendanceData {
+  sessionOverrides: Record<string, WebSessionOverride>;
+  entries: AttendanceEntryRecord[];
 }
 
 interface GradeOverviewItem {
@@ -505,6 +536,117 @@ async function writePersonalAttendance(
         `${ATTENDANCE_LOG_PREFIX}last_active`,
         data,
         'lms_attendance_log',
+        'last_active'
+      ),
+    ]);
+  } catch {
+    // ignore
+  }
+}
+
+const ATTENDANCE_WEB_DATA_PREFIX = 'frogystudy_lms_attendance_web_v1_';
+
+function toLocalDateTimeInput(isoOrDate?: string): string {
+  const d = isoOrDate ? new Date(isoOrDate) : new Date();
+  if (Number.isNaN(d.getTime())) return toLocalDateTimeInput();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function mapAcronymOrLabelToStatusKey(
+  acronym?: string | null,
+  label?: string | null
+): AttendanceStatusKey {
+  const combined = `${acronym || ''} ${label || ''}`.toUpperCase();
+  if (/\b(T|L)\b|TERLAMBAT|\bLATE\b/.test(combined)) return 'late';
+  if (/\b(I|E)\b|IZIN|EXCUSED/.test(combined)) return 'excused';
+  if (/\bA\b|ALPA|ALPHA|ABSENT|TIDAK HADIR/.test(combined)) return 'absent';
+  return 'present';
+}
+
+function getWebStatusMeta(status: AttendanceStatusKey, isEn: boolean) {
+  switch (status) {
+    case 'late':
+      return {
+        acronym: isEn ? 'L' : 'T',
+        label: isEn ? 'Late' : 'Terlambat',
+        badgeCls: 'bg-[var(--yellow-light)] text-[var(--yellow)] border-[var(--yellow)]/30',
+      };
+    case 'excused':
+      return {
+        acronym: isEn ? 'E' : 'I',
+        label: isEn ? 'Excused' : 'Izin',
+        badgeCls: 'bg-[var(--blue-light)] text-[var(--blue)] border-[var(--blue)]/30',
+      };
+    case 'absent':
+      return {
+        acronym: 'A',
+        label: isEn ? 'Absent' : 'Absen',
+        badgeCls: 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/30',
+      };
+    default:
+      return {
+        acronym: isEn ? 'P' : 'H',
+        label: isEn ? 'Present' : 'Hadir',
+        badgeCls: 'bg-[var(--green-light)] text-[var(--green-dark)] border-[var(--green)]/25',
+      };
+  }
+}
+
+async function readStoredWebAttendanceData(uid: string): Promise<StoredWebAttendanceData> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { sessionOverrides: {}, entries: [] };
+    }
+    const primary = await readEncryptedStorage<StoredWebAttendanceData>(
+      window.localStorage,
+      `${ATTENDANCE_WEB_DATA_PREFIX}${uid}`,
+      'lms_attendance_web',
+      uid
+    );
+    const parsed =
+      primary ||
+      (await readEncryptedStorage<StoredWebAttendanceData>(
+        window.localStorage,
+        `${ATTENDANCE_WEB_DATA_PREFIX}last_active`,
+        'lms_attendance_web',
+        'last_active'
+      ));
+    return {
+      sessionOverrides:
+        parsed?.sessionOverrides && typeof parsed.sessionOverrides === 'object'
+          ? parsed.sessionOverrides
+          : {},
+      entries: Array.isArray(parsed?.entries) ? parsed.entries : [],
+    };
+  } catch {
+    return { sessionOverrides: {}, entries: [] };
+  }
+}
+
+async function writeStoredWebAttendanceData(
+  uid: string,
+  data: StoredWebAttendanceData
+): Promise<void> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const trimmed: StoredWebAttendanceData = {
+      sessionOverrides: data.sessionOverrides,
+      entries: data.entries.slice(0, 200),
+    };
+    await Promise.all([
+      writeEncryptedStorage(
+        window.localStorage,
+        `${ATTENDANCE_WEB_DATA_PREFIX}${uid}`,
+        trimmed,
+        'lms_attendance_web',
+        uid
+      ),
+      writeEncryptedStorage(
+        window.localStorage,
+        `${ATTENDANCE_WEB_DATA_PREFIX}last_active`,
+        trimmed,
+        'lms_attendance_web',
         'last_active'
       ),
     ]);
@@ -805,6 +947,31 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const [autoAttendResults, setAutoAttendResults] = useState<AutoCheckInSessionResult[]>([]);
   const [manualLogCourseId, setManualLogCourseId] = useState<string>('');
   const [manualLogStatus, setManualLogStatus] = useState<keyof PersonalCourseAttendance>('present');
+  const [manualLogDate, setManualLogDate] = useState<string>(() => toLocalDateTimeInput());
+  const [manualLogNote, setManualLogNote] = useState<string>('');
+  const [webSessionOverrides, setWebSessionOverrides] = useState<Record<string, WebSessionOverride>>({});
+  const [attendanceEntries, setAttendanceEntries] = useState<AttendanceEntryRecord[]>([]);
+  const [editingSessionId, setEditingSessionId] = useState<number | null>(null);
+  const [sessionFallbackKey, setSessionFallbackKey] = useState<Record<number, AttendanceStatusKey>>({});
+  const [sessionNotes, setSessionNotes] = useState<Record<number, string>>({});
+  const [sessionErrors, setSessionErrors] = useState<Record<number, { message: string; blockedByCampus: boolean }>>({});
+  const [editingActivityId, setEditingActivityId] = useState<number | null>(null);
+  const [activityDraftStatus, setActivityDraftStatus] = useState<AttendanceStatusKey>('present');
+  const [activityDraftDate, setActivityDraftDate] = useState<string>(() => toLocalDateTimeInput());
+  const [activityDraftNote, setActivityDraftNote] = useState<string>('');
+  const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
+  const [courseEditCounts, setCourseEditCounts] = useState<PersonalCourseAttendance>({
+    present: 0,
+    late: 0,
+    excused: 0,
+    absent: 0,
+  });
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [entryEditDraft, setEntryEditDraft] = useState<{
+    status: AttendanceStatusKey;
+    date: string;
+    note: string;
+  }>({ status: 'present', date: '', note: '' });
   const [clockTick, setClockTick] = useState<number>(() => Date.now());
   const autoRunOnTabRef = React.useRef(false);
   const lastAutoBgRunRef = React.useRef<number>(0);
@@ -1177,15 +1344,19 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   useEffect(() => {
     let cancelled = false;
     setAutoPrefsHydrated(false);
-    void Promise.all([readPersonalAttendance(activeUid), readAutoAttendPrefs(activeUid)]).then(
-      ([attendance, prefs]) => {
-        if (cancelled) return;
-        setPersonalAttendance(attendance);
-        setAutoPrefs(prefs);
-        setAutoQrInput(prefs.globalPassword);
-        setAutoPrefsHydrated(true);
-      }
-    );
+    void Promise.all([
+      readPersonalAttendance(activeUid),
+      readAutoAttendPrefs(activeUid),
+      readStoredWebAttendanceData(activeUid),
+    ]).then(([attendance, prefs, webData]) => {
+      if (cancelled) return;
+      setPersonalAttendance(attendance);
+      setAutoPrefs(prefs);
+      setAutoQrInput(prefs.globalPassword);
+      setWebSessionOverrides(webData.sessionOverrides);
+      setAttendanceEntries(webData.entries);
+      setAutoPrefsHydrated(true);
+    });
     return () => {
       cancelled = true;
     };
@@ -1662,10 +1833,156 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     }
   };
 
+  const persistWebAttendance = useCallback(
+    (
+      nextOverrides: Record<string, WebSessionOverride>,
+      nextEntries: AttendanceEntryRecord[]
+    ) => {
+      void writeStoredWebAttendanceData(activeUid, {
+        sessionOverrides: nextOverrides,
+        entries: nextEntries,
+      });
+    },
+    [activeUid]
+  );
+
+  const upsertSessionWebRecord = useCallback(
+    (params: {
+      session: AttendanceSessionItem;
+      statusKey: AttendanceStatusKey;
+      statusLabel: string;
+      statusAcronym: string;
+      note?: string;
+      source: 'moodle' | 'web';
+    }) => {
+      const { session, statusKey, statusLabel, statusAcronym, note, source } = params;
+      const key = String(session.sessionId);
+      const prevOverride = webSessionOverrides[key];
+      const hadMoodleStatus = Boolean(session.statusLabel);
+      const prevStatusKey: AttendanceStatusKey | null = prevOverride
+        ? prevOverride.statusKey
+        : hadMoodleStatus && autoPrefs.recordedSessionIds.includes(session.sessionId)
+          ? mapAcronymOrLabelToStatusKey(session.statusAcronym, session.statusLabel)
+          : null;
+
+      const courseKey = `scourse_${session.courseId}`;
+      const matchedCourse = state?.courses.find((c) => c.moodleCourseId === session.courseId);
+      const resolvedCourseId = matchedCourse?.id || courseKey;
+
+      setPersonalAttendance((prev) => {
+        const current = prev[resolvedCourseId] || { present: 0, late: 0, excused: 0, absent: 0 };
+        const updated = { ...current };
+        if (prevStatusKey) {
+          updated[prevStatusKey] = Math.max(0, updated[prevStatusKey] - 1);
+        }
+        updated[statusKey] = updated[statusKey] + 1;
+        const next = { ...prev, [resolvedCourseId]: updated };
+        writePersonalAttendance(activeUid, next);
+        return next;
+      });
+
+      const nowIso = new Date().toISOString();
+      const nextOverrides: Record<string, WebSessionOverride> = {
+        ...webSessionOverrides,
+        [key]: {
+          statusKey,
+          statusLabel,
+          statusAcronym,
+          note: note?.trim() || undefined,
+          source,
+          updatedAt: nowIso,
+        },
+      };
+
+      const existingEntryIdx = attendanceEntries.findIndex(
+        (e) => e.moodleSessionId === session.sessionId
+      );
+      let nextEntries: AttendanceEntryRecord[];
+      if (existingEntryIdx >= 0) {
+        nextEntries = attendanceEntries.map((e, idx) =>
+          idx === existingEntryIdx
+            ? {
+                ...e,
+                status: statusKey,
+                note: note?.trim() ?? e.note,
+                source,
+                updatedAt: nowIso,
+              }
+            : e
+        );
+      } else {
+        const entry: AttendanceEntryRecord = {
+          id: `att_sess_${session.sessionId}_${Date.now()}`,
+          courseId: resolvedCourseId,
+          courseShortname: session.courseShortname,
+          date: toLocalDateTimeInput(session.sessionDate),
+          status: statusKey,
+          note: note?.trim() || session.description || '',
+          source,
+          moodleSessionId: session.sessionId,
+          updatedAt: nowIso,
+        };
+        nextEntries = [entry, ...attendanceEntries];
+      }
+
+      setWebSessionOverrides(nextOverrides);
+      setAttendanceEntries(nextEntries);
+      persistWebAttendance(nextOverrides, nextEntries);
+    },
+    [
+      activeUid,
+      attendanceEntries,
+      autoPrefs.recordedSessionIds,
+      persistWebAttendance,
+      state?.courses,
+      webSessionOverrides,
+    ]
+  );
+
+  const handleSaveSessionWebOnly = (session: AttendanceSessionItem) => {
+    const selectedMoodleId = selectedSessionStatus[session.sessionId];
+    const matchedMoodleOpt =
+      session.statuses.find((s) => s.id === selectedMoodleId) || null;
+    const statusKey: AttendanceStatusKey =
+      sessionFallbackKey[session.sessionId] ??
+      (matchedMoodleOpt
+        ? mapAcronymOrLabelToStatusKey(matchedMoodleOpt.acronym, matchedMoodleOpt.description)
+        : 'present');
+    const meta = getWebStatusMeta(statusKey, language === 'en');
+    upsertSessionWebRecord({
+      session,
+      statusKey,
+      statusLabel: matchedMoodleOpt?.description || meta.label,
+      statusAcronym: matchedMoodleOpt?.acronym || meta.acronym,
+      note: sessionNotes[session.sessionId],
+      source: 'web',
+    });
+    setSessionErrors((prev) => {
+      const next = { ...prev };
+      delete next[session.sessionId];
+      return next;
+    });
+    setEditingSessionId(null);
+    showToast(
+      language === 'en' ? 'Attendance saved in web!' : 'Presensi disimpan di web!',
+      `${session.courseShortname} · ${matchedMoodleOpt?.description || meta.label}`,
+      'sage'
+    );
+  };
+
   const handleSubmitMoodleAttendance = async (session: AttendanceSessionItem) => {
-    const statusId = selectedSessionStatus[session.sessionId] || session.statuses[0]?.id;
-    if (!statusId) return;
+    const statusId =
+      selectedSessionStatus[session.sessionId] || session.statusId || session.statuses[0]?.id;
+    if (!statusId) {
+      handleSaveSessionWebOnly(session);
+      return;
+    }
     setSubmittingSessionId(session.sessionId);
+    setSessionErrors((prev) => {
+      const next = { ...prev };
+      delete next[session.sessionId];
+      return next;
+    });
     try {
       await lmsFetch('/api/lms/attendance/submit', {
         method: 'POST',
@@ -1676,6 +1993,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
         }),
       });
       const chosenStatus = session.statuses.find((s) => s.id === statusId);
+      const statusKey = mapAcronymOrLabelToStatusKey(
+        chosenStatus?.acronym,
+        chosenStatus?.description
+      );
       setAttendanceData((prev) =>
         prev
           ? {
@@ -1684,6 +2005,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 s.sessionId === session.sessionId
                   ? {
                       ...s,
+                      statusId,
                       canTakeAttendance: false,
                       statusLabel: chosenStatus?.description || t.attendanceRecordedBadge,
                       statusAcronym: chosenStatus?.acronym || 'H',
@@ -1693,13 +2015,29 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
             }
           : prev
       );
-      const acr = (chosenStatus?.acronym || '').toUpperCase();
-      const role: AutoAttendRole =
-        acr === 'T' || acr === 'L' ? 'late' : acr === 'I' || acr === 'E' ? 'excused' : 'present';
-      recordSessionInPersonalLog(session.courseId, role, session.sessionId);
+      upsertSessionWebRecord({
+        session,
+        statusKey,
+        statusLabel: chosenStatus?.description || t.attendanceRecordedBadge,
+        statusAcronym: chosenStatus?.acronym || 'H',
+        note: sessionNotes[session.sessionId],
+        source: 'moodle',
+      });
+      setEditingSessionId(null);
       showToast(t.attendanceSuccessToast, session.courseShortname, 'sage');
     } catch (err: any) {
-      showToast(t.submitFailToast, err?.message || t.attendanceFallbackHint, 'error');
+      const msg = err?.message || t.attendanceFallbackHint;
+      const blockedByCampus =
+        /accessexception|permission|capability|membatasi|dibatasi|403/i.test(msg);
+      setSessionErrors((prev) => ({
+        ...prev,
+        [session.sessionId]: { message: msg, blockedByCampus },
+      }));
+      showToast(
+        language === 'en' ? 'Moodle API rejected check-in' : 'Presensi ke Moodle ditolak',
+        msg,
+        'error'
+      );
     } finally {
       setSubmittingSessionId(null);
     }
@@ -1720,6 +2058,97 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       writePersonalAttendance(activeUid, next);
       return next;
     });
+  };
+
+  const handleSaveCourseEditCounts = (courseId: string) => {
+    const sanitized: PersonalCourseAttendance = {
+      present: Math.max(0, Math.floor(Number(courseEditCounts.present) || 0)),
+      late: Math.max(0, Math.floor(Number(courseEditCounts.late) || 0)),
+      excused: Math.max(0, Math.floor(Number(courseEditCounts.excused) || 0)),
+      absent: Math.max(0, Math.floor(Number(courseEditCounts.absent) || 0)),
+    };
+    setPersonalAttendance((prev) => {
+      const next = { ...prev, [courseId]: sanitized };
+      writePersonalAttendance(activeUid, next);
+      return next;
+    });
+    setEditingCourseId(null);
+    showToast(
+      language === 'en' ? 'Attendance counts updated!' : 'Rekap kehadiran diperbarui!',
+      undefined,
+      'sage'
+    );
+  };
+
+  const handleSaveActivityWebAttendance = (act: AttendanceActivityItem) => {
+    const matchedCourse = state?.courses.find((c) => c.moodleCourseId === act.courseId);
+    const courseId = matchedCourse?.id || `scourse_${act.courseId}`;
+    const entry: AttendanceEntryRecord = {
+      id: `att_act_${act.instanceId}_${Date.now()}`,
+      courseId,
+      courseShortname: act.courseShortname,
+      date: activityDraftDate || toLocalDateTimeInput(),
+      status: activityDraftStatus,
+      note: activityDraftNote.trim() || act.name,
+      source: 'web',
+      updatedAt: new Date().toISOString(),
+    };
+    handleAdjustPersonalAttendance(courseId, activityDraftStatus, 1);
+    const nextEntries = [entry, ...attendanceEntries];
+    setAttendanceEntries(nextEntries);
+    persistWebAttendance(webSessionOverrides, nextEntries);
+    setEditingActivityId(null);
+    setActivityDraftNote('');
+    showToast(
+      language === 'en' ? 'Attendance recorded in web!' : 'Presensi dicatat di web!',
+      act.courseShortname,
+      'sage'
+    );
+  };
+
+  const handleSaveEditedEntry = (entry: AttendanceEntryRecord) => {
+    const nextEntries = attendanceEntries.map((item) =>
+      item.id === entry.id
+        ? {
+            ...item,
+            status: entryEditDraft.status,
+            date: entryEditDraft.date || item.date,
+            note: entryEditDraft.note.trim(),
+            updatedAt: new Date().toISOString(),
+          }
+        : item
+    );
+    if (entry.status !== entryEditDraft.status) {
+      setPersonalAttendance((prev) => {
+        const current = prev[entry.courseId] || { present: 0, late: 0, excused: 0, absent: 0 };
+        const updated: PersonalCourseAttendance = {
+          ...current,
+          [entry.status]: Math.max(0, current[entry.status] - 1),
+          [entryEditDraft.status]: current[entryEditDraft.status] + 1,
+        };
+        const next = { ...prev, [entry.courseId]: updated };
+        writePersonalAttendance(activeUid, next);
+        return next;
+      });
+    }
+    setAttendanceEntries(nextEntries);
+    persistWebAttendance(webSessionOverrides, nextEntries);
+    setEditingEntryId(null);
+    showToast(
+      language === 'en' ? 'Attendance entry updated!' : 'Catatan presensi diperbarui!',
+      entry.courseShortname,
+      'sage'
+    );
+  };
+
+  const handleDeleteEntry = (entry: AttendanceEntryRecord) => {
+    const nextEntries = attendanceEntries.filter((item) => item.id !== entry.id);
+    handleAdjustPersonalAttendance(entry.courseId, entry.status, -1);
+    setAttendanceEntries(nextEntries);
+    persistWebAttendance(webSessionOverrides, nextEntries);
+    if (editingEntryId === entry.id) {
+      setEditingEntryId(null);
+    }
   };
 
   const handleToggleAutoCourse = (moodleCourseId: number) => {
@@ -1802,8 +2231,22 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     e.preventDefault();
     const targetId = manualLogCourseId || visibleCourses[0]?.id || state?.courses[0]?.id;
     if (!targetId) return;
-    handleAdjustPersonalAttendance(targetId, manualLogStatus, 1);
     const course = (state?.courses || []).find((c) => c.id === targetId);
+    handleAdjustPersonalAttendance(targetId, manualLogStatus, 1);
+    const entry: AttendanceEntryRecord = {
+      id: `att_man_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      courseId: targetId,
+      courseShortname: course?.shortname || targetId,
+      date: manualLogDate || toLocalDateTimeInput(),
+      status: manualLogStatus,
+      note: manualLogNote.trim(),
+      source: 'web',
+      updatedAt: new Date().toISOString(),
+    };
+    const nextEntries = [entry, ...attendanceEntries];
+    setAttendanceEntries(nextEntries);
+    persistWebAttendance(webSessionOverrides, nextEntries);
+    setManualLogNote('');
     showToast(t.manualEntrySavedToast, course?.shortname || '', 'sage');
   };
 
@@ -3804,8 +4247,25 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       )}
 
                       {filteredAttendanceSessions.map((session) => {
+                        const override = webSessionOverrides[String(session.sessionId)];
+                        const effectiveLabel = override?.statusLabel || session.statusLabel;
+                        const effectiveSource = override?.source || (session.statusLabel ? 'moodle' : null);
+                        const hasMoodleStatuses = session.statuses.length > 0;
                         const selectedId =
-                          selectedSessionStatus[session.sessionId] ?? session.statuses[0]?.id ?? 0;
+                          selectedSessionStatus[session.sessionId] ??
+                          session.statusId ??
+                          session.statuses[0]?.id ??
+                          0;
+                        const selectedWebKey: AttendanceStatusKey =
+                          sessionFallbackKey[session.sessionId] ??
+                          override?.statusKey ??
+                          (session.statusLabel
+                            ? mapAcronymOrLabelToStatusKey(session.statusAcronym, session.statusLabel)
+                            : 'present');
+                        const isEditing = editingSessionId === session.sessionId;
+                        const showForm = (session.canTakeAttendance && !effectiveLabel) || isEditing;
+                        const errInfo = sessionErrors[session.sessionId];
+
                         return (
                           <article
                             key={session.sessionId}
@@ -3817,9 +4277,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                   <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--blue-light)] text-[var(--blue)]">
                                     {session.courseShortname}
                                   </span>
-                                  {session.statusLabel ? (
+                                  {effectiveLabel ? (
                                     <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
-                                      {t.attendanceRecordedBadge}: {session.statusLabel}
+                                      {t.attendanceRecordedBadge}
+                                      {effectiveSource === 'web' ? ' (Web)' : ' (Moodle)'}: {effectiveLabel}
                                     </span>
                                   ) : session.canTakeAttendance ? (
                                     <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--pink-light)] text-[var(--pink)]">
@@ -3833,69 +4294,209 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 <p className="text-[13px] tabular-nums text-[var(--muted)]">
                                   {formatDueDate(session.sessionDate, t)} · {session.durationMinutes}m
                                 </p>
+                                {override?.note && (
+                                  <p className="text-[12px] text-[var(--muted)]">
+                                    {language === 'en' ? 'Note:' : 'Catatan:'} {override.note}
+                                  </p>
+                                )}
                               </div>
 
-                              <a
-                                href={session.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] whitespace-nowrap shrink-0 self-start"
-                              >
-                                <span>{t.openAttendancePage}</span>
-                                <ExternalLink className="w-3.5 h-3.5" />
-                              </a>
+                              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isEditing) {
+                                      setEditingSessionId(null);
+                                    } else {
+                                      setEditingSessionId(session.sessionId);
+                                      if (override?.note && !sessionNotes[session.sessionId]) {
+                                        setSessionNotes((prev) => ({
+                                          ...prev,
+                                          [session.sessionId]: override.note || '',
+                                        }));
+                                      }
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] hover:border-[var(--green)] whitespace-nowrap cursor-pointer transition-colors"
+                                >
+                                  <Pencil className="w-3.5 h-3.5 text-[var(--green)]" />
+                                  <span>
+                                    {isEditing
+                                      ? language === 'en'
+                                        ? 'Close'
+                                        : 'Tutup'
+                                      : effectiveLabel
+                                        ? language === 'en'
+                                          ? 'Edit'
+                                          : 'Edit Presensi'
+                                        : language === 'en'
+                                          ? 'Fill in Web'
+                                          : 'Isi di Web'}
+                                  </span>
+                                </button>
+
+                                <a
+                                  href={session.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] whitespace-nowrap"
+                                >
+                                  <span>{t.openAttendancePage}</span>
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </a>
+                              </div>
                             </div>
 
-                            {session.canTakeAttendance && session.statuses.length > 0 && (
-                              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-3 border-t border-[var(--line)]">
-                                <select
-                                  value={selectedId}
-                                  onChange={(e) =>
-                                    setSelectedSessionStatus((prev) => ({
-                                      ...prev,
-                                      [session.sessionId]: Number(e.target.value),
-                                    }))
-                                  }
-                                  className="min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
-                                >
-                                  {session.statuses.map((st) => (
-                                    <option key={st.id} value={st.id}>
-                                      {st.description} ({st.acronym})
-                                    </option>
-                                  ))}
-                                </select>
+                            {showForm && (
+                              <div className="space-y-2.5 pt-3 border-t border-[var(--line)]">
+                                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                                  {hasMoodleStatuses ? (
+                                    <select
+                                      value={selectedId}
+                                      onChange={(e) => {
+                                        const nextId = Number(e.target.value);
+                                        const opt = session.statuses.find((s) => s.id === nextId);
+                                        setSelectedSessionStatus((prev) => ({
+                                          ...prev,
+                                          [session.sessionId]: nextId,
+                                        }));
+                                        if (opt) {
+                                          setSessionFallbackKey((prev) => ({
+                                            ...prev,
+                                            [session.sessionId]: mapAcronymOrLabelToStatusKey(
+                                              opt.acronym,
+                                              opt.description
+                                            ),
+                                          }));
+                                        }
+                                      }}
+                                      className="min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                                    >
+                                      {session.statuses.map((st) => (
+                                        <option key={st.id} value={st.id}>
+                                          {st.description} ({st.acronym})
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <select
+                                      value={selectedWebKey}
+                                      onChange={(e) =>
+                                        setSessionFallbackKey((prev) => ({
+                                          ...prev,
+                                          [session.sessionId]: e.target.value as AttendanceStatusKey,
+                                        }))
+                                      }
+                                      className="min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                                    >
+                                      <option value="present">{t.presentShort}</option>
+                                      <option value="late">{t.lateShort}</option>
+                                      <option value="excused">{t.excusedShort}</option>
+                                      <option value="absent">{t.absentShort}</option>
+                                    </select>
+                                  )}
 
-                                <div className="relative flex-1 min-w-0">
-                                  <KeyRound className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                                  {hasMoodleStatuses && (
+                                    <div className="relative flex-1 min-w-0">
+                                      <KeyRound className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                                      <input
+                                        type="text"
+                                        value={sessionPassword[session.sessionId] || ''}
+                                        onChange={(e) =>
+                                          setSessionPassword((prev) => ({
+                                            ...prev,
+                                            [session.sessionId]: e.target.value,
+                                          }))
+                                        }
+                                        placeholder={t.attendancePasswordPlaceholder}
+                                        className="w-full min-h-[44px] pl-9 pr-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
+                                      />
+                                    </div>
+                                  )}
+
                                   <input
                                     type="text"
-                                    value={sessionPassword[session.sessionId] || ''}
+                                    value={sessionNotes[session.sessionId] || ''}
                                     onChange={(e) =>
-                                      setSessionPassword((prev) => ({
+                                      setSessionNotes((prev) => ({
                                         ...prev,
                                         [session.sessionId]: e.target.value,
                                       }))
                                     }
-                                    placeholder={t.attendancePasswordPlaceholder}
-                                    className="w-full min-h-[44px] pl-9 pr-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
+                                    placeholder={
+                                      language === 'en'
+                                        ? 'Session note (optional)...'
+                                        : 'Catatan sesi (opsional)...'
+                                    }
+                                    className="flex-1 min-w-0 min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
                                   />
                                 </div>
 
-                                <button
-                                  type="button"
-                                  disabled={submittingSessionId === session.sessionId}
-                                  onClick={() => handleSubmitMoodleAttendance(session)}
-                                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                                >
-                                  {submittingSessionId === session.sessionId ? (
-                                    <span>{t.markingAttendanceBtn}</span>
-                                  ) : (
-                                    <>
-                                      <CheckCircle2 className="w-4 h-4" />
-                                      <span>{t.markAttendanceBtn}</span>
-                                    </>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {hasMoodleStatuses && (
+                                    <button
+                                      type="button"
+                                      disabled={submittingSessionId === session.sessionId}
+                                      onClick={() => handleSubmitMoodleAttendance(session)}
+                                      className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-60 text-white text-[13px] font-bold whitespace-nowrap cursor-pointer transition-colors"
+                                    >
+                                      {submittingSessionId === session.sessionId ? (
+                                        <span>{t.markingAttendanceBtn}</span>
+                                      ) : (
+                                        <>
+                                          <CheckCircle2 className="w-4 h-4" />
+                                          <span>
+                                            {effectiveLabel
+                                              ? language === 'en'
+                                                ? 'Update in Moodle'
+                                                : 'Perbarui di Moodle'
+                                              : t.markAttendanceBtn}
+                                          </span>
+                                        </>
+                                      )}
+                                    </button>
                                   )}
-                                </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={submittingSessionId === session.sessionId}
+                                    onClick={() => handleSaveSessionWebOnly(session)}
+                                    className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] whitespace-nowrap cursor-pointer transition-colors"
+                                  >
+                                    <Check className="w-4 h-4 text-[var(--green)]" />
+                                    <span>
+                                      {language === 'en' ? 'Save in Web' : 'Simpan di Web'}
+                                    </span>
+                                  </button>
+
+                                  {isEditing && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingSessionId(null)}
+                                      className="min-h-[42px] px-3 py-2 rounded-[12px] text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                                    >
+                                      {language === 'en' ? 'Cancel' : 'Batal'}
+                                    </button>
+                                  )}
+                                </div>
+
+                                {errInfo && (
+                                  <div className="rounded-[12px] border border-rose-500/35 bg-rose-500/10 p-3 text-[13px] text-rose-700 dark:text-rose-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                    <p className="min-w-0">{errInfo.message}</p>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSaveSessionWebOnly(session)}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] text-[12px] font-bold text-[var(--ink)] hover:border-[var(--green)] whitespace-nowrap shrink-0 cursor-pointer"
+                                    >
+                                      <Check className="w-3.5 h-3.5 text-[var(--green)]" />
+                                      <span>
+                                        {language === 'en'
+                                          ? 'Save in Web Instead'
+                                          : 'Simpan di Web Saja'}
+                                      </span>
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             )}
                           </article>
@@ -3904,31 +4505,113 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
                       {filteredAttendanceActivities.length > 0 &&
                         filteredAttendanceSessions.length === 0 && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            {filteredAttendanceActivities.map((act) => (
-                              <div
-                                key={`${act.courseId}-${act.instanceId}`}
-                                className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 flex items-center justify-between gap-3"
-                              >
-                                <div className="min-w-0">
-                                  <span className="text-[12px] font-semibold text-[var(--blue)]">
-                                    {act.courseShortname}
-                                  </span>
-                                  <p className="text-[14px] font-bold text-[var(--ink)] truncate">
-                                    {act.name}
-                                  </p>
-                                </div>
-                                <a
-                                  href={act.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors"
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {filteredAttendanceActivities.map((act) => {
+                              const isFillingActivity = editingActivityId === act.instanceId;
+                              return (
+                                <div
+                                  key={`${act.courseId}-${act.instanceId}`}
+                                  className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3"
                                 >
-                                  <span>{t.openAttendancePage}</span>
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                </a>
-                              </div>
-                            ))}
+                                  <div className="flex items-center justify-between gap-3">
+                                    <div className="min-w-0">
+                                      <span className="text-[12px] font-semibold text-[var(--blue)]">
+                                        {act.courseShortname}
+                                      </span>
+                                      <p className="text-[14px] font-bold text-[var(--ink)] truncate">
+                                        {act.name}
+                                      </p>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (isFillingActivity) {
+                                            setEditingActivityId(null);
+                                          } else {
+                                            setEditingActivityId(act.instanceId);
+                                            setActivityDraftStatus('present');
+                                            setActivityDraftDate(toLocalDateTimeInput());
+                                            setActivityDraftNote('');
+                                          }
+                                        }}
+                                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                                      >
+                                        <Pencil className="w-3.5 h-3.5" />
+                                        <span>
+                                          {isFillingActivity
+                                            ? language === 'en'
+                                              ? 'Close'
+                                              : 'Tutup'
+                                            : language === 'en'
+                                              ? 'Fill / Edit in Web'
+                                              : 'Isi / Edit di Web'}
+                                        </span>
+                                      </button>
+                                      <a
+                                        href={act.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[var(--ink)] text-[13px] font-semibold whitespace-nowrap transition-colors"
+                                      >
+                                        <span>{t.openAttendancePage}</span>
+                                        <ExternalLink className="w-3.5 h-3.5" />
+                                      </a>
+                                    </div>
+                                  </div>
+
+                                  {isFillingActivity && (
+                                    <div className="pt-3 border-t border-[var(--line)] space-y-2.5">
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                        <select
+                                          value={activityDraftStatus}
+                                          onChange={(e) =>
+                                            setActivityDraftStatus(
+                                              e.target.value as AttendanceStatusKey
+                                            )
+                                          }
+                                          className="min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)]"
+                                        >
+                                          <option value="present">{t.presentShort}</option>
+                                          <option value="late">{t.lateShort}</option>
+                                          <option value="excused">{t.excusedShort}</option>
+                                          <option value="absent">{t.absentShort}</option>
+                                        </select>
+                                        <input
+                                          type="datetime-local"
+                                          value={activityDraftDate}
+                                          onChange={(e) => setActivityDraftDate(e.target.value)}
+                                          className="min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)]"
+                                        />
+                                      </div>
+                                      <div className="flex flex-col sm:flex-row gap-2">
+                                        <input
+                                          type="text"
+                                          value={activityDraftNote}
+                                          onChange={(e) => setActivityDraftNote(e.target.value)}
+                                          placeholder={
+                                            language === 'en'
+                                              ? 'Meeting note (e.g. Week 8)...'
+                                              : 'Catatan pertemuan (mis. Pertemuan 8)...'
+                                          }
+                                          className="flex-1 min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)]"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => handleSaveActivityWebAttendance(act)}
+                                          className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-1.5 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap cursor-pointer"
+                                        >
+                                          <Check className="w-4 h-4" />
+                                          <span>
+                                            {language === 'en' ? 'Save Attendance' : 'Simpan Presensi'}
+                                          </span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                     </div>
@@ -3940,7 +4623,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 </>
               )}
 
-              {/* Always-available Personal Attendance Tracker + Quick Manual Input */}
+              {/* Always-available Personal Attendance Tracker + Quick Manual Input + Direct Edit */}
               <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="font-display text-[16px] font-semibold text-[var(--ink)]">
@@ -3956,50 +4639,77 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 {visibleCourses.length > 0 && (
                   <form
                     onSubmit={handleManualQuickAttendanceLog}
-                    className="pt-4 border-t border-[var(--line)] flex flex-col sm:flex-row sm:items-end gap-2.5"
+                    className="pt-4 border-t border-[var(--line)] space-y-2.5"
                   >
-                    <div className="flex-1 min-w-0">
-                      <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
-                        {t.manualEntryTitle} · {t.manualEntryCourseLabel}
-                      </label>
-                      <select
-                        value={manualLogCourseId || visibleCourses[0]?.id || ''}
-                        onChange={(e) => setManualLogCourseId(e.target.value)}
-                        className="w-full min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
-                      >
-                        {visibleCourses.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.shortname} — {c.fullname}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                      <div className="sm:col-span-5 min-w-0">
+                        <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
+                          {t.manualEntryTitle} · {t.manualEntryCourseLabel}
+                        </label>
+                        <select
+                          value={manualLogCourseId || visibleCourses[0]?.id || ''}
+                          onChange={(e) => setManualLogCourseId(e.target.value)}
+                          className="w-full min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                        >
+                          {visibleCourses.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.shortname} — {c.fullname}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-3">
+                        <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
+                          {t.manualEntryStatusLabel}
+                        </label>
+                        <select
+                          value={manualLogStatus}
+                          onChange={(e) =>
+                            setManualLogStatus(e.target.value as keyof PersonalCourseAttendance)
+                          }
+                          className="w-full min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                        >
+                          <option value="present">{t.presentShort}</option>
+                          <option value="late">{t.lateShort}</option>
+                          <option value="excused">{t.excusedShort}</option>
+                          <option value="absent">{t.absentShort}</option>
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-4">
+                        <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
+                          {language === 'en' ? 'Date & Time' : 'Tanggal & Jam'}
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={manualLogDate}
+                          onChange={(e) => setManualLogDate(e.target.value)}
+                          className="w-full min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                        />
+                      </div>
                     </div>
 
-                    <div className="sm:w-44 shrink-0">
-                      <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
-                        {t.manualEntryStatusLabel}
-                      </label>
-                      <select
-                        value={manualLogStatus}
-                        onChange={(e) =>
-                          setManualLogStatus(e.target.value as keyof PersonalCourseAttendance)
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <input
+                        type="text"
+                        value={manualLogNote}
+                        onChange={(e) => setManualLogNote(e.target.value)}
+                        placeholder={
+                          language === 'en'
+                            ? 'Optional note (e.g. Week 7 Lab, QR scanned)...'
+                            : 'Catatan opsional (mis. Pertemuan 7, Praktikum)...'
                         }
-                        className="w-full min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                        className="flex-1 min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
+                      />
+                      <button
+                        type="submit"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                       >
-                        <option value="present">{t.presentShort}</option>
-                        <option value="late">{t.lateShort}</option>
-                        <option value="excused">{t.excusedShort}</option>
-                        <option value="absent">{t.absentShort}</option>
-                      </select>
+                        <Plus className="w-4 h-4" />
+                        <span>{t.manualEntrySaveBtn}</span>
+                      </button>
                     </div>
-
-                    <button
-                      type="submit"
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>{t.manualEntrySaveBtn}</span>
-                    </button>
                   </form>
                 )}
 
@@ -4016,78 +4726,285 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       totalSessions > 0
                         ? Math.round(((log.present + log.late + log.excused) / totalSessions) * 100)
                         : 100;
+                    const isEditingCourse = editingCourseId === course.id;
 
                     return (
                       <div
                         key={course.id}
-                        className="py-3.5 first:pt-1 last:pb-1 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                        className="py-3.5 first:pt-1 last:pb-1 space-y-2.5"
                       >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[13px] font-semibold text-[var(--blue)]">
-                              {course.shortname}
-                            </span>
-                            <span className="text-[13px] font-bold tabular-nums text-[var(--green-dark)]">
-                              {attendPct}%
-                            </span>
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-[13px] font-semibold text-[var(--blue)]">
+                                {course.shortname}
+                              </span>
+                              <span className="text-[13px] font-bold tabular-nums text-[var(--green-dark)]">
+                                {attendPct}%
+                              </span>
+                            </div>
+                            <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
+                              {course.fullname}
+                            </p>
                           </div>
-                          <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
-                            {course.fullname}
-                          </p>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleAdjustPersonalAttendance(course.id, 'present', 1)}
+                              className="inline-flex items-center gap-1 rounded-[10px] bg-[var(--green-light)] px-3 py-1.5 text-[13px] font-semibold text-[var(--green-dark)] hover:opacity-90 whitespace-nowrap cursor-pointer"
+                            >
+                              {t.quickLogPresentBtn}
+                            </button>
+                            {(
+                              [
+                                ['present', t.presentShort, 'text-[var(--green-dark)]'],
+                                ['late', t.lateShort, 'text-[var(--yellow)]'],
+                                ['excused', t.excusedShort, 'text-[var(--blue)]'],
+                                ['absent', t.absentShort, 'text-rose-600 dark:text-rose-300'],
+                              ] as const
+                            ).map(([field, label, colorCls]) => (
+                              <div
+                                key={field}
+                                className="inline-flex items-center gap-1 rounded-[10px] bg-[var(--soft)] px-2.5 py-1 text-[13px]"
+                              >
+                                <span className={`font-semibold ${colorCls}`}>{label}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustPersonalAttendance(course.id, field, -1)}
+                                  className="w-6 h-6 rounded hover:bg-black/10 dark:hover:bg-white/10 font-bold cursor-pointer"
+                                >
+                                  -
+                                </button>
+                                <span className="font-bold tabular-nums min-w-[16px] text-center text-[var(--ink)]">
+                                  {log[field]}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustPersonalAttendance(course.id, field, 1)}
+                                  className="w-6 h-6 rounded hover:bg-black/10 dark:hover:bg-white/10 font-bold cursor-pointer"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isEditingCourse) {
+                                  setEditingCourseId(null);
+                                } else {
+                                  setEditingCourseId(course.id);
+                                  setCourseEditCounts({ ...log });
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-semibold text-[var(--ink)] hover:border-[var(--green)] cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3 text-[var(--green)]" />
+                              <span>{language === 'en' ? 'Edit' : 'Edit'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleAdjustPersonalAttendance(course.id, 'reset')}
+                              className="text-[12px] font-semibold text-[var(--muted)] hover:underline px-1.5 cursor-pointer"
+                            >
+                              {t.resetCounter}
+                            </button>
+                          </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleAdjustPersonalAttendance(course.id, 'present', 1)}
-                            className="inline-flex items-center gap-1 rounded-[10px] bg-[var(--green-light)] px-3 py-1.5 text-[13px] font-semibold text-[var(--green-dark)] hover:opacity-90 whitespace-nowrap cursor-pointer"
-                          >
-                            {t.quickLogPresentBtn}
-                          </button>
-                          {(
-                            [
-                              ['present', t.presentShort, 'text-[var(--green-dark)]'],
-                              ['late', t.lateShort, 'text-[var(--yellow)]'],
-                              ['excused', t.excusedShort, 'text-[var(--blue)]'],
-                              ['absent', t.absentShort, 'text-rose-600 dark:text-rose-300'],
-                            ] as const
-                          ).map(([field, label, colorCls]) => (
-                            <div
-                              key={field}
-                              className="inline-flex items-center gap-1 rounded-[10px] bg-[var(--soft)] px-2.5 py-1 text-[13px]"
-                            >
-                              <span className={`font-semibold ${colorCls}`}>{label}</span>
+                        {isEditingCourse && (
+                          <div className="rounded-[14px] border border-[var(--line)] bg-[var(--soft)] p-3 flex flex-wrap items-end gap-2.5">
+                            {(
+                              [
+                                ['present', t.presentShort],
+                                ['late', t.lateShort],
+                                ['excused', t.excusedShort],
+                                ['absent', t.absentShort],
+                              ] as const
+                            ).map(([field, label]) => (
+                              <label key={field} className="flex flex-col gap-1 text-[12px] font-semibold text-[var(--muted)]">
+                                <span>{label}</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={courseEditCounts[field]}
+                                  onChange={(e) =>
+                                    setCourseEditCounts((prev) => ({
+                                      ...prev,
+                                      [field]: Math.max(0, Number(e.target.value) || 0),
+                                    }))
+                                  }
+                                  className="w-20 min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-bold tabular-nums text-[var(--ink)]"
+                                />
+                              </label>
+                            ))}
+                            <div className="flex items-center gap-2 ml-auto">
                               <button
                                 type="button"
-                                onClick={() => handleAdjustPersonalAttendance(course.id, field, -1)}
-                                className="w-6 h-6 rounded hover:bg-black/10 dark:hover:bg-white/10 font-bold cursor-pointer"
+                                onClick={() => setEditingCourseId(null)}
+                                className="min-h-[38px] px-3 py-1.5 rounded-[10px] text-[12px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
                               >
-                                -
+                                {language === 'en' ? 'Cancel' : 'Batal'}
                               </button>
-                              <span className="font-bold tabular-nums min-w-[16px] text-center text-[var(--ink)]">
-                                {log[field]}
-                              </span>
                               <button
                                 type="button"
-                                onClick={() => handleAdjustPersonalAttendance(course.id, field, 1)}
-                                className="w-6 h-6 rounded hover:bg-black/10 dark:hover:bg-white/10 font-bold cursor-pointer"
+                                onClick={() => handleSaveCourseEditCounts(course.id)}
+                                className="inline-flex items-center gap-1 min-h-[38px] px-3.5 py-1.5 rounded-[10px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[12px] font-bold cursor-pointer"
                               >
-                                +
+                                <Check className="w-3.5 h-3.5" />
+                                <span>{language === 'en' ? 'Save' : 'Simpan'}</span>
                               </button>
                             </div>
-                          ))}
-                          <button
-                            type="button"
-                            onClick={() => handleAdjustPersonalAttendance(course.id, 'reset')}
-                            className="text-[12px] font-semibold text-[var(--muted)] hover:underline px-1.5 cursor-pointer"
-                          >
-                            {t.resetCounter}
-                          </button>
-                        </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
                 </div>
+
+                {/* Editable Individual Attendance Entries */}
+                {attendanceEntries.length > 0 && (
+                  <div className="pt-4 border-t border-[var(--line)] space-y-2.5">
+                    <h5 className="text-[14px] font-semibold text-[var(--ink)]">
+                      {language === 'en'
+                        ? 'Recorded Attendance History (Editable)'
+                        : 'Riwayat Catatan Presensi (Bisa Diedit)'}
+                    </h5>
+                    <div className="divide-y divide-[var(--line)] rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/45 px-3">
+                      {attendanceEntries
+                        .filter((entry) => {
+                          if (selectedCourseFilter !== 'all' && entry.courseId !== selectedCourseFilter) {
+                            return false;
+                          }
+                          if (searchQuery.trim()) {
+                            const q = searchQuery.toLowerCase();
+                            return (
+                              entry.courseShortname.toLowerCase().includes(q) ||
+                              entry.note.toLowerCase().includes(q)
+                            );
+                          }
+                          return true;
+                        })
+                        .slice(0, 30)
+                        .map((entry) => {
+                          const meta = getWebStatusMeta(entry.status, language === 'en');
+                          const isEditingEntry = editingEntryId === entry.id;
+                          return (
+                            <div key={entry.id} className="py-2.5 space-y-2">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                                    <span className="font-semibold text-[var(--blue)]">
+                                      {entry.courseShortname}
+                                    </span>
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full font-semibold border ${meta.badgeCls}`}
+                                    >
+                                      {meta.label}
+                                    </span>
+                                    <span className="text-[var(--muted)] tabular-nums">
+                                      {entry.date ? new Date(entry.date).toLocaleString(t.locale) : ''}
+                                    </span>
+                                  </div>
+                                  {entry.note && (
+                                    <p className="text-[13px] text-[var(--ink)] truncate">
+                                      {entry.note}
+                                    </p>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (isEditingEntry) {
+                                        setEditingEntryId(null);
+                                      } else {
+                                        setEditingEntryId(entry.id);
+                                        setEntryEditDraft({
+                                          status: entry.status,
+                                          date: entry.date,
+                                          note: entry.note,
+                                        });
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] text-[12px] font-semibold text-[var(--ink)] hover:border-[var(--green)] cursor-pointer"
+                                  >
+                                    <Pencil className="w-3 h-3 text-[var(--green)]" />
+                                    <span>{language === 'en' ? 'Edit' : 'Edit'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteEntry(entry)}
+                                    aria-label={language === 'en' ? 'Delete entry' : 'Hapus catatan'}
+                                    className="inline-flex items-center justify-center w-8 h-8 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-rose-600 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {isEditingEntry && (
+                                <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
+                                  <select
+                                    value={entryEditDraft.status}
+                                    onChange={(e) =>
+                                      setEntryEditDraft((prev) => ({
+                                        ...prev,
+                                        status: e.target.value as AttendanceStatusKey,
+                                      }))
+                                    }
+                                    className="min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)]"
+                                  >
+                                    <option value="present">{t.presentShort}</option>
+                                    <option value="late">{t.lateShort}</option>
+                                    <option value="excused">{t.excusedShort}</option>
+                                    <option value="absent">{t.absentShort}</option>
+                                  </select>
+                                  <input
+                                    type="datetime-local"
+                                    value={entryEditDraft.date}
+                                    onChange={(e) =>
+                                      setEntryEditDraft((prev) => ({ ...prev, date: e.target.value }))
+                                    }
+                                    className="min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)]"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={entryEditDraft.note}
+                                    onChange={(e) =>
+                                      setEntryEditDraft((prev) => ({ ...prev, note: e.target.value }))
+                                    }
+                                    placeholder={
+                                      language === 'en' ? 'Note...' : 'Catatan...'
+                                    }
+                                    className="flex-1 min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)]"
+                                  />
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSaveEditedEntry(entry)}
+                                      className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-[10px] bg-[var(--green)] text-white text-[12px] font-bold cursor-pointer"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                      <span>{language === 'en' ? 'Save' : 'Simpan'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingEntryId(null)}
+                                      className="min-h-[38px] px-2.5 py-1 rounded-[10px] text-[12px] font-semibold text-[var(--muted)] cursor-pointer"
+                                    >
+                                      {language === 'en' ? 'Cancel' : 'Batal'}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
           )}

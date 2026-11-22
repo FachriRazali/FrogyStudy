@@ -126,9 +126,11 @@ export interface NormalizedAttendanceSession {
   sessionDate: string;
   durationMinutes: number;
   description: string;
+  statusId?: number | null;
   statusLabel: string | null;
   statusAcronym: string | null;
   canTakeAttendance: boolean;
+  canEdit?: boolean;
   hasPassword: boolean;
   statuses: NormalizedAttendanceStatusOption[];
   url: string;
@@ -1556,23 +1558,27 @@ export async function getMoodleAttendanceOverview(
                   description: String(st.description || 'Hadir'),
                 }))
               : [];
+            const currentStatusId = s.statusid ? Number(s.statusid) : null;
+            const matched = currentStatusId
+              ? statuses.find((x) => x.id === currentStatusId)
+              : undefined;
+            const studentsCanMark =
+              s.studentscanmark === undefined ? true : Boolean(s.studentscanmark);
             sessions.push({
               sessionId: sid,
               attendanceId: attId,
               courseId: cid,
-              courseShortname: courseMeta?.shortname || `COURSE-${cid}`,
-              courseFullname: courseMeta?.fullname || '',
+              courseShortname: courseMeta?.shortname || String(courseEntry.shortname || `COURSE-${cid}`),
+              courseFullname: courseMeta?.fullname || String(courseEntry.fullname || ''),
               sessionDate: s.sessdate ? new Date(Number(s.sessdate) * 1000).toISOString() : new Date().toISOString(),
               durationMinutes: Math.round(Number(s.duration || 3600) / 60),
               description: stripHtmlToPlainText(String(s.description || ''), 300),
-              statusLabel: s.statusid
-                ? statuses.find((x) => x.id === Number(s.statusid))?.description || 'Tercatat'
-                : null,
-              statusAcronym: s.statusid
-                ? statuses.find((x) => x.id === Number(s.statusid))?.acronym || null
-                : null,
-              canTakeAttendance: !s.statusid,
-              hasPassword: Boolean(s.studentpassword || s.studentscanmark),
+              statusId: currentStatusId,
+              statusLabel: currentStatusId ? matched?.description || 'Tercatat' : null,
+              statusAcronym: currentStatusId ? matched?.acronym || null : null,
+              canTakeAttendance: studentsCanMark && !currentStatusId,
+              canEdit: studentsCanMark,
+              hasPassword: Boolean(s.studentpassword),
               statuses,
               url: cmid
                 ? `${normalizedBase}/mod/attendance/view.php?id=${cmid}`
@@ -1587,6 +1593,7 @@ export async function getMoodleAttendanceOverview(
   }
 
   // 2. Scan course contents across up to 16 courses to find any mod_attendance modules
+  const nowSec = Math.floor(Date.now() / 1000);
   await Promise.all(
     courses.slice(0, 16).map(async (course) => {
       try {
@@ -1617,7 +1624,15 @@ export async function getMoodleAttendanceOverview(
                 );
                 if (Array.isArray(rawSessions)) {
                   wsSupported = true;
-                  for (const s of rawSessions.slice(0, 15)) {
+                  const prioritizedSessions = [...rawSessions].sort((a, b) => {
+                    const aOpen = Boolean(a.studentscanmark) || Boolean(a.autoassignstatus);
+                    const bOpen = Boolean(b.studentscanmark) || Boolean(b.autoassignstatus);
+                    if (aOpen !== bOpen) return aOpen ? -1 : 1;
+                    const aDiff = Math.abs(Number(a.sessdate || 0) - nowSec);
+                    const bDiff = Math.abs(Number(b.sessdate || 0) - nowSec);
+                    return aDiff - bDiff;
+                  });
+                  for (const s of prioritizedSessions.slice(0, 30)) {
                     const sid = Number(s.id || 0);
                     if (!sid || seenSessionIds.has(sid)) continue;
                     seenSessionIds.add(sid);
@@ -1634,6 +1649,7 @@ export async function getMoodleAttendanceOverview(
                     const matchedStatus = logMatch
                       ? statuses.find((x) => x.id === Number(logMatch.statusid))
                       : undefined;
+                    const canSelfMark = Boolean(s.studentscanmark) || Boolean(s.autoassignstatus);
                     sessions.push({
                       sessionId: sid,
                       attendanceId: Number(mod.instance),
@@ -1645,10 +1661,11 @@ export async function getMoodleAttendanceOverview(
                         : new Date().toISOString(),
                       durationMinutes: Math.round(Number(s.duration || 3600) / 60),
                       description: stripHtmlToPlainText(String(s.description || mod.name), 300),
+                      statusId: matchedStatus?.id ?? (logMatch?.statusid ? Number(logMatch.statusid) : null),
                       statusLabel: matchedStatus?.description || null,
                       statusAcronym: matchedStatus?.acronym || null,
-                      canTakeAttendance:
-                        (Boolean(s.studentscanmark) || Boolean(s.autoassignstatus)) && !matchedStatus,
+                      canTakeAttendance: canSelfMark && !matchedStatus,
+                      canEdit: canSelfMark,
                       hasPassword: Boolean(s.studentpassword),
                       statuses,
                       url: mod.url || `${normalizedBase}/mod/attendance/view.php?id=${mod.id}`,
@@ -1677,6 +1694,28 @@ export async function getMoodleAttendanceOverview(
   return { wsSupported, sessions, activities };
 }
 
+function formatAttendanceSubmitError(err: unknown): MoodleApiError {
+  if (err instanceof MoodleTokenExpiredError) return err;
+  if (err instanceof MoodleApiError) {
+    const code = String(err.errorcode || '').toLowerCase();
+    if (
+      code === 'accessexception' ||
+      code === 'nopermission' ||
+      /access|permission|capability/i.test(err.message)
+    ) {
+      return new MoodleApiError(
+        'Server Moodle kampus membatasi pencatatan presensi lewat API eksternal (izin role mahasiswa dibatasi). Gunakan "Simpan di Web" untuk mengisi & mengedit di sini, atau buka halaman Moodle.',
+        { errorcode: 'accessexception', statusCode: 403 }
+      );
+    }
+    return err;
+  }
+  return new MoodleApiError(
+    err instanceof Error && err.message ? err.message : 'Gagal mencatat presensi ke Moodle.',
+    { statusCode: 400 }
+  );
+}
+
 export async function submitMoodleAttendance(input: {
   baseUrl: string;
   token: string;
@@ -1685,16 +1724,48 @@ export async function submitMoodleAttendance(input: {
   statusId: number;
   password?: string;
 }) {
-  const params: Record<string, unknown> = {
+  if (
+    !Number.isFinite(input.sessionId) ||
+    input.sessionId <= 0 ||
+    !Number.isFinite(input.statusId) ||
+    input.statusId <= 0
+  ) {
+    throw new MoodleApiError('ID sesi atau status presensi Moodle tidak valid.', { statusCode: 400 });
+  }
+  const baseParams: Record<string, unknown> = {
     sessionid: input.sessionId,
     studentid: input.moodleUserId,
     statusid: input.statusId,
     takenbyid: input.moodleUserId,
   };
-  if (input.password?.trim()) {
-    params.password = input.password.trim();
+  const trimmedPass = input.password?.trim();
+  const paramsWithPass: Record<string, unknown> = trimmedPass
+    ? { ...baseParams, password: trimmedPass }
+    : baseParams;
+
+  try {
+    await callMoodleRest<any>(
+      input.baseUrl,
+      input.token,
+      'mod_attendance_update_user_status',
+      paramsWithPass
+    );
+  } catch (err) {
+    if (trimmedPass && err instanceof MoodleApiError && err.errorcode === 'invalidparameter') {
+      try {
+        await callMoodleRest<any>(
+          input.baseUrl,
+          input.token,
+          'mod_attendance_update_user_status',
+          baseParams
+        );
+      } catch (retryErr) {
+        throw formatAttendanceSubmitError(retryErr);
+      }
+    } else {
+      throw formatAttendanceSubmitError(err);
+    }
   }
-  await callMoodleRest<any>(input.baseUrl, input.token, 'mod_attendance_update_user_status', params);
   return { ok: true, sessionId: input.sessionId, statusId: input.statusId };
 }
 
