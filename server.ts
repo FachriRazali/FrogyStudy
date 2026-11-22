@@ -2356,6 +2356,7 @@ export function createApp() {
         coursePasswordMap,
         occByCourse,
         onlyMyGroup,
+        sessionType,
         courseIds,
       } = req.body as {
         preferredAcronyms?: string[];
@@ -2364,6 +2365,7 @@ export function createApp() {
         coursePasswordMap?: Record<number, string>;
         occByCourse?: Record<number, string>;
         onlyMyGroup?: boolean;
+        sessionType?: 'all' | 'lecture' | 'tutorial';
         courseIds?: number[];
       };
       const result = await autoCheckInLmsAttendanceForUser(req.userId!, {
@@ -2373,6 +2375,7 @@ export function createApp() {
         coursePasswordMap,
         occByCourse,
         onlyMyGroup,
+        sessionType,
         courseIds,
       });
       res.json(result);

@@ -218,6 +218,9 @@ function resolveMoodleAssignId(assign: SyncedAssignment | null | undefined): num
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
+type AttendanceSessionType = 'lecture' | 'tutorial';
+type AttendanceSpaceMode = 'both' | 'lecture' | 'tutorial';
+
 interface AttendanceStatusOption {
   id: number;
   acronym: string;
@@ -234,6 +237,7 @@ interface AttendanceSessionItem {
   durationMinutes: number;
   description: string;
   activityName?: string;
+  sessionType?: AttendanceSessionType;
   groupId?: number | null;
   groupName?: string | null;
   isMyGroup?: boolean;
@@ -254,6 +258,7 @@ interface AttendanceActivityItem {
   courseId: number;
   courseShortname: string;
   courseFullname: string;
+  sessionType?: AttendanceSessionType;
   groupName?: string | null;
   url: string;
 }
@@ -277,6 +282,7 @@ interface WebSessionOverride {
   statusKey: AttendanceStatusKey;
   statusLabel: string;
   statusAcronym: string;
+  sessionType?: AttendanceSessionType;
   occ?: string;
   note?: string;
   source: 'moodle' | 'web';
@@ -287,6 +293,7 @@ interface AttendanceEntryRecord {
   id: string;
   courseId: string;
   courseShortname: string;
+  sessionType?: AttendanceSessionType;
   occ?: string;
   date: string;
   status: AttendanceStatusKey;
@@ -301,6 +308,9 @@ interface StoredWebAttendanceData {
   entries: AttendanceEntryRecord[];
   courseOccMap?: Record<string, string>;
   filterSessionsByOcc?: boolean;
+  sessionTypeOverrides?: Record<string, AttendanceSessionType>;
+  personalLectureAttendance?: Record<string, PersonalCourseAttendance>;
+  personalTutorialAttendance?: Record<string, PersonalCourseAttendance>;
 }
 
 interface GradeOverviewItem {
@@ -363,6 +373,7 @@ interface AutoAttendScheduleRule {
   useTimeWindow: boolean;
   password: string;
   tutorialOcc?: string;
+  sessionType?: 'all' | AttendanceSessionType;
   role: AutoAttendRole;
 }
 
@@ -434,6 +445,8 @@ function normalizeAutoAttendPrefs(parsed: Partial<AutoAttendPrefs> | null): Auto
           useTimeWindow: r.useTimeWindow !== false,
           password: typeof r.password === 'string' ? r.password : '',
           tutorialOcc: typeof r.tutorialOcc === 'string' ? r.tutorialOcc : '',
+          sessionType:
+            r.sessionType === 'lecture' || r.sessionType === 'tutorial' ? r.sessionType : 'all',
           role: r.role === 'late' || r.role === 'excused' ? r.role : 'present',
         }))
     : [];
@@ -703,6 +716,94 @@ function doesSessionMatchTutorialOcc(
   return !session.groupId || session.groupId === 0;
 }
 
+function classifyAttendanceSessionTypeClient(input: {
+  activityName?: string | null;
+  description?: string | null;
+  groupName?: string | null;
+  groupId?: number | null;
+}): AttendanceSessionType {
+  const combined = `${input.activityName || ''} ${input.description || ''} ${input.groupName || ''}`.trim();
+  if (/\b(tutorial|tut|lab|amali|praktikum|bengkel|workshop)\b/i.test(combined)) {
+    return 'tutorial';
+  }
+  if (/\b(lecture|lec|kuliah|syarahan|plenary)\b/i.test(combined)) {
+    return 'lecture';
+  }
+  if (
+    (input.groupId && input.groupId > 0) ||
+    /\b(?:occ(?:urrence)?|group|kumpulan)\s*[-:#]?\s*(?:[0-9]+[a-z]?|[a-z])\b/i.test(combined)
+  ) {
+    return 'tutorial';
+  }
+  return 'lecture';
+}
+
+function resolveEntrySessionType(entry: {
+  sessionType?: AttendanceSessionType;
+  occ?: string | null;
+  note?: string | null;
+}): AttendanceSessionType {
+  if (entry.sessionType === 'lecture' || entry.sessionType === 'tutorial') {
+    return entry.sessionType;
+  }
+  const combined = `${entry.occ || ''} ${entry.note || ''}`.trim();
+  if (/\b(tutorial|tut|lab|amali|praktikum|occ(?:urrence)?)\b/i.test(combined) || Boolean(entry.occ?.trim())) {
+    return 'tutorial';
+  }
+  return 'lecture';
+}
+
+function emptyCourseAttendance(): PersonalCourseAttendance {
+  return { present: 0, late: 0, excused: 0, absent: 0 };
+}
+
+function mergePersonalAttendanceMaps(
+  lectureMap: Record<string, PersonalCourseAttendance>,
+  tutorialMap: Record<string, PersonalCourseAttendance>
+): Record<string, PersonalCourseAttendance> {
+  const merged: Record<string, PersonalCourseAttendance> = {};
+  const keys = new Set([...Object.keys(lectureMap), ...Object.keys(tutorialMap)]);
+  for (const k of keys) {
+    const lec = lectureMap[k] || emptyCourseAttendance();
+    const tut = tutorialMap[k] || emptyCourseAttendance();
+    merged[k] = {
+      present: lec.present + tut.present,
+      late: lec.late + tut.late,
+      excused: lec.excused + tut.excused,
+      absent: lec.absent + tut.absent,
+    };
+  }
+  return merged;
+}
+
+function computeAttendanceStats(
+  courses: SyncedCourse[],
+  map: Record<string, PersonalCourseAttendance>
+) {
+  let present = 0;
+  let late = 0;
+  let excused = 0;
+  let absent = 0;
+  for (const c of courses) {
+    const log = map[c.id];
+    if (!log) continue;
+    present += log.present;
+    late += log.late;
+    excused += log.excused;
+    absent += log.absent;
+  }
+  const attended = present + late + excused;
+  const total = attended + absent;
+  return {
+    present,
+    late,
+    excused,
+    absent,
+    total,
+    rate: total > 0 ? Math.round((attended / total) * 100) : 100,
+  };
+}
+
 async function readStoredWebAttendanceData(uid: string): Promise<StoredWebAttendanceData> {
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
@@ -733,6 +834,18 @@ async function readStoredWebAttendanceData(uid: string): Promise<StoredWebAttend
           ? parsed.courseOccMap
           : {},
       filterSessionsByOcc: parsed?.filterSessionsByOcc !== false,
+      sessionTypeOverrides:
+        parsed?.sessionTypeOverrides && typeof parsed.sessionTypeOverrides === 'object'
+          ? parsed.sessionTypeOverrides
+          : {},
+      personalLectureAttendance:
+        parsed?.personalLectureAttendance && typeof parsed.personalLectureAttendance === 'object'
+          ? parsed.personalLectureAttendance
+          : undefined,
+      personalTutorialAttendance:
+        parsed?.personalTutorialAttendance && typeof parsed.personalTutorialAttendance === 'object'
+          ? parsed.personalTutorialAttendance
+          : undefined,
     };
   } catch {
     return { sessionOverrides: {}, entries: [], courseOccMap: {}, filterSessionsByOcc: true };
@@ -750,6 +863,9 @@ async function writeStoredWebAttendanceData(
       entries: data.entries.slice(0, 200),
       courseOccMap: data.courseOccMap || {},
       filterSessionsByOcc: data.filterSessionsByOcc !== false,
+      sessionTypeOverrides: data.sessionTypeOverrides || {},
+      personalLectureAttendance: data.personalLectureAttendance,
+      personalTutorialAttendance: data.personalTutorialAttendance,
     };
     await Promise.all([
       writeEncryptedStorage(
@@ -1053,7 +1169,14 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const [selectedSessionStatus, setSelectedSessionStatus] = useState<Record<number, number>>({});
   const [sessionPassword, setSessionPassword] = useState<Record<number, string>>({});
   const [submittingSessionId, setSubmittingSessionId] = useState<number | null>(null);
+  const [attendanceSpace, setAttendanceSpace] = useState<AttendanceSpaceMode>('both');
   const [personalAttendance, setPersonalAttendance] = useState<
+    Record<string, PersonalCourseAttendance>
+  >({});
+  const [personalLectureAttendance, setPersonalLectureAttendance] = useState<
+    Record<string, PersonalCourseAttendance>
+  >({});
+  const [personalTutorialAttendance, setPersonalTutorialAttendance] = useState<
     Record<string, PersonalCourseAttendance>
   >({});
   const [autoPrefs, setAutoPrefs] = useState<AutoAttendPrefs>(() => ({
@@ -1061,14 +1184,28 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   }));
   const [autoPrefsHydrated, setAutoPrefsHydrated] = useState(false);
   const [autoQrInput, setAutoQrInput] = useState('');
-  const [runningAutoAttend, setRunningAutoAttend] = useState(false);
+  const [runningAutoAttend, setRunningAutoAttend] = useState<false | 'all' | AttendanceSessionType>(false);
   const [autoAttendResults, setAutoAttendResults] = useState<AutoCheckInSessionResult[]>([]);
   const [manualLogCourseId, setManualLogCourseId] = useState<string>('');
   const [manualLogOcc, setManualLogOcc] = useState<string>('');
   const [manualLogStatus, setManualLogStatus] = useState<keyof PersonalCourseAttendance>('present');
   const [manualLogDate, setManualLogDate] = useState<string>(() => toLocalDateTimeInput());
   const [manualLogNote, setManualLogNote] = useState<string>('');
+  const [lectureManualDraft, setLectureManualDraft] = useState<{
+    courseId: string;
+    occ: string;
+    status: AttendanceStatusKey;
+    date: string;
+    note: string;
+  }>(() => ({
+    courseId: '',
+    occ: '',
+    status: 'present',
+    date: toLocalDateTimeInput(),
+    note: '',
+  }));
   const [webSessionOverrides, setWebSessionOverrides] = useState<Record<string, WebSessionOverride>>({});
+  const [sessionTypeOverrides, setSessionTypeOverrides] = useState<Record<string, AttendanceSessionType>>({});
   const [attendanceEntries, setAttendanceEntries] = useState<AttendanceEntryRecord[]>([]);
   const [courseOccMap, setCourseOccMap] = useState<Record<string, string>>({});
   const [filterSessionsByOcc, setFilterSessionsByOcc] = useState<boolean>(true);
@@ -1091,10 +1228,11 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [entryEditDraft, setEntryEditDraft] = useState<{
     status: AttendanceStatusKey;
+    sessionType: AttendanceSessionType;
     occ: string;
     date: string;
     note: string;
-  }>({ status: 'present', occ: '', date: '', note: '' });
+  }>({ status: 'present', sessionType: 'tutorial', occ: '', date: '', note: '' });
   const [clockTick, setClockTick] = useState<number>(() => Date.now());
   const autoRunOnTabRef = React.useRef(false);
   const lastAutoBgRunRef = React.useRef<number>(0);
@@ -1473,10 +1611,41 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       readStoredWebAttendanceData(activeUid),
     ]).then(([attendance, prefs, webData]) => {
       if (cancelled) return;
-      setPersonalAttendance(attendance);
+      let nextLecture = webData.personalLectureAttendance;
+      let nextTutorial = webData.personalTutorialAttendance;
+      if (!nextLecture && !nextTutorial) {
+        const lecInit: Record<string, PersonalCourseAttendance> = {};
+        const tutInit: Record<string, PersonalCourseAttendance> = {};
+        for (const entry of webData.entries) {
+          const eType = resolveEntrySessionType(entry);
+          const target = eType === 'tutorial' ? tutInit : lecInit;
+          if (!target[entry.courseId]) target[entry.courseId] = emptyCourseAttendance();
+          target[entry.courseId][entry.status] += 1;
+        }
+        for (const [cid, counts] of Object.entries(attendance)) {
+          const lec = lecInit[cid] || emptyCourseAttendance();
+          const tut = tutInit[cid] || emptyCourseAttendance();
+          for (const field of ['present', 'late', 'excused', 'absent'] as const) {
+            const diff = Math.max(0, (counts[field] || 0) - (lec[field] + tut[field]));
+            if (diff > 0) {
+              if (!lecInit[cid]) lecInit[cid] = emptyCourseAttendance();
+              lecInit[cid][field] += diff;
+            }
+          }
+        }
+        nextLecture = lecInit;
+        nextTutorial = tutInit;
+      }
+      const resolvedLecture = nextLecture || {};
+      const resolvedTutorial = nextTutorial || {};
+      const merged = mergePersonalAttendanceMaps(resolvedLecture, resolvedTutorial);
+      setPersonalLectureAttendance(resolvedLecture);
+      setPersonalTutorialAttendance(resolvedTutorial);
+      setPersonalAttendance(Object.keys(merged).length > 0 ? merged : attendance);
       setAutoPrefs(prefs);
       setAutoQrInput(prefs.globalPassword);
       setWebSessionOverrides(webData.sessionOverrides);
+      setSessionTypeOverrides(webData.sessionTypeOverrides || {});
       setAttendanceEntries(webData.entries);
       setCourseOccMap(webData.courseOccMap || {});
       setFilterSessionsByOcc(webData.filterSessionsByOcc !== false);
@@ -1487,21 +1656,80 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     };
   }, [activeUid]);
 
+  const getEffectiveSessionType = useCallback(
+    (session: AttendanceSessionItem): AttendanceSessionType => {
+      const override = sessionTypeOverrides[`sess_${session.sessionId}`];
+      if (override) return override;
+      if (session.sessionType) return session.sessionType;
+      return classifyAttendanceSessionTypeClient({
+        activityName: session.activityName,
+        description: session.description,
+        groupName: session.groupName,
+        groupId: session.groupId,
+      });
+    },
+    [sessionTypeOverrides]
+  );
+
+  const getEffectiveActivityType = useCallback(
+    (act: AttendanceActivityItem): AttendanceSessionType => {
+      const override = sessionTypeOverrides[`act_${act.instanceId}`];
+      if (override) return override;
+      if (act.sessionType) return act.sessionType;
+      return classifyAttendanceSessionTypeClient({
+        activityName: act.name,
+        groupName: act.groupName,
+      });
+    },
+    [sessionTypeOverrides]
+  );
+
   const recordSessionInPersonalLog = useCallback(
-    (moodleCourseId: number, role: AutoAttendRole, sessionId?: number) => {
+    (
+      moodleCourseId: number,
+      role: AutoAttendRole,
+      sessionId?: number,
+      sessionType: AttendanceSessionType = 'lecture'
+    ) => {
       const targetCourse = state?.courses.find((c) => c.moodleCourseId === moodleCourseId);
       if (!targetCourse) return;
       if (sessionId && autoPrefs.recordedSessionIds.includes(sessionId)) return;
 
-      setPersonalAttendance((prev) => {
-        const current = prev[targetCourse.id] || { present: 0, late: 0, excused: 0, absent: 0 };
-        const updated: PersonalCourseAttendance = {
-          ...current,
-          [role]: current[role] + 1,
-        };
-        const next = { ...prev, [targetCourse.id]: updated };
-        writePersonalAttendance(activeUid, next);
-        return next;
+      const nextLecture =
+        sessionType === 'lecture'
+          ? {
+              ...personalLectureAttendance,
+              [targetCourse.id]: {
+                ...(personalLectureAttendance[targetCourse.id] || emptyCourseAttendance()),
+                [role]:
+                  (personalLectureAttendance[targetCourse.id]?.[role] || 0) + 1,
+              },
+            }
+          : personalLectureAttendance;
+      const nextTutorial =
+        sessionType === 'tutorial'
+          ? {
+              ...personalTutorialAttendance,
+              [targetCourse.id]: {
+                ...(personalTutorialAttendance[targetCourse.id] || emptyCourseAttendance()),
+                [role]:
+                  (personalTutorialAttendance[targetCourse.id]?.[role] || 0) + 1,
+              },
+            }
+          : personalTutorialAttendance;
+      const nextMerged = mergePersonalAttendanceMaps(nextLecture, nextTutorial);
+      setPersonalLectureAttendance(nextLecture);
+      setPersonalTutorialAttendance(nextTutorial);
+      setPersonalAttendance(nextMerged);
+      writePersonalAttendance(activeUid, nextMerged);
+      void writeStoredWebAttendanceData(activeUid, {
+        sessionOverrides: webSessionOverrides,
+        entries: attendanceEntries,
+        courseOccMap,
+        filterSessionsByOcc,
+        sessionTypeOverrides,
+        personalLectureAttendance: nextLecture,
+        personalTutorialAttendance: nextTutorial,
       });
 
       if (sessionId) {
@@ -1516,7 +1744,18 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
         });
       }
     },
-    [activeUid, autoPrefs.recordedSessionIds, state?.courses]
+    [
+      activeUid,
+      attendanceEntries,
+      autoPrefs.recordedSessionIds,
+      courseOccMap,
+      filterSessionsByOcc,
+      personalLectureAttendance,
+      personalTutorialAttendance,
+      sessionTypeOverrides,
+      state?.courses,
+      webSessionOverrides,
+    ]
   );
 
   const handleRunAutoAttendance = useCallback(
@@ -1524,9 +1763,11 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       overrideQr?: string;
       silentIfNoOpen?: boolean;
       scheduledOnly?: boolean;
+      sessionType?: 'all' | AttendanceSessionType;
     }) => {
       const silentIfNoOpen = Boolean(options?.silentIfNoOpen);
       const scheduledOnly = Boolean(options?.scheduledOnly);
+      const targetSpaceType: 'all' | AttendanceSessionType = options?.sessionType || 'all';
       const now = new Date();
 
       const selectedCourseObj =
@@ -1584,7 +1825,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
         targetCourseIds = autoPrefs.selectedCourseIds;
       }
 
-      setRunningAutoAttend(true);
+      setRunningAutoAttend(targetSpaceType);
       try {
         const res = await lmsFetch<{
           wsSupported: boolean;
@@ -1600,6 +1841,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
             coursePasswordMap: Object.keys(coursePasswordMap).length > 0 ? coursePasswordMap : undefined,
             occByCourse: Object.keys(occByCourse).length > 0 ? occByCourse : undefined,
             onlyMyGroup: filterSessionsByOcc,
+            sessionType: targetSpaceType,
             courseIds: targetCourseIds,
           }),
         });
@@ -1628,7 +1870,20 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               : prev
           );
           for (const item of submittedItems) {
-            recordSessionInPersonalLog(item.courseId, autoPrefs.preferredRole, item.sessionId);
+            const matchedSess = attendanceData?.sessions.find(
+              (s) => s.sessionId === item.sessionId
+            );
+            const resolvedSessType: AttendanceSessionType = matchedSess
+              ? getEffectiveSessionType(matchedSess)
+              : targetSpaceType === 'tutorial'
+                ? 'tutorial'
+                : 'lecture';
+            recordSessionInPersonalLog(
+              item.courseId,
+              autoPrefs.preferredRole,
+              item.sessionId,
+              resolvedSessType
+            );
           }
         }
 
@@ -1652,12 +1907,14 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       }
     },
     [
+      attendanceData?.sessions,
       autoPrefs.preferredRole,
       autoPrefs.rules,
       autoPrefs.selectedCourseIds,
       autoQrInput,
       courseOccMap,
       filterSessionsByOcc,
+      getEffectiveSessionType,
       lmsFetch,
       recordSessionInPersonalLog,
       selectedCourseFilter,
@@ -1703,6 +1960,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               entries: attendanceEntries,
               courseOccMap: next,
               filterSessionsByOcc,
+              sessionTypeOverrides,
+              personalLectureAttendance,
+              personalTutorialAttendance,
             });
           }
           return changed ? next : prev;
@@ -1718,6 +1978,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     attendanceEntries,
     filterSessionsByOcc,
     lmsFetch,
+    personalLectureAttendance,
+    personalTutorialAttendance,
+    sessionTypeOverrides,
     state?.courses,
     t,
     webSessionOverrides,
@@ -2013,16 +2276,69 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       nextOverrides: Record<string, WebSessionOverride>,
       nextEntries: AttendanceEntryRecord[],
       nextCourseOccMap: Record<string, string> = courseOccMap,
-      nextFilterByOcc: boolean = filterSessionsByOcc
+      nextFilterByOcc: boolean = filterSessionsByOcc,
+      nextSessionTypeOverrides: Record<string, AttendanceSessionType> = sessionTypeOverrides,
+      nextLectureMap: Record<string, PersonalCourseAttendance> = personalLectureAttendance,
+      nextTutorialMap: Record<string, PersonalCourseAttendance> = personalTutorialAttendance
     ) => {
       void writeStoredWebAttendanceData(activeUid, {
         sessionOverrides: nextOverrides,
         entries: nextEntries,
         courseOccMap: nextCourseOccMap,
         filterSessionsByOcc: nextFilterByOcc,
+        sessionTypeOverrides: nextSessionTypeOverrides,
+        personalLectureAttendance: nextLectureMap,
+        personalTutorialAttendance: nextTutorialMap,
       });
     },
-    [activeUid, courseOccMap, filterSessionsByOcc]
+    [
+      activeUid,
+      courseOccMap,
+      filterSessionsByOcc,
+      personalLectureAttendance,
+      personalTutorialAttendance,
+      sessionTypeOverrides,
+    ]
+  );
+
+  const handleSwitchMoodleItemType = useCallback(
+    (itemKey: string, nextType: AttendanceSessionType) => {
+      setSessionTypeOverrides((prev) => {
+        const next = { ...prev, [itemKey]: nextType };
+        persistWebAttendance(
+          webSessionOverrides,
+          attendanceEntries,
+          courseOccMap,
+          filterSessionsByOcc,
+          next,
+          personalLectureAttendance,
+          personalTutorialAttendance
+        );
+        return next;
+      });
+      showToast(
+        nextType === 'lecture'
+          ? language === 'en'
+            ? 'Moved to Lecture Attendance'
+            : 'Dipindahkan ke Absen Lecture'
+          : language === 'en'
+            ? 'Moved to Tutorial Attendance'
+            : 'Dipindahkan ke Absen Tutorial',
+        undefined,
+        'sage'
+      );
+    },
+    [
+      attendanceEntries,
+      courseOccMap,
+      filterSessionsByOcc,
+      language,
+      persistWebAttendance,
+      personalLectureAttendance,
+      personalTutorialAttendance,
+      showToast,
+      webSessionOverrides,
+    ]
   );
 
   const handleUpdateCourseOcc = useCallback(
@@ -2061,6 +2377,67 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     [attendanceEntries, courseOccMap, persistWebAttendance, webSessionOverrides]
   );
 
+  const applyTypedAttendanceDelta = useCallback(
+    (
+      changes: Array<{
+        spaceType: AttendanceSessionType;
+        courseId: string;
+        field: keyof PersonalCourseAttendance | 'reset';
+        delta?: number;
+        setCounts?: PersonalCourseAttendance;
+      }>,
+      overrideOverrides: Record<string, WebSessionOverride> = webSessionOverrides,
+      overrideEntries: AttendanceEntryRecord[] = attendanceEntries
+    ) => {
+      const nextLec: Record<string, PersonalCourseAttendance> = { ...personalLectureAttendance };
+      const nextTut: Record<string, PersonalCourseAttendance> = { ...personalTutorialAttendance };
+
+      for (const ch of changes) {
+        const targetMap = ch.spaceType === 'tutorial' ? nextTut : nextLec;
+        if (ch.setCounts) {
+          targetMap[ch.courseId] = { ...ch.setCounts };
+          continue;
+        }
+        const curr = targetMap[ch.courseId] || emptyCourseAttendance();
+        if (ch.field === 'reset') {
+          targetMap[ch.courseId] = emptyCourseAttendance();
+        } else {
+          const step = ch.delta ?? 1;
+          targetMap[ch.courseId] = {
+            ...curr,
+            [ch.field]: Math.max(0, curr[ch.field] + step),
+          };
+        }
+      }
+
+      const nextMerged = mergePersonalAttendanceMaps(nextLec, nextTut);
+      setPersonalLectureAttendance(nextLec);
+      setPersonalTutorialAttendance(nextTut);
+      setPersonalAttendance(nextMerged);
+      writePersonalAttendance(activeUid, nextMerged);
+      persistWebAttendance(
+        overrideOverrides,
+        overrideEntries,
+        courseOccMap,
+        filterSessionsByOcc,
+        sessionTypeOverrides,
+        nextLec,
+        nextTut
+      );
+    },
+    [
+      activeUid,
+      attendanceEntries,
+      courseOccMap,
+      filterSessionsByOcc,
+      persistWebAttendance,
+      personalLectureAttendance,
+      personalTutorialAttendance,
+      sessionTypeOverrides,
+      webSessionOverrides,
+    ]
+  );
+
   const upsertSessionWebRecord = useCallback(
     (params: {
       session: AttendanceSessionItem;
@@ -2080,23 +2457,17 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           ? mapAcronymOrLabelToStatusKey(session.statusAcronym, session.statusLabel)
           : null;
 
+      const resolvedSessionType = getEffectiveSessionType(session);
+      const prevSessionType: AttendanceSessionType =
+        prevOverride?.sessionType || resolvedSessionType;
+
       const courseKey = `scourse_${session.courseId}`;
       const matchedCourse = state?.courses.find((c) => c.moodleCourseId === session.courseId);
       const resolvedCourseId = matchedCourse?.id || courseKey;
       const resolvedOcc =
-        session.groupName?.trim() || courseOccMap[resolvedCourseId]?.trim() || undefined;
-
-      setPersonalAttendance((prev) => {
-        const current = prev[resolvedCourseId] || { present: 0, late: 0, excused: 0, absent: 0 };
-        const updated = { ...current };
-        if (prevStatusKey) {
-          updated[prevStatusKey] = Math.max(0, updated[prevStatusKey] - 1);
-        }
-        updated[statusKey] = updated[statusKey] + 1;
-        const next = { ...prev, [resolvedCourseId]: updated };
-        writePersonalAttendance(activeUid, next);
-        return next;
-      });
+        resolvedSessionType === 'tutorial'
+          ? session.groupName?.trim() || courseOccMap[resolvedCourseId]?.trim() || undefined
+          : session.groupName?.trim() || undefined;
 
       const nowIso = new Date().toISOString();
       const nextOverrides: Record<string, WebSessionOverride> = {
@@ -2105,6 +2476,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           statusKey,
           statusLabel,
           statusAcronym,
+          sessionType: resolvedSessionType,
           occ: resolvedOcc,
           note: note?.trim() || undefined,
           source,
@@ -2121,6 +2493,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           idx === existingEntryIdx
             ? {
                 ...e,
+                sessionType: resolvedSessionType,
                 occ: resolvedOcc ?? e.occ,
                 status: statusKey,
                 note: note?.trim() ?? e.note,
@@ -2134,6 +2507,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           id: `att_sess_${session.sessionId}_${Date.now()}`,
           courseId: resolvedCourseId,
           courseShortname: session.courseShortname,
+          sessionType: resolvedSessionType,
           occ: resolvedOcc,
           date: toLocalDateTimeInput(session.sessionDate),
           status: statusKey,
@@ -2145,16 +2519,37 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
         nextEntries = [entry, ...attendanceEntries];
       }
 
+      const deltas: Array<{
+        spaceType: AttendanceSessionType;
+        courseId: string;
+        field: keyof PersonalCourseAttendance;
+        delta: number;
+      }> = [];
+      if (prevStatusKey) {
+        deltas.push({
+          spaceType: prevSessionType,
+          courseId: resolvedCourseId,
+          field: prevStatusKey,
+          delta: -1,
+        });
+      }
+      deltas.push({
+        spaceType: resolvedSessionType,
+        courseId: resolvedCourseId,
+        field: statusKey,
+        delta: 1,
+      });
+
       setWebSessionOverrides(nextOverrides);
       setAttendanceEntries(nextEntries);
-      persistWebAttendance(nextOverrides, nextEntries);
+      applyTypedAttendanceDelta(deltas, nextOverrides, nextEntries);
     },
     [
-      activeUid,
+      applyTypedAttendanceDelta,
       attendanceEntries,
       autoPrefs.recordedSessionIds,
       courseOccMap,
-      persistWebAttendance,
+      getEffectiveSessionType,
       state?.courses,
       webSessionOverrides,
     ]
@@ -2264,56 +2659,56 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     }
   };
 
-  const handleAdjustPersonalAttendance = (
+  const handleAdjustTypedAttendance = (
+    spaceType: AttendanceSessionType,
     courseKey: string,
     field: keyof PersonalCourseAttendance | 'reset',
     delta = 1
   ) => {
-    setPersonalAttendance((prev) => {
-      const current = prev[courseKey] || { present: 0, late: 0, excused: 0, absent: 0 };
-      const updated: PersonalCourseAttendance =
-        field === 'reset'
-          ? { present: 0, late: 0, excused: 0, absent: 0 }
-          : { ...current, [field]: Math.max(0, current[field] + delta) };
-      const next = { ...prev, [courseKey]: updated };
-      writePersonalAttendance(activeUid, next);
-      return next;
-    });
+    applyTypedAttendanceDelta([{ spaceType, courseId: courseKey, field, delta }]);
   };
 
-  const handleQuickLogCourseWithOcc = (course: SyncedCourse) => {
-    const occVal = courseOccMap[course.id]?.trim() || undefined;
-    handleAdjustPersonalAttendance(course.id, 'present', 1);
-    if (occVal) {
-      const entry: AttendanceEntryRecord = {
-        id: `att_quick_${course.id}_${Date.now()}`,
-        courseId: course.id,
-        courseShortname: course.shortname,
-        occ: occVal,
-        date: toLocalDateTimeInput(),
-        status: 'present',
-        note: occVal,
-        source: 'web',
-        updatedAt: new Date().toISOString(),
-      };
-      const nextEntries = [entry, ...attendanceEntries];
-      setAttendanceEntries(nextEntries);
-      persistWebAttendance(webSessionOverrides, nextEntries);
-    }
+  const handleQuickLogTypedWithOcc = (spaceType: AttendanceSessionType, course: SyncedCourse) => {
+    const occVal = spaceType === 'tutorial' ? courseOccMap[course.id]?.trim() || undefined : undefined;
+    const entry: AttendanceEntryRecord = {
+      id: `att_quick_${spaceType}_${course.id}_${Date.now()}`,
+      courseId: course.id,
+      courseShortname: course.shortname,
+      sessionType: spaceType,
+      occ: occVal,
+      date: toLocalDateTimeInput(),
+      status: 'present',
+      note:
+        spaceType === 'lecture'
+          ? language === 'en'
+            ? 'Lecture'
+            : 'Lecture / Kuliah'
+          : occVal || 'Tutorial',
+      source: 'web',
+      updatedAt: new Date().toISOString(),
+    };
+    const nextEntries = [entry, ...attendanceEntries];
+    setAttendanceEntries(nextEntries);
+    applyTypedAttendanceDelta(
+      [{ spaceType, courseId: course.id, field: 'present', delta: 1 }],
+      webSessionOverrides,
+      nextEntries
+    );
   };
 
-  const handleSaveCourseEditCounts = (courseId: string) => {
+  const handleSaveTypedCourseEditCounts = (
+    spaceType: AttendanceSessionType,
+    courseId: string
+  ) => {
     const sanitized: PersonalCourseAttendance = {
       present: Math.max(0, Math.floor(Number(courseEditCounts.present) || 0)),
       late: Math.max(0, Math.floor(Number(courseEditCounts.late) || 0)),
       excused: Math.max(0, Math.floor(Number(courseEditCounts.excused) || 0)),
       absent: Math.max(0, Math.floor(Number(courseEditCounts.absent) || 0)),
     };
-    setPersonalAttendance((prev) => {
-      const next = { ...prev, [courseId]: sanitized };
-      writePersonalAttendance(activeUid, next);
-      return next;
-    });
+    applyTypedAttendanceDelta([
+      { spaceType, courseId, field: 'present', setCounts: sanitized },
+    ]);
     setEditingCourseId(null);
     showToast(
       language === 'en' ? 'Attendance counts updated!' : 'Rekap kehadiran diperbarui!',
@@ -2325,12 +2720,16 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const handleSaveActivityWebAttendance = (act: AttendanceActivityItem) => {
     const matchedCourse = state?.courses.find((c) => c.moodleCourseId === act.courseId);
     const courseId = matchedCourse?.id || `scourse_${act.courseId}`;
+    const resolvedType = getEffectiveActivityType(act);
     const resolvedOcc =
-      activityDraftOcc.trim() || act.groupName?.trim() || courseOccMap[courseId]?.trim() || undefined;
+      resolvedType === 'tutorial'
+        ? activityDraftOcc.trim() || act.groupName?.trim() || courseOccMap[courseId]?.trim() || undefined
+        : activityDraftOcc.trim() || act.groupName?.trim() || undefined;
     const entry: AttendanceEntryRecord = {
       id: `att_act_${act.instanceId}_${Date.now()}`,
       courseId,
       courseShortname: act.courseShortname,
+      sessionType: resolvedType,
       occ: resolvedOcc,
       date: activityDraftDate || toLocalDateTimeInput(),
       status: activityDraftStatus,
@@ -2338,10 +2737,13 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       source: 'web',
       updatedAt: new Date().toISOString(),
     };
-    handleAdjustPersonalAttendance(courseId, activityDraftStatus, 1);
     const nextEntries = [entry, ...attendanceEntries];
     setAttendanceEntries(nextEntries);
-    persistWebAttendance(webSessionOverrides, nextEntries);
+    applyTypedAttendanceDelta(
+      [{ spaceType: resolvedType, courseId, field: activityDraftStatus, delta: 1 }],
+      webSessionOverrides,
+      nextEntries
+    );
     setEditingActivityId(null);
     setActivityDraftNote('');
     showToast(
@@ -2352,11 +2754,14 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   };
 
   const handleSaveEditedEntry = (entry: AttendanceEntryRecord) => {
+    const oldType = resolveEntrySessionType(entry);
+    const nextType = entryEditDraft.sessionType;
     const nextOcc = entryEditDraft.occ.trim() || undefined;
     const nextEntries = attendanceEntries.map((item) =>
       item.id === entry.id
         ? {
             ...item,
+            sessionType: nextType,
             occ: nextOcc,
             status: entryEditDraft.status,
             date: entryEditDraft.date || item.date,
@@ -2365,21 +2770,24 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           }
         : item
     );
-    if (entry.status !== entryEditDraft.status) {
-      setPersonalAttendance((prev) => {
-        const current = prev[entry.courseId] || { present: 0, late: 0, excused: 0, absent: 0 };
-        const updated: PersonalCourseAttendance = {
-          ...current,
-          [entry.status]: Math.max(0, current[entry.status] - 1),
-          [entryEditDraft.status]: current[entryEditDraft.status] + 1,
-        };
-        const next = { ...prev, [entry.courseId]: updated };
-        writePersonalAttendance(activeUid, next);
-        return next;
-      });
-    }
     setAttendanceEntries(nextEntries);
-    persistWebAttendance(webSessionOverrides, nextEntries);
+    if (entry.status !== entryEditDraft.status || oldType !== nextType) {
+      applyTypedAttendanceDelta(
+        [
+          { spaceType: oldType, courseId: entry.courseId, field: entry.status, delta: -1 },
+          {
+            spaceType: nextType,
+            courseId: entry.courseId,
+            field: entryEditDraft.status,
+            delta: 1,
+          },
+        ],
+        webSessionOverrides,
+        nextEntries
+      );
+    } else {
+      persistWebAttendance(webSessionOverrides, nextEntries);
+    }
     setEditingEntryId(null);
     showToast(
       language === 'en' ? 'Attendance entry updated!' : 'Catatan presensi diperbarui!',
@@ -2390,9 +2798,13 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
   const handleDeleteEntry = (entry: AttendanceEntryRecord) => {
     const nextEntries = attendanceEntries.filter((item) => item.id !== entry.id);
-    handleAdjustPersonalAttendance(entry.courseId, entry.status, -1);
+    const entryType = resolveEntrySessionType(entry);
     setAttendanceEntries(nextEntries);
-    persistWebAttendance(webSessionOverrides, nextEntries);
+    applyTypedAttendanceDelta(
+      [{ spaceType: entryType, courseId: entry.courseId, field: entry.status, delta: -1 }],
+      webSessionOverrides,
+      nextEntries
+    );
     if (editingEntryId === entry.id) {
       setEditingEntryId(null);
     }
@@ -2435,6 +2847,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       useTimeWindow: true,
       password: '',
       tutorialOcc: courseOccMap[defaultCourse.id] || '',
+      sessionType: attendanceSpace === 'both' ? 'all' : attendanceSpace,
       role: autoPrefs.preferredRole,
     };
     setAutoPrefs((prev) => {
@@ -2473,31 +2886,74 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     });
   };
 
-  const handleManualQuickAttendanceLog = (e: React.FormEvent) => {
+  const handleManualTypedAttendanceLog = (
+    e: React.FormEvent,
+    spaceType: AttendanceSessionType
+  ) => {
     e.preventDefault();
-    const targetId = manualLogCourseId || visibleCourses[0]?.id || state?.courses[0]?.id;
+    const fallbackCourseId = visibleCourses[0]?.id || state?.courses[0]?.id || '';
+    if (spaceType === 'lecture') {
+      const targetId = lectureManualDraft.courseId || fallbackCourseId;
+      if (!targetId) return;
+      const course = (state?.courses || []).find((c) => c.id === targetId);
+      const resolvedOcc = lectureManualDraft.occ.trim() || undefined;
+      const entry: AttendanceEntryRecord = {
+        id: `att_lec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        courseId: targetId,
+        courseShortname: course?.shortname || targetId,
+        sessionType: 'lecture',
+        occ: resolvedOcc,
+        date: lectureManualDraft.date || toLocalDateTimeInput(),
+        status: lectureManualDraft.status,
+        note:
+          lectureManualDraft.note.trim() ||
+          (language === 'en' ? 'Lecture' : 'Lecture / Kuliah'),
+        source: 'web',
+        updatedAt: new Date().toISOString(),
+      };
+      const nextEntries = [entry, ...attendanceEntries];
+      setAttendanceEntries(nextEntries);
+      applyTypedAttendanceDelta(
+        [{ spaceType: 'lecture', courseId: targetId, field: lectureManualDraft.status, delta: 1 }],
+        webSessionOverrides,
+        nextEntries
+      );
+      setLectureManualDraft((prev) => ({ ...prev, note: '' }));
+      showToast(
+        t.manualEntrySavedToast,
+        `${course?.shortname || ''} · Lecture`,
+        'sage'
+      );
+      return;
+    }
+
+    const targetId = manualLogCourseId || fallbackCourseId;
     if (!targetId) return;
     const course = (state?.courses || []).find((c) => c.id === targetId);
     const resolvedOcc = manualLogOcc.trim() || courseOccMap[targetId]?.trim() || undefined;
-    handleAdjustPersonalAttendance(targetId, manualLogStatus, 1);
     const entry: AttendanceEntryRecord = {
-      id: `att_man_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `att_tut_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       courseId: targetId,
       courseShortname: course?.shortname || targetId,
+      sessionType: 'tutorial',
       occ: resolvedOcc,
       date: manualLogDate || toLocalDateTimeInput(),
       status: manualLogStatus,
-      note: manualLogNote.trim(),
+      note: manualLogNote.trim() || (resolvedOcc ? `Tutorial ${resolvedOcc}` : 'Tutorial'),
       source: 'web',
       updatedAt: new Date().toISOString(),
     };
     const nextEntries = [entry, ...attendanceEntries];
     setAttendanceEntries(nextEntries);
-    persistWebAttendance(webSessionOverrides, nextEntries);
+    applyTypedAttendanceDelta(
+      [{ spaceType: 'tutorial', courseId: targetId, field: manualLogStatus, delta: 1 }],
+      webSessionOverrides,
+      nextEntries
+    );
     setManualLogNote('');
     showToast(
       t.manualEntrySavedToast,
-      resolvedOcc ? `${course?.shortname || ''} · ${resolvedOcc}` : course?.shortname || '',
+      resolvedOcc ? `${course?.shortname || ''} · Tutorial ${resolvedOcc}` : `${course?.shortname || ''} · Tutorial`,
       'sage'
     );
   };
@@ -2880,73 +3336,101 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     state?.courses,
   ]);
 
-  const { filteredAttendanceSessions, hiddenOtherOccSessionsCount } = useMemo(() => {
+  const { lectureSessions, tutorialSessions, hiddenOtherOccSessionsCount } = useMemo(() => {
     const list = attendanceData?.sessions || [];
     const q = searchQuery.trim().toLowerCase();
-    let hiddenCount = 0;
-    const result = list.filter((s) => {
-      if (selectedCourseObj && s.courseId !== selectedCourseObj.moodleCourseId) return false;
+    let hiddenTutorialCount = 0;
+    const lec: AttendanceSessionItem[] = [];
+    const tut: AttendanceSessionItem[] = [];
+
+    for (const s of list) {
+      if (selectedCourseObj && s.courseId !== selectedCourseObj.moodleCourseId) continue;
       if (q) {
         const hit =
           s.courseShortname.toLowerCase().includes(q) ||
           s.courseFullname.toLowerCase().includes(q) ||
           s.description.toLowerCase().includes(q) ||
+          String(s.activityName || '').toLowerCase().includes(q) ||
           String(s.groupName || '').toLowerCase().includes(q);
-        if (!hit) return false;
+        if (!hit) continue;
       }
-      if (filterSessionsByOcc) {
-        const courseKey = courseIdByMoodleId.get(s.courseId) || `scourse_${s.courseId}`;
-        const targetOcc = courseOccMap[courseKey];
-        if (!doesSessionMatchTutorialOcc(targetOcc, s)) {
-          hiddenCount += 1;
-          return false;
+
+      const sType = getEffectiveSessionType(s);
+      if (sType === 'lecture') {
+        lec.push(s);
+      } else {
+        if (filterSessionsByOcc) {
+          const courseKey = courseIdByMoodleId.get(s.courseId) || `scourse_${s.courseId}`;
+          const targetOcc = courseOccMap[courseKey];
+          if (!doesSessionMatchTutorialOcc(targetOcc, s)) {
+            hiddenTutorialCount += 1;
+            continue;
+          }
         }
+        tut.push(s);
       }
-      return true;
-    });
-    return { filteredAttendanceSessions: result, hiddenOtherOccSessionsCount: hiddenCount };
+    }
+
+    return {
+      lectureSessions: lec,
+      tutorialSessions: tut,
+      hiddenOtherOccSessionsCount: hiddenTutorialCount,
+    };
   }, [
     attendanceData?.sessions,
     courseIdByMoodleId,
     courseOccMap,
     filterSessionsByOcc,
+    getEffectiveSessionType,
     searchQuery,
     selectedCourseObj,
   ]);
 
-  const filteredAttendanceActivities = useMemo(() => {
+  const { lectureActivities, tutorialActivities } = useMemo(() => {
     const list = attendanceData?.activities || [];
     const q = searchQuery.trim().toLowerCase();
-    return list.filter((a) => {
-      if (selectedCourseObj && a.courseId !== selectedCourseObj.moodleCourseId) return false;
+    const lec: AttendanceActivityItem[] = [];
+    const tut: AttendanceActivityItem[] = [];
+
+    for (const a of list) {
+      if (selectedCourseObj && a.courseId !== selectedCourseObj.moodleCourseId) continue;
       if (q) {
         const hit =
           a.courseShortname.toLowerCase().includes(q) ||
           a.courseFullname.toLowerCase().includes(q) ||
           a.name.toLowerCase().includes(q);
-        if (!hit) return false;
+        if (!hit) continue;
       }
-      if (filterSessionsByOcc && a.groupName) {
-        const courseKey = courseIdByMoodleId.get(a.courseId) || `scourse_${a.courseId}`;
-        const targetOcc = courseOccMap[courseKey];
-        if (targetOcc && !doesOccMatchTarget(a.groupName, targetOcc)) {
-          return false;
+      const aType = getEffectiveActivityType(a);
+      if (aType === 'lecture') {
+        lec.push(a);
+      } else {
+        if (filterSessionsByOcc && a.groupName) {
+          const courseKey = courseIdByMoodleId.get(a.courseId) || `scourse_${a.courseId}`;
+          const targetOcc = courseOccMap[courseKey];
+          if (targetOcc && !doesOccMatchTarget(a.groupName, targetOcc)) {
+            continue;
+          }
         }
+        tut.push(a);
       }
-      return true;
-    });
+    }
+
+    return { lectureActivities: lec, tutorialActivities: tut };
   }, [
     attendanceData?.activities,
     courseIdByMoodleId,
     courseOccMap,
     filterSessionsByOcc,
+    getEffectiveActivityType,
     searchQuery,
     selectedCourseObj,
   ]);
 
-  const occStatsByCourse = useMemo(() => {
+  const tutorialOccStatsByCourse = useMemo(() => {
     const map: Record<string, Record<string, PersonalCourseAttendance>> = {};
     for (const entry of attendanceEntries) {
+      if (resolveEntrySessionType(entry) !== 'tutorial') continue;
       const occName = entry.occ?.trim();
       if (!occName) continue;
       if (!map[entry.courseId]) map[entry.courseId] = {};
@@ -2958,27 +3442,37 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     return map;
   }, [attendanceEntries]);
 
-  const filteredAttendanceEntries = useMemo(() => {
+  const { lectureEntries, tutorialEntries } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return attendanceEntries.filter((entry) => {
+    const lec: AttendanceEntryRecord[] = [];
+    const tut: AttendanceEntryRecord[] = [];
+
+    for (const entry of attendanceEntries) {
       if (selectedCourseFilter !== 'all' && entry.courseId !== selectedCourseFilter) {
-        return false;
-      }
-      if (filterSessionsByOcc) {
-        const targetOcc = courseOccMap[entry.courseId];
-        if (targetOcc && entry.occ && !doesOccMatchTarget(entry.occ, targetOcc)) {
-          return false;
-        }
+        continue;
       }
       if (q) {
-        return (
+        const hit =
           entry.courseShortname.toLowerCase().includes(q) ||
           entry.note.toLowerCase().includes(q) ||
-          String(entry.occ || '').toLowerCase().includes(q)
-        );
+          String(entry.occ || '').toLowerCase().includes(q);
+        if (!hit) continue;
       }
-      return true;
-    });
+      const eType = resolveEntrySessionType(entry);
+      if (eType === 'lecture') {
+        lec.push(entry);
+      } else {
+        if (filterSessionsByOcc) {
+          const targetOcc = courseOccMap[entry.courseId];
+          if (targetOcc && entry.occ && !doesOccMatchTarget(entry.occ, targetOcc)) {
+            continue;
+          }
+        }
+        tut.push(entry);
+      }
+    }
+
+    return { lectureEntries: lec, tutorialEntries: tut };
   }, [
     attendanceEntries,
     courseOccMap,
@@ -3042,20 +3536,40 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     };
   }, [filteredGrades]);
 
-  const overallAttendanceStats = useMemo(() => {
-    let attended = 0;
-    let total = 0;
-    for (const c of filteredCourses) {
-      const log = personalAttendance[c.id];
-      if (!log) continue;
-      attended += log.present + log.late + log.excused;
-      total += log.present + log.late + log.excused + log.absent;
-    }
-    return {
-      total,
-      rate: total > 0 ? Math.round((attended / total) * 100) : 100,
-    };
-  }, [filteredCourses, personalAttendance]);
+  const lectureStats = useMemo(
+    () => computeAttendanceStats(filteredCourses, personalLectureAttendance),
+    [filteredCourses, personalLectureAttendance]
+  );
+
+  const tutorialStats = useMemo(
+    () => computeAttendanceStats(filteredCourses, personalTutorialAttendance),
+    [filteredCourses, personalTutorialAttendance]
+  );
+
+  const overallAttendanceStats = useMemo(
+    () =>
+      computeAttendanceStats(
+        filteredCourses,
+        mergePersonalAttendanceMaps(personalLectureAttendance, personalTutorialAttendance)
+      ),
+    [filteredCourses, personalLectureAttendance, personalTutorialAttendance]
+  );
+
+  const openLectureSessionsCount = useMemo(
+    () =>
+      lectureSessions.filter(
+        (s) => s.canTakeAttendance && !webSessionOverrides[String(s.sessionId)]?.statusLabel && !s.statusLabel
+      ).length,
+    [lectureSessions, webSessionOverrides]
+  );
+
+  const openTutorialSessionsCount = useMemo(
+    () =>
+      tutorialSessions.filter(
+        (s) => s.canTakeAttendance && !webSessionOverrides[String(s.sessionId)]?.statusLabel && !s.statusLabel
+      ).length,
+    [tutorialSessions, webSessionOverrides]
+  );
 
   const pendingAssignmentsCount = useMemo(
     () =>
@@ -3115,6 +3629,1275 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     } catch (err: any) {
       showToast(t.submitFailToast, err?.message || t.loadModulesErr, 'error');
     }
+  };
+
+  const renderAttendanceSpaceSection = (spaceType: AttendanceSessionType) => {
+    const isLecture = spaceType === 'lecture';
+    const spaceSessions = isLecture ? lectureSessions : tutorialSessions;
+    const spaceActivities = isLecture ? lectureActivities : tutorialActivities;
+    const spacePersonalMap = isLecture ? personalLectureAttendance : personalTutorialAttendance;
+    const spaceEntries = isLecture ? lectureEntries : tutorialEntries;
+    const spaceStats = isLecture ? lectureStats : tutorialStats;
+    const openSpaceCount = isLecture ? openLectureSessionsCount : openTutorialSessionsCount;
+
+    const spaceTitle = isLecture
+      ? language === 'en'
+        ? 'Lecture Attendance Space'
+        : 'Ruang Absen Lecture / Kuliah'
+      : language === 'en'
+        ? 'Tutorial Attendance Space (Occ)'
+        : 'Ruang Absen Tutorial (Occ)';
+
+    const spaceSub = isLecture
+      ? language === 'en'
+        ? 'Separate check-in, weekly count, and history for lectures without Tutorial Occ restrictions.'
+        : 'Ruang presensi khusus kuliah / lecture — tidak terfilter oleh grup Tutorial Occ.'
+      : language === 'en'
+        ? 'Filtered by your Tutorial Occ per course with per-Occ tracking and separate tutorial counters.'
+        : 'Ruang presensi khusus tutorial — mengikuti grup Tutorial Occ per mata kuliah.';
+
+    const badgeAccent = isLecture
+      ? 'bg-[var(--blue-light)] text-[var(--blue)]'
+      : 'bg-[var(--green-light)] text-[var(--green-dark)]';
+
+    const iconBoxAccent = isLecture
+      ? 'bg-[var(--blue-light)] text-[var(--blue)]'
+      : 'bg-[var(--green-light)] text-[var(--green-dark)]';
+
+    const oppositeLabel = isLecture
+      ? language === 'en'
+        ? 'Move to Tutorial'
+        : 'Pindah ke Tutorial'
+      : language === 'en'
+        ? 'Move to Lecture'
+        : 'Pindah ke Lecture';
+
+    return (
+      <div
+        key={spaceType}
+        className="rounded-[24px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-4 shadow-[0_1px_4px_rgba(31,42,36,0.03)]"
+      >
+        {/* Dedicated Space Header */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3.5 border-b border-[var(--line)]">
+          <div className="flex items-start gap-3 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-[12px] flex items-center justify-center shrink-0 ${iconBoxAccent}`}
+            >
+              {isLecture ? (
+                <GraduationCap className="w-5 h-5" />
+              ) : (
+                <UserCheck className="w-5 h-5" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h4 className="font-display text-[17px] font-semibold text-[var(--ink)]">
+                  {spaceTitle}
+                </h4>
+                {openSpaceCount > 0 && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[var(--pink-light)] text-[var(--pink)]">
+                    {openSpaceCount}{' '}
+                    {language === 'en' ? 'open in Moodle' : 'sesi buka'}
+                  </span>
+                )}
+              </div>
+              <p className="text-[13px] text-[var(--muted)] mt-0.5">{spaceSub}</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-bold tabular-nums ${badgeAccent}`}
+            >
+              <span>{spaceStats.rate}%</span>
+              <span className="font-medium opacity-80">
+                ({spaceStats.present + spaceStats.late + spaceStats.excused}/{spaceStats.total})
+              </span>
+            </span>
+            <button
+              type="button"
+              disabled={Boolean(runningAutoAttend)}
+              onClick={() => handleRunAutoAttendance({ sessionType: spaceType })}
+              className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-[12px] text-white text-[12px] font-bold disabled:opacity-60 whitespace-nowrap cursor-pointer transition-colors ${
+                isLecture
+                  ? 'bg-[var(--blue)] hover:opacity-90'
+                  : 'bg-[var(--green)] hover:bg-[var(--green-dark)]'
+              }`}
+            >
+              {runningAutoAttend === spaceType ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>{t.autoAttendRunning}</span>
+                </>
+              ) : (
+                <>
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>
+                    {isLecture
+                      ? language === 'en'
+                        ? 'Auto Check-In Lecture'
+                        : 'Auto-Absen Lecture'
+                      : language === 'en'
+                        ? 'Auto Check-In Tutorial'
+                        : 'Auto-Absen Tutorial'}
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Tutorial Occ per Course Selector (Tutorial Space Only) */}
+        {!isLecture && visibleCourses.length > 0 && (
+          <div className="rounded-[18px] border border-[var(--line)] bg-[var(--soft)]/45 p-3.5 sm:p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <h5 className="font-display text-[15px] font-semibold text-[var(--ink)]">
+                  {language === 'en'
+                    ? 'My Tutorial Occ / Group per Course'
+                    : 'Tutorial Occ / Grup Saya per Mata Kuliah'}
+                </h5>
+                <p className="text-[12px] text-[var(--muted)] mt-0.5">
+                  {language === 'en'
+                    ? 'Set your Tutorial Occ (e.g. Occ 1, Occ 2) so Tutorial sessions, auto check-in, and tutorial logs follow your group.'
+                    : 'Atur Tutorial Occ kamu (mis. Occ 1, Occ 2) agar sesi Tutorial, auto-absen, dan log tutorial mengikuti grupmu.'}
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-[13px] font-semibold text-[var(--ink)] cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={filterSessionsByOcc}
+                  onChange={(e) => handleToggleFilterByOcc(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--green)] rounded cursor-pointer"
+                />
+                <span>
+                  {language === 'en'
+                    ? 'Filter by my Tutorial Occ'
+                    : 'Filter sesuai Tutorial Occ saya'}
+                </span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {filteredCourses.map((course) => {
+                const currentOcc = courseOccMap[course.id] || '';
+                const detectedGroups = (attendanceData?.userGroups || []).filter(
+                  (g) => g.courseId === course.moodleCourseId
+                );
+                const occSuggestions = Array.from(
+                  new Set([
+                    ...(occOptionsByCourse.get(course.moodleCourseId) || []),
+                    ...COMMON_TUTORIAL_OCC_PRESETS,
+                  ])
+                );
+                const listId = `occ-datalist-${course.id}`;
+                return (
+                  <div
+                    key={course.id}
+                    className="rounded-[14px] border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[12px] font-semibold text-[var(--blue)]">
+                          {course.shortname}
+                        </span>
+                        <p className="text-[13px] font-semibold text-[var(--ink)] truncate">
+                          {course.fullname}
+                        </p>
+                      </div>
+                      {detectedGroups.length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)] shrink-0">
+                          {language === 'en' ? 'Moodle:' : 'LMS:'}{' '}
+                          {detectedGroups.map((g) => g.name).join(', ')}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        list={listId}
+                        value={currentOcc}
+                        onChange={(e) => handleUpdateCourseOcc(course.id, e.target.value)}
+                        placeholder={
+                          language === 'en'
+                            ? 'All Occ / Type e.g. Occ 2...'
+                            : 'Semua Occ / Ketik mis. Occ 2...'
+                        }
+                        className="flex-1 min-w-0 min-h-[38px] px-3 py-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
+                      />
+                      <datalist id={listId}>
+                        {occSuggestions.map((opt) => (
+                          <option key={opt} value={opt} />
+                        ))}
+                      </datalist>
+                      {currentOcc && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateCourseOcc(course.id, '')}
+                          className="min-h-[38px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[12px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer shrink-0"
+                        >
+                          {language === 'en' ? 'All' : 'Semua'}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {(detectedGroups.length > 0
+                        ? detectedGroups.map((g) => g.name)
+                        : COMMON_TUTORIAL_OCC_PRESETS.slice(0, 4)
+                      ).map((preset) => {
+                        const active =
+                          normalizeOccTokenClient(currentOcc) === normalizeOccTokenClient(preset);
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => handleUpdateCourseOcc(course.id, active ? '' : preset)}
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[var(--green)] border-[var(--green)] text-white'
+                                : 'bg-[var(--soft)] border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Moodle Sessions & Activities for this Space */}
+        {attendanceData &&
+        (spaceSessions.length > 0 ||
+          spaceActivities.length > 0 ||
+          (!isLecture && hiddenOtherOccSessionsCount > 0)) ? (
+          <div className="space-y-3">
+            {!attendanceData.wsSupported && (
+              <div className="rounded-[14px] border border-[var(--yellow)]/35 bg-[var(--yellow-light)] p-3 text-[13px] text-[var(--yellow)]">
+                {t.attendanceFallbackHint}
+              </div>
+            )}
+
+            {!isLecture && hiddenOtherOccSessionsCount > 0 && (
+              <div className="rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
+                <span>
+                  {language === 'en'
+                    ? `Showing Tutorial sessions matching your Occ (${hiddenOtherOccSessionsCount} session(s) from other Occs hidden).`
+                    : `Menampilkan sesi Tutorial sesuai Occ kamu (${hiddenOtherOccSessionsCount} sesi dari Occ lain disembunyikan).`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleToggleFilterByOcc(false)}
+                  className="font-semibold text-[var(--green-dark)] hover:underline cursor-pointer"
+                >
+                  {language === 'en' ? 'Show all Occs' : 'Tampilkan Semua Occ'}
+                </button>
+              </div>
+            )}
+
+            {spaceSessions.map((session) => {
+              const override = webSessionOverrides[String(session.sessionId)];
+              const effectiveLabel = override?.statusLabel || session.statusLabel;
+              const effectiveSource = override?.source || (session.statusLabel ? 'moodle' : null);
+              const hasMoodleStatuses = session.statuses.length > 0;
+              const selectedId =
+                selectedSessionStatus[session.sessionId] ??
+                session.statusId ??
+                session.statuses[0]?.id ??
+                0;
+              const selectedWebKey: AttendanceStatusKey =
+                sessionFallbackKey[session.sessionId] ??
+                override?.statusKey ??
+                (session.statusLabel
+                  ? mapAcronymOrLabelToStatusKey(session.statusAcronym, session.statusLabel)
+                  : 'present');
+              const isEditing = editingSessionId === session.sessionId;
+              const showForm = (session.canTakeAttendance && !effectiveLabel) || isEditing;
+              const errInfo = sessionErrors[session.sessionId];
+              const sessionCourseKey =
+                courseIdByMoodleId.get(session.courseId) || `scourse_${session.courseId}`;
+              const configuredOcc = courseOccMap[sessionCourseKey];
+              const occBadgeLabel =
+                session.groupName ||
+                (!isLecture && (session.groupId === null || session.groupId === 0)
+                  ? language === 'en'
+                    ? 'All / General'
+                    : 'Umum / Semua'
+                  : null);
+
+              return (
+                <article
+                  key={session.sessionId}
+                  className="rounded-[18px] border border-[var(--line)] bg-[var(--soft)]/35 p-4 space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--blue-light)] text-[var(--blue)]">
+                          {session.courseShortname}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${badgeAccent}`}>
+                          {isLecture ? 'Lecture' : 'Tutorial'}
+                        </span>
+                        {occBadgeLabel && (
+                          <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--surface)] border border-[var(--line)] text-[var(--ink)]">
+                            {occBadgeLabel}
+                          </span>
+                        )}
+                        {!isLecture &&
+                          configuredOcc &&
+                          session.groupName &&
+                          doesOccMatchTarget(session.groupName, configuredOcc) && (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
+                              {language === 'en' ? 'Your Tutorial Occ' : 'Tutorial Occ Kamu'}
+                            </span>
+                          )}
+                        {effectiveLabel ? (
+                          <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
+                            {t.attendanceRecordedBadge}
+                            {effectiveSource === 'web' ? ' (Web)' : ' (Moodle)'}: {effectiveLabel}
+                          </span>
+                        ) : session.canTakeAttendance ? (
+                          <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--pink-light)] text-[var(--pink)]">
+                            {t.attendanceOpenBadge}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="text-[15px] font-bold text-[var(--ink)]">
+                        {session.description || session.courseFullname}
+                      </p>
+                      <p className="text-[13px] tabular-nums text-[var(--muted)]">
+                        {formatDueDate(session.sessionDate, t)} · {session.durationMinutes}m
+                        {session.activityName && session.activityName !== session.description
+                          ? ` · ${session.activityName}`
+                          : ''}
+                      </p>
+                      {override?.note && (
+                        <p className="text-[12px] text-[var(--muted)]">
+                          {language === 'en' ? 'Note:' : 'Catatan:'} {override.note}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSwitchMoodleItemType(
+                            `sess_${session.sessionId}`,
+                            isLecture ? 'tutorial' : 'lecture'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[12px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        <SlidersHorizontal className="w-3 h-3" />
+                        <span>{oppositeLabel}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isEditing) {
+                            setEditingSessionId(null);
+                          } else {
+                            setEditingSessionId(session.sessionId);
+                            if (override?.note && !sessionNotes[session.sessionId]) {
+                              setSessionNotes((prev) => ({
+                                ...prev,
+                                [session.sessionId]: override.note || '',
+                              }));
+                            }
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] hover:border-[var(--green)] whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-[var(--green)]" />
+                        <span>
+                          {isEditing
+                            ? language === 'en'
+                              ? 'Close'
+                              : 'Tutup'
+                            : effectiveLabel
+                              ? language === 'en'
+                                ? 'Edit'
+                                : 'Edit Presensi'
+                              : language === 'en'
+                                ? 'Fill in Web'
+                                : 'Isi di Web'}
+                        </span>
+                      </button>
+
+                      <a
+                        href={session.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] whitespace-nowrap"
+                      >
+                        <span>{t.openAttendancePage}</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                  </div>
+
+                  {showForm && (
+                    <div className="space-y-2.5 pt-3 border-t border-[var(--line)]">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                        {hasMoodleStatuses ? (
+                          <select
+                            value={selectedId}
+                            onChange={(e) => {
+                              const nextId = Number(e.target.value);
+                              const opt = session.statuses.find((s) => s.id === nextId);
+                              setSelectedSessionStatus((prev) => ({
+                                ...prev,
+                                [session.sessionId]: nextId,
+                              }));
+                              if (opt) {
+                                setSessionFallbackKey((prev) => ({
+                                  ...prev,
+                                  [session.sessionId]: mapAcronymOrLabelToStatusKey(
+                                    opt.acronym,
+                                    opt.description
+                                  ),
+                                }));
+                              }
+                            }}
+                            className="min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                          >
+                            {session.statuses.map((st) => (
+                              <option key={st.id} value={st.id}>
+                                {st.description} ({st.acronym})
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <select
+                            value={selectedWebKey}
+                            onChange={(e) =>
+                              setSessionFallbackKey((prev) => ({
+                                ...prev,
+                                [session.sessionId]: e.target.value as AttendanceStatusKey,
+                              }))
+                            }
+                            className="min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                          >
+                            <option value="present">{t.presentShort}</option>
+                            <option value="late">{t.lateShort}</option>
+                            <option value="excused">{t.excusedShort}</option>
+                            <option value="absent">{t.absentShort}</option>
+                          </select>
+                        )}
+
+                        {hasMoodleStatuses && (
+                          <div className="relative flex-1 min-w-0">
+                            <KeyRound className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              value={sessionPassword[session.sessionId] || ''}
+                              onChange={(e) =>
+                                setSessionPassword((prev) => ({
+                                  ...prev,
+                                  [session.sessionId]: e.target.value,
+                                }))
+                              }
+                              placeholder={t.attendancePasswordPlaceholder}
+                              className="w-full min-h-[42px] pl-9 pr-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
+                            />
+                          </div>
+                        )}
+
+                        <input
+                          type="text"
+                          value={sessionNotes[session.sessionId] || ''}
+                          onChange={(e) =>
+                            setSessionNotes((prev) => ({
+                              ...prev,
+                              [session.sessionId]: e.target.value,
+                            }))
+                          }
+                          placeholder={
+                            language === 'en'
+                              ? 'Session note (optional)...'
+                              : 'Catatan sesi (opsional)...'
+                          }
+                          className="flex-1 min-w-0 min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {hasMoodleStatuses && (
+                          <button
+                            type="button"
+                            disabled={submittingSessionId === session.sessionId}
+                            onClick={() => handleSubmitMoodleAttendance(session)}
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-60 text-white text-[13px] font-bold whitespace-nowrap cursor-pointer transition-colors"
+                          >
+                            {submittingSessionId === session.sessionId ? (
+                              <span>{t.markingAttendanceBtn}</span>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>
+                                  {effectiveLabel
+                                    ? language === 'en'
+                                      ? 'Update in Moodle'
+                                      : 'Perbarui di Moodle'
+                                    : t.markAttendanceBtn}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={submittingSessionId === session.sessionId}
+                          onClick={() => handleSaveSessionWebOnly(session)}
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          <Check className="w-4 h-4 text-[var(--green)]" />
+                          <span>
+                            {language === 'en' ? 'Save in Web' : 'Simpan di Web'}
+                          </span>
+                        </button>
+
+                        {isEditing && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingSessionId(null)}
+                            className="min-h-[40px] px-3 py-2 rounded-[12px] text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                          >
+                            {language === 'en' ? 'Cancel' : 'Batal'}
+                          </button>
+                        )}
+                      </div>
+
+                      {errInfo && (
+                        <div className="rounded-[12px] border border-rose-500/35 bg-rose-500/10 p-3 text-[13px] text-rose-700 dark:text-rose-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <p className="min-w-0">{errInfo.message}</p>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveSessionWebOnly(session)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] text-[12px] font-bold text-[var(--ink)] hover:border-[var(--green)] whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5 text-[var(--green)]" />
+                            <span>
+                              {language === 'en'
+                                ? 'Save in Web Instead'
+                                : 'Simpan di Web Saja'}
+                            </span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+
+            {spaceActivities.length > 0 && spaceSessions.length === 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {spaceActivities.map((act) => {
+                  const isFillingActivity = editingActivityId === act.instanceId;
+                  const actCourseKey =
+                    courseIdByMoodleId.get(act.courseId) || `scourse_${act.courseId}`;
+                  const defaultActOcc = !isLecture
+                    ? act.groupName || courseOccMap[actCourseKey] || ''
+                    : act.groupName || '';
+                  return (
+                    <div
+                      key={`${act.courseId}-${act.instanceId}`}
+                      className="rounded-[18px] border border-[var(--line)] bg-[var(--soft)]/35 p-4 space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[12px] font-semibold text-[var(--blue)]">
+                              {act.courseShortname}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeAccent}`}>
+                              {isLecture ? 'Lecture' : 'Tutorial'}
+                            </span>
+                            {defaultActOcc && (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
+                                {defaultActOcc}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[14px] font-bold text-[var(--ink)] truncate mt-0.5">
+                            {act.name}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSwitchMoodleItemType(
+                              `act_${act.instanceId}`,
+                              isLecture ? 'tutorial' : 'lecture'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <SlidersHorizontal className="w-3 h-3" />
+                          <span>{oppositeLabel}</span>
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isFillingActivity) {
+                              setEditingActivityId(null);
+                            } else {
+                              setEditingActivityId(act.instanceId);
+                              setActivityDraftStatus('present');
+                              setActivityDraftOcc(defaultActOcc);
+                              setActivityDraftDate(toLocalDateTimeInput());
+                              setActivityDraftNote('');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>
+                            {isFillingActivity
+                              ? language === 'en'
+                                ? 'Close'
+                                : 'Tutup'
+                              : language === 'en'
+                                ? 'Fill / Edit in Web'
+                                : 'Isi / Edit di Web'}
+                          </span>
+                        </button>
+                        <a
+                          href={act.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[var(--ink)] text-[13px] font-semibold whitespace-nowrap transition-colors"
+                        >
+                          <span>{t.openAttendancePage}</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
+
+                      {isFillingActivity && (
+                        <div className="pt-3 border-t border-[var(--line)] space-y-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <select
+                              value={activityDraftStatus}
+                              onChange={(e) =>
+                                setActivityDraftStatus(e.target.value as AttendanceStatusKey)
+                              }
+                              className="min-h-[40px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)]"
+                            >
+                              <option value="present">{t.presentShort}</option>
+                              <option value="late">{t.lateShort}</option>
+                              <option value="excused">{t.excusedShort}</option>
+                              <option value="absent">{t.absentShort}</option>
+                            </select>
+                            <input
+                              type="text"
+                              value={activityDraftOcc}
+                              onChange={(e) => setActivityDraftOcc(e.target.value)}
+                              placeholder={
+                                isLecture
+                                  ? language === 'en'
+                                    ? 'Class/Tag (optional)'
+                                    : 'Grup/Tag (opsional)'
+                                  : language === 'en'
+                                    ? 'Tutorial Occ (e.g. Occ 2)'
+                                    : 'Tutorial Occ (mis. Occ 2)'
+                              }
+                              className="min-h-[40px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)]"
+                            />
+                            <input
+                              type="datetime-local"
+                              value={activityDraftDate}
+                              onChange={(e) => setActivityDraftDate(e.target.value)}
+                              className="min-h-[40px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] text-[var(--ink)]"
+                            />
+                          </div>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={activityDraftNote}
+                              onChange={(e) => setActivityDraftNote(e.target.value)}
+                              placeholder={
+                                language === 'en'
+                                  ? 'Meeting note (e.g. Week 8)...'
+                                  : 'Catatan pertemuan (mis. Pertemuan 8)...'
+                              }
+                              className="flex-1 min-h-[40px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] text-[var(--ink)]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveActivityWebAttendance(act)}
+                              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap cursor-pointer"
+                            >
+                              <Check className="w-4 h-4" />
+                              <span>
+                                {language === 'en' ? 'Save Attendance' : 'Simpan Presensi'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          !loadingAttendance && (
+            <div className="rounded-[14px] border border-dashed border-[var(--line)] bg-[var(--soft)]/35 p-3.5 text-[13px] text-[var(--muted)]">
+              {isLecture
+                ? language === 'en'
+                  ? 'No active Moodle Lecture sessions detected. You can record Lecture attendance below or move a Moodle activity here if needed.'
+                  : 'Belum ada sesi Moodle Lecture yang terdeteksi. Kamu tetap bisa catat absen Lecture di bawah atau pindahkan sesi Moodle ke sini.'
+                : language === 'en'
+                  ? 'No active Moodle Tutorial sessions detected for your Occ. You can record Tutorial attendance below or move a Moodle activity here if needed.'
+                  : 'Belum ada sesi Moodle Tutorial yang terdeteksi untuk Occ kamu. Kamu tetap bisa catat absen Tutorial di bawah atau pindahkan sesi Moodle ke sini.'}
+            </div>
+          )
+        )}
+
+        {/* Quick Manual Entry Form for this Space */}
+        {visibleCourses.length > 0 && (
+          <form
+            onSubmit={(e) => handleManualTypedAttendanceLog(e, spaceType)}
+            className="pt-3.5 border-t border-[var(--line)] space-y-2.5"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+              <div className="sm:col-span-4 min-w-0">
+                <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
+                  {isLecture
+                    ? language === 'en'
+                      ? 'Quick Lecture Log · Course'
+                      : 'Catat Absen Lecture · Mata Kuliah'
+                    : language === 'en'
+                      ? 'Quick Tutorial Log · Course'
+                      : 'Catat Absen Tutorial · Mata Kuliah'}
+                </label>
+                <select
+                  value={
+                    isLecture
+                      ? lectureManualDraft.courseId || visibleCourses[0]?.id || ''
+                      : manualLogCourseId || visibleCourses[0]?.id || ''
+                  }
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    if (isLecture) {
+                      setLectureManualDraft((prev) => ({ ...prev, courseId: nextId }));
+                    } else {
+                      setManualLogCourseId(nextId);
+                      setManualLogOcc(courseOccMap[nextId] || '');
+                    }
+                  }}
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                >
+                  {visibleCourses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.shortname} — {c.fullname}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-3 min-w-0">
+                <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
+                  {isLecture
+                    ? language === 'en'
+                      ? 'Session / Group (opt.)'
+                      : 'Sesi / Kelompok (ops.)'
+                    : 'Tutorial Occ'}
+                </label>
+                <input
+                  type="text"
+                  value={
+                    isLecture
+                      ? lectureManualDraft.occ
+                      : manualLogOcc ||
+                        courseOccMap[manualLogCourseId || visibleCourses[0]?.id || ''] ||
+                        ''
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (isLecture) {
+                      setLectureManualDraft((prev) => ({ ...prev, occ: val }));
+                    } else {
+                      setManualLogOcc(val);
+                    }
+                  }}
+                  placeholder={
+                    isLecture
+                      ? language === 'en'
+                        ? 'e.g. Week 7 / Hall A'
+                        : 'mis. Pertemuan 7'
+                      : language === 'en'
+                        ? 'e.g. Occ 2'
+                        : 'mis. Occ 2'
+                  }
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
+                  {t.manualEntryStatusLabel}
+                </label>
+                <select
+                  value={isLecture ? lectureManualDraft.status : manualLogStatus}
+                  onChange={(e) => {
+                    const nextStatus = e.target.value as AttendanceStatusKey;
+                    if (isLecture) {
+                      setLectureManualDraft((prev) => ({ ...prev, status: nextStatus }));
+                    } else {
+                      setManualLogStatus(nextStatus);
+                    }
+                  }}
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                >
+                  <option value="present">{t.presentShort}</option>
+                  <option value="late">{t.lateShort}</option>
+                  <option value="excused">{t.excusedShort}</option>
+                  <option value="absent">{t.absentShort}</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-3">
+                <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
+                  {language === 'en' ? 'Date & Time' : 'Tanggal & Jam'}
+                </label>
+                <input
+                  type="datetime-local"
+                  value={isLecture ? lectureManualDraft.date : manualLogDate}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (isLecture) {
+                      setLectureManualDraft((prev) => ({ ...prev, date: val }));
+                    } else {
+                      setManualLogDate(val);
+                    }
+                  }}
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                type="text"
+                value={isLecture ? lectureManualDraft.note : manualLogNote}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (isLecture) {
+                    setLectureManualDraft((prev) => ({ ...prev, note: val }));
+                  } else {
+                    setManualLogNote(val);
+                  }
+                }}
+                placeholder={
+                  isLecture
+                    ? language === 'en'
+                      ? 'Lecture note (e.g. Week 8 Slide Topic)...'
+                      : 'Catatan kuliah (mis. Pertemuan 8, QR)...'
+                    : language === 'en'
+                      ? 'Tutorial note (e.g. Lab Exercise 4)...'
+                      : 'Catatan tutorial (mis. Latihan 4, Praktikum)...'
+                }
+                className="flex-1 min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
+              />
+              <button
+                type="submit"
+                className={`inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 rounded-[14px] text-white text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  isLecture
+                    ? 'bg-[var(--blue)] hover:opacity-90'
+                    : 'bg-[var(--green)] hover:bg-[var(--green-dark)]'
+                }`}
+              >
+                <Plus className="w-4 h-4" />
+                <span>
+                  {isLecture
+                    ? language === 'en'
+                      ? 'Save Lecture'
+                      : 'Simpan Lecture'
+                    : language === 'en'
+                      ? 'Save Tutorial'
+                      : 'Simpan Tutorial'}
+                </span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Per-Course Counters for this Space */}
+        <div className="divide-y divide-[var(--line)] pt-2 border-t border-[var(--line)]">
+          {filteredCourses.map((course) => {
+            const log = spacePersonalMap[course.id] || emptyCourseAttendance();
+            const totalSessions = log.present + log.late + log.excused + log.absent;
+            const attendPct =
+              totalSessions > 0
+                ? Math.round(((log.present + log.late + log.excused) / totalSessions) * 100)
+                : 100;
+            const editCourseKey = `${spaceType}::${course.id}`;
+            const isEditingCourse = editingCourseId === editCourseKey;
+            const activeOcc = !isLecture ? courseOccMap[course.id]?.trim() : undefined;
+            const courseOccBreakdown = !isLecture ? tutorialOccStatsByCourse[course.id] || {} : {};
+            const occEntries = Object.entries(courseOccBreakdown);
+
+            return (
+              <div key={editCourseKey} className="py-3.5 first:pt-1 last:pb-1 space-y-2.5">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-semibold text-[var(--blue)]">
+                        {course.shortname}
+                      </span>
+                      <span
+                        className={`text-[13px] font-bold tabular-nums ${
+                          isLecture ? 'text-[var(--blue)]' : 'text-[var(--green-dark)]'
+                        }`}
+                      >
+                        {attendPct}%
+                      </span>
+                      {activeOcc && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
+                          {activeOcc}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
+                      {course.fullname}
+                    </p>
+                    {occEntries.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {occEntries.map(([occName, counts]) => {
+                          const occTotal =
+                            counts.present + counts.late + counts.excused + counts.absent;
+                          const occPct =
+                            occTotal > 0
+                              ? Math.round(
+                                  ((counts.present + counts.late + counts.excused) / occTotal) * 100
+                                )
+                              : 100;
+                          return (
+                            <span
+                              key={occName}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[8px] border border-[var(--line)] bg-[var(--soft)] text-[11px] font-semibold text-[var(--muted)] tabular-nums"
+                            >
+                              <span className="text-[var(--ink)]">{occName}:</span>
+                              <span>
+                                {counts.present}H · {counts.late}T · {counts.excused}I ·{' '}
+                                {counts.absent}A ({occPct}%)
+                              </span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleQuickLogTypedWithOcc(spaceType, course)}
+                      className={`inline-flex items-center gap-1 rounded-[10px] px-3 py-1.5 text-[13px] font-semibold hover:opacity-90 whitespace-nowrap cursor-pointer ${badgeAccent}`}
+                    >
+                      {activeOcc ? `${t.quickLogPresentBtn} (${activeOcc})` : t.quickLogPresentBtn}
+                    </button>
+                    {(
+                      [
+                        ['present', t.presentShort, 'text-[var(--green-dark)]'],
+                        ['late', t.lateShort, 'text-[var(--yellow)]'],
+                        ['excused', t.excusedShort, 'text-[var(--blue)]'],
+                        ['absent', t.absentShort, 'text-rose-600 dark:text-rose-300'],
+                      ] as const
+                    ).map(([field, label, colorCls]) => (
+                      <div
+                        key={field}
+                        className="inline-flex items-center gap-1 rounded-[10px] bg-[var(--soft)] px-2.5 py-1 text-[13px]"
+                      >
+                        <span className={`font-semibold ${colorCls}`}>{label}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleAdjustTypedAttendance(spaceType, course.id, field, -1)
+                          }
+                          className="w-6 h-6 rounded hover:bg-black/10 dark:hover:bg-white/10 font-bold cursor-pointer"
+                        >
+                          -
+                        </button>
+                        <span className="font-bold tabular-nums min-w-[16px] text-center text-[var(--ink)]">
+                          {log[field]}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleAdjustTypedAttendance(spaceType, course.id, field, 1)
+                          }
+                          className="w-6 h-6 rounded hover:bg-black/10 dark:hover:bg-white/10 font-bold cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isEditingCourse) {
+                          setEditingCourseId(null);
+                        } else {
+                          setEditingCourseId(editCourseKey);
+                          setCourseEditCounts({ ...log });
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-semibold text-[var(--ink)] hover:border-[var(--green)] cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3 text-[var(--green)]" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAdjustTypedAttendance(spaceType, course.id, 'reset')}
+                      className="text-[12px] font-semibold text-[var(--muted)] hover:underline px-1.5 cursor-pointer"
+                    >
+                      {t.resetCounter}
+                    </button>
+                  </div>
+                </div>
+
+                {isEditingCourse && (
+                  <div className="rounded-[14px] border border-[var(--line)] bg-[var(--soft)] p-3 flex flex-wrap items-end gap-2.5">
+                    {(
+                      [
+                        ['present', t.presentShort],
+                        ['late', t.lateShort],
+                        ['excused', t.excusedShort],
+                        ['absent', t.absentShort],
+                      ] as const
+                    ).map(([field, label]) => (
+                      <label
+                        key={field}
+                        className="flex flex-col gap-1 text-[12px] font-semibold text-[var(--muted)]"
+                      >
+                        <span>{label}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={courseEditCounts[field]}
+                          onChange={(e) =>
+                            setCourseEditCounts((prev) => ({
+                              ...prev,
+                              [field]: Math.max(0, Number(e.target.value) || 0),
+                            }))
+                          }
+                          className="w-20 min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-bold tabular-nums text-[var(--ink)]"
+                        />
+                      </label>
+                    ))}
+                    <div className="flex items-center gap-2 ml-auto">
+                      <button
+                        type="button"
+                        onClick={() => setEditingCourseId(null)}
+                        className="min-h-[38px] px-3 py-1.5 rounded-[10px] text-[12px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        {language === 'en' ? 'Cancel' : 'Batal'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveTypedCourseEditCounts(spaceType, course.id)}
+                        className="inline-flex items-center gap-1 min-h-[38px] px-3.5 py-1.5 rounded-[10px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[12px] font-bold cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{language === 'en' ? 'Save' : 'Simpan'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Editable History for this Space */}
+        {spaceEntries.length > 0 && (
+          <div className="pt-3.5 border-t border-[var(--line)] space-y-2.5">
+            <h5 className="text-[14px] font-semibold text-[var(--ink)]">
+              {isLecture
+                ? language === 'en'
+                  ? 'Lecture Attendance History (Editable)'
+                  : 'Riwayat Absen Lecture (Bisa Diedit)'
+                : language === 'en'
+                  ? 'Tutorial Attendance History (Editable)'
+                  : 'Riwayat Absen Tutorial (Bisa Diedit)'}
+            </h5>
+            <div className="divide-y divide-[var(--line)] rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/45 px-3">
+              {spaceEntries.slice(0, 30).map((entry) => {
+                const meta = getWebStatusMeta(entry.status, language === 'en');
+                const isEditingEntry = editingEntryId === entry.id;
+                return (
+                  <div key={entry.id} className="py-2.5 space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                          <span className="font-semibold text-[var(--blue)]">
+                            {entry.courseShortname}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full font-semibold ${badgeAccent}`}>
+                            {isLecture ? 'Lecture' : 'Tutorial'}
+                          </span>
+                          {entry.occ && (
+                            <span className="px-2 py-0.5 rounded-full font-semibold bg-[var(--surface)] border border-[var(--line)] text-[var(--ink)]">
+                              {entry.occ}
+                            </span>
+                          )}
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-semibold border ${meta.badgeCls}`}
+                          >
+                            {meta.label}
+                          </span>
+                          <span className="text-[var(--muted)] tabular-nums">
+                            {entry.date ? new Date(entry.date).toLocaleString(t.locale) : ''}
+                          </span>
+                        </div>
+                        {entry.note && (
+                          <p className="text-[13px] text-[var(--ink)] truncate">{entry.note}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isEditingEntry) {
+                              setEditingEntryId(null);
+                            } else {
+                              setEditingEntryId(entry.id);
+                              setEntryEditDraft({
+                                status: entry.status,
+                                sessionType: resolveEntrySessionType(entry),
+                                occ:
+                                  entry.occ ||
+                                  (resolveEntrySessionType(entry) === 'tutorial'
+                                    ? courseOccMap[entry.courseId] || ''
+                                    : ''),
+                                date: entry.date,
+                                note: entry.note,
+                              });
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] text-[12px] font-semibold text-[var(--ink)] hover:border-[var(--green)] cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3 text-[var(--green)]" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteEntry(entry)}
+                          aria-label={language === 'en' ? 'Delete entry' : 'Hapus catatan'}
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-rose-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isEditingEntry && (
+                      <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-2.5 flex flex-col lg:flex-row lg:items-center gap-2">
+                        <select
+                          value={entryEditDraft.sessionType}
+                          onChange={(e) =>
+                            setEntryEditDraft((prev) => ({
+                              ...prev,
+                              sessionType: e.target.value as AttendanceSessionType,
+                            }))
+                          }
+                          className="min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)]"
+                        >
+                          <option value="lecture">Lecture</option>
+                          <option value="tutorial">Tutorial</option>
+                        </select>
+                        <select
+                          value={entryEditDraft.status}
+                          onChange={(e) =>
+                            setEntryEditDraft((prev) => ({
+                              ...prev,
+                              status: e.target.value as AttendanceStatusKey,
+                            }))
+                          }
+                          className="min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)]"
+                        >
+                          <option value="present">{t.presentShort}</option>
+                          <option value="late">{t.lateShort}</option>
+                          <option value="excused">{t.excusedShort}</option>
+                          <option value="absent">{t.absentShort}</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={entryEditDraft.occ}
+                          onChange={(e) =>
+                            setEntryEditDraft((prev) => ({ ...prev, occ: e.target.value }))
+                          }
+                          placeholder={
+                            entryEditDraft.sessionType === 'tutorial'
+                              ? 'Tutorial Occ...'
+                              : language === 'en'
+                                ? 'Group / Tag...'
+                                : 'Grup / Tag...'
+                          }
+                          className="w-full lg:w-32 min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)]"
+                        />
+                        <input
+                          type="datetime-local"
+                          value={entryEditDraft.date}
+                          onChange={(e) =>
+                            setEntryEditDraft((prev) => ({ ...prev, date: e.target.value }))
+                          }
+                          className="min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)]"
+                        />
+                        <input
+                          type="text"
+                          value={entryEditDraft.note}
+                          onChange={(e) =>
+                            setEntryEditDraft((prev) => ({ ...prev, note: e.target.value }))
+                          }
+                          placeholder={language === 'en' ? 'Note...' : 'Catatan...'}
+                          className="flex-1 min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)]"
+                        />
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEditedEntry(entry)}
+                            className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-[10px] bg-[var(--green)] text-white text-[12px] font-bold cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{language === 'en' ? 'Save' : 'Simpan'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingEntryId(null)}
+                            className="min-h-[38px] px-2.5 py-1 rounded-[10px] text-[12px] font-semibold text-[var(--muted)] cursor-pointer"
+                          >
+                            {language === 'en' ? 'Cancel' : 'Batal'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   if (loadingInitial) {
@@ -4205,156 +5988,148 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
             </section>
           )}
 
-          {/* TAB 2: ATTENDANCE (MOODLE CHECK-IN + SMART AUTO-INPUT + PERSONAL LOG) */}
+          {/* TAB 2: ATTENDANCE (SEPARATE LECTURE & TUTORIAL SPACES + SMART AUTO-INPUT) */}
           {activeTab === 'attendance' && (
             <section className="space-y-5">
-              <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h3 className="font-display text-[17px] font-semibold text-[var(--ink)]">
-                    {t.attendanceTitle}
-                  </h3>
-                  <p className="text-[13px] text-[var(--muted)] mt-0.5">
-                    {t.attendanceSub}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={fetchAttendance}
-                  disabled={loadingAttendance}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-60 text-white text-[13px] font-semibold whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer transition-colors"
-                >
-                  <RefreshCw className={`w-4 h-4 ${loadingAttendance ? 'animate-spin' : ''}`} />
-                  <span>{t.attendanceLoadBtn}</span>
-                </button>
-              </div>
-
-              {/* Tutorial Occ per Course Selector */}
-              {visibleCourses.length > 0 && (
-                <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-3.5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div className="min-w-0">
-                      <h4 className="font-display text-[16px] font-semibold text-[var(--ink)]">
-                        {language === 'en'
-                          ? 'My Tutorial Occ / Group per Course'
-                          : 'Tutorial Occ / Grup Saya per Mata Kuliah'}
-                      </h4>
-                      <p className="text-[13px] text-[var(--muted)] mt-0.5">
-                        {language === 'en'
-                          ? 'Set your Tutorial Occ (e.g. Occ 1, Occ 2) so Moodle sessions, auto check-in, and attendance logs follow your tutorial group.'
-                          : 'Atur Tutorial Occ kamu (mis. Occ 1, Occ 2) agar jadwal sesi, auto-absen, dan catatan presensi mengikuti grup tutorialmu.'}
-                      </p>
-                    </div>
-                    <label className="inline-flex items-center gap-2 text-[13px] font-semibold text-[var(--ink)] cursor-pointer shrink-0">
-                      <input
-                        type="checkbox"
-                        checked={filterSessionsByOcc}
-                        onChange={(e) => handleToggleFilterByOcc(e.target.checked)}
-                        className="w-4 h-4 accent-[var(--green)] rounded cursor-pointer"
-                      />
-                      <span>
-                        {language === 'en'
-                          ? 'Filter by my Tutorial Occ'
-                          : 'Filter sesuai Tutorial Occ saya'}
-                      </span>
-                    </label>
+              {/* Top Header + Space Switcher + Dual Summary Cards */}
+              <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-[17px] font-semibold text-[var(--ink)]">
+                      {t.attendanceTitle}
+                    </h3>
+                    <p className="text-[13px] text-[var(--muted)] mt-0.5">
+                      {language === 'en'
+                        ? 'Lecture and Tutorial (Occ) attendance are managed in two separate spaces so counts, Moodle sessions, and schedules stay organized.'
+                        : 'Absen Lecture dan absen Tutorial (Occ) dipisah agar hitungan kehadiran, sesi Moodle, dan riwayat tidak tercampur.'}
+                    </p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={fetchAttendance}
+                    disabled={loadingAttendance}
+                    className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-60 text-white text-[13px] font-semibold whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer transition-colors"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${loadingAttendance ? 'animate-spin' : ''}`} />
+                    <span>{t.attendanceLoadBtn}</span>
+                  </button>
+                </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                    {filteredCourses.map((course) => {
-                      const currentOcc = courseOccMap[course.id] || '';
-                      const detectedGroups = (attendanceData?.userGroups || []).filter(
-                        (g) => g.courseId === course.moodleCourseId
-                      );
-                      const occSuggestions = Array.from(
-                        new Set([
-                          ...(occOptionsByCourse.get(course.moodleCourseId) || []),
-                          ...COMMON_TUTORIAL_OCC_PRESETS,
-                        ])
-                      );
-                      const listId = `occ-datalist-${course.id}`;
-                      return (
-                        <div
-                          key={course.id}
-                          className="rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/55 p-3 space-y-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <span className="text-[12px] font-semibold text-[var(--blue)]">
-                                {course.shortname}
-                              </span>
-                              <p className="text-[13px] font-semibold text-[var(--ink)] truncate">
-                                {course.fullname}
-                              </p>
-                            </div>
-                            {detectedGroups.length > 0 && (
-                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)] shrink-0">
-                                {language === 'en' ? 'Moodle:' : 'LMS:'}{' '}
-                                {detectedGroups.map((g) => g.name).join(', ')}
-                              </span>
-                            )}
-                          </div>
+                {/* 3-Way View Switcher */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      [
+                        'both',
+                        language === 'en'
+                          ? 'Show Both (Separate)'
+                          : 'Tampilkan Keduanya (Terpisah)',
+                      ],
+                      ['lecture', language === 'en' ? 'Lecture Only' : 'Absen Lecture'],
+                      ['tutorial', language === 'en' ? 'Tutorial (Occ) Only' : 'Absen Tutorial'],
+                    ] as const
+                  ).map(([mode, label]) => {
+                    const active = attendanceSpace === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setAttendanceSpace(mode)}
+                        className={`min-h-[38px] px-3.5 py-1.5 rounded-[12px] text-[13px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-[var(--ink)] border-[var(--ink)] text-[var(--surface)]'
+                            : 'bg-[var(--soft)] border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
 
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="text"
-                              list={listId}
-                              value={currentOcc}
-                              onChange={(e) => handleUpdateCourseOcc(course.id, e.target.value)}
-                              placeholder={
-                                language === 'en'
-                                  ? 'All Occ / Type e.g. Occ 2...'
-                                  : 'Semua Occ / Ketik mis. Occ 2...'
-                              }
-                              className="flex-1 min-w-0 min-h-[38px] px-3 py-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
-                            />
-                            <datalist id={listId}>
-                              {occSuggestions.map((opt) => (
-                                <option key={opt} value={opt} />
-                              ))}
-                            </datalist>
-                            {currentOcc && (
-                              <button
-                                type="button"
-                                onClick={() => handleUpdateCourseOcc(course.id, '')}
-                                className="min-h-[38px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[12px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer shrink-0"
-                              >
-                                {language === 'en' ? 'All' : 'Semua'}
-                              </button>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap gap-1.5">
-                            {(detectedGroups.length > 0
-                              ? detectedGroups.map((g) => g.name)
-                              : COMMON_TUTORIAL_OCC_PRESETS.slice(0, 4)
-                            ).map((preset) => {
-                              const active =
-                                normalizeOccTokenClient(currentOcc) ===
-                                normalizeOccTokenClient(preset);
-                              return (
-                                <button
-                                  key={preset}
-                                  type="button"
-                                  onClick={() =>
-                                    handleUpdateCourseOcc(course.id, active ? '' : preset)
-                                  }
-                                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
-                                    active
-                                      ? 'bg-[var(--green)] border-[var(--green)] text-white'
-                                      : 'bg-[var(--surface)] border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)]'
-                                  }`}
-                                >
-                                  {preset}
-                                </button>
-                              );
-                            })}
-                          </div>
+                {/* Dual Summary Cards */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttendanceSpace((prev) => (prev === 'lecture' ? 'both' : 'lecture'))
+                    }
+                    className={`text-left rounded-[16px] border p-3.5 transition-colors cursor-pointer ${
+                      attendanceSpace === 'lecture'
+                        ? 'border-[var(--blue)] bg-[var(--blue-light)]/55'
+                        : 'border-[var(--line)] bg-[var(--soft)]/45 hover:border-[var(--blue)]/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-[10px] bg-[var(--blue-light)] flex items-center justify-center shrink-0">
+                          <GraduationCap className="w-4 h-4 text-[var(--blue)]" />
                         </div>
-                      );
-                    })}
-                  </div>
+                        <div className="min-w-0">
+                          <p className="text-[14px] font-bold text-[var(--ink)]">
+                            {language === 'en' ? 'Lecture Attendance' : 'Absen Lecture / Kuliah'}
+                          </p>
+                          <p className="text-[12px] text-[var(--muted)] tabular-nums">
+                            {lectureStats.present}H · {lectureStats.late}T · {lectureStats.excused}I
+                            · {lectureStats.absent}A
+                          </p>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-[18px] font-bold tabular-nums text-[var(--blue)]">
+                          {lectureStats.rate}%
+                        </span>
+                        {openLectureSessionsCount > 0 && (
+                          <p className="text-[11px] font-semibold text-[var(--pink)]">
+                            {openLectureSessionsCount}{' '}
+                            {language === 'en' ? 'open' : 'sesi buka'}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttendanceSpace((prev) => (prev === 'tutorial' ? 'both' : 'tutorial'))
+                    }
+                    className={`text-left rounded-[16px] border p-3.5 transition-colors cursor-pointer ${
+                      attendanceSpace === 'tutorial'
+                        ? 'border-[var(--green)] bg-[var(--green-light)]/55'
+                        : 'border-[var(--line)] bg-[var(--soft)]/45 hover:border-[var(--green)]/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-[10px] bg-[var(--green-light)] flex items-center justify-center shrink-0">
+                          <UserCheck className="w-4 h-4 text-[var(--green-dark)]" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[14px] font-bold text-[var(--ink)]">
+                            {language === 'en' ? 'Tutorial Attendance (Occ)' : 'Absen Tutorial (Occ)'}
+                          </p>
+                          <p className="text-[12px] text-[var(--muted)] tabular-nums">
+                            {tutorialStats.present}H · {tutorialStats.late}T · {tutorialStats.excused}I
+                            · {tutorialStats.absent}A
+                          </p>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-[18px] font-bold tabular-nums text-[var(--green-dark)]">
+                          {tutorialStats.rate}%
+                        </span>
+                        {openTutorialSessionsCount > 0 && (
+                          <p className="text-[11px] font-semibold text-[var(--pink)]">
+                            {openTutorialSessionsCount}{' '}
+                            {language === 'en' ? 'open' : 'sesi buka'}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </button>
                 </div>
-              )}
+              </div>
 
               {/* Scheduled Smart Auto-Input Attendance Panel */}
               <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-4">
@@ -4367,9 +6142,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       <h4 className="font-display text-[16px] font-semibold text-[var(--ink)]">
                         {t.autoAttendTitle}
                       </h4>
-                      <p className="text-[13px] text-[var(--muted)]">
-                        {t.autoAttendDesc}
-                      </p>
+                      <p className="text-[13px] text-[var(--muted)]">{t.autoAttendDesc}</p>
                     </div>
                   </div>
 
@@ -4478,10 +6251,14 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 onChange={(e) => {
                                   const nextCid = Number(e.target.value);
                                   const matchedCourseId = courseIdByMoodleId.get(nextCid);
-                                  const defaultOcc = matchedCourseId ? courseOccMap[matchedCourseId] : '';
+                                  const defaultOcc = matchedCourseId
+                                    ? courseOccMap[matchedCourseId]
+                                    : '';
                                   handleUpdateAutoRule(rule.id, {
                                     moodleCourseId: nextCid,
-                                    tutorialOcc: rule.tutorialOcc?.trim() ? rule.tutorialOcc : defaultOcc || '',
+                                    tutorialOcc: rule.tutorialOcc?.trim()
+                                      ? rule.tutorialOcc
+                                      : defaultOcc || '',
                                   });
                                 }}
                                 className="flex-1 min-w-[160px] min-h-[38px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
@@ -4491,6 +6268,22 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                     {c.shortname} — {c.fullname}
                                   </option>
                                 ))}
+                              </select>
+
+                              <select
+                                value={rule.sessionType || 'all'}
+                                onChange={(e) =>
+                                  handleUpdateAutoRule(rule.id, {
+                                    sessionType: e.target.value as 'all' | AttendanceSessionType,
+                                  })
+                                }
+                                className="min-h-[38px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
+                              >
+                                <option value="all">
+                                  {language === 'en' ? 'All Types' : 'Semua (Lec & Tut)'}
+                                </option>
+                                <option value="lecture">Lecture</option>
+                                <option value="tutorial">Tutorial</option>
                               </select>
 
                               <select
@@ -4517,7 +6310,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                     : 'bg-[var(--soft)] text-[var(--muted)]'
                                 }`}
                               >
-                                {isActiveNow ? t.autoAttendActiveNow : t.autoAttendWaitingSchedule}
+                                {isActiveNow
+                                  ? t.autoAttendActiveNow
+                                  : t.autoAttendWaitingSchedule}
                               </span>
 
                               <button
@@ -4572,17 +6367,21 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 </div>
                               )}
 
-                              <input
-                                type="text"
-                                value={rule.tutorialOcc || ''}
-                                onChange={(e) =>
-                                  handleUpdateAutoRule(rule.id, { tutorialOcc: e.target.value })
-                                }
-                                placeholder={
-                                  language === 'en' ? 'Tutorial Occ (e.g. Occ 2)' : 'Tutorial Occ (mis. Occ 2)'
-                                }
-                                className="w-full md:w-40 min-h-[36px] px-3 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
-                              />
+                              {rule.sessionType !== 'lecture' && (
+                                <input
+                                  type="text"
+                                  value={rule.tutorialOcc || ''}
+                                  onChange={(e) =>
+                                    handleUpdateAutoRule(rule.id, { tutorialOcc: e.target.value })
+                                  }
+                                  placeholder={
+                                    language === 'en'
+                                      ? 'Tutorial Occ (e.g. Occ 2)'
+                                      : 'Tutorial Occ (mis. Occ 2)'
+                                  }
+                                  className="w-full md:w-40 min-h-[36px] px-3 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
+                                />
+                              )}
 
                               <div className="relative flex-1 min-w-[160px]">
                                 <KeyRound className="w-3.5 h-3.5 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -4654,8 +6453,12 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
                   <button
                     type="button"
-                    disabled={runningAutoAttend}
-                    onClick={() => handleRunAutoAttendance()}
+                    disabled={Boolean(runningAutoAttend)}
+                    onClick={() =>
+                      handleRunAutoAttendance({
+                        sessionType: attendanceSpace === 'both' ? 'all' : attendanceSpace,
+                      })
+                    }
                     className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                   >
                     {runningAutoAttend ? (
@@ -4674,981 +6477,100 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
                 {autoAttendResults.length > 0 && (
                   <div className="space-y-2 pt-3 border-t border-[var(--line)]">
-                    {autoAttendResults.map((r) => (
-                      <div
-                        key={r.sessionId}
-                        className="rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/60 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px]"
-                      >
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-semibold text-[var(--blue)]">
-                              {r.courseShortname}
-                            </span>
-                            {r.outcome === 'submitted' ? (
-                              <span className="px-2.5 py-0.5 rounded-full font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
-                                {t.attendanceRecordedBadge}
-                                {r.statusLabel ? `: ${r.statusLabel}` : ''}
+                    {autoAttendResults.map((r) => {
+                      const matchedSess = attendanceData?.sessions.find(
+                        (s) => s.sessionId === r.sessionId
+                      );
+                      const fallbackSessType: AttendanceSessionType = matchedSess
+                        ? getEffectiveSessionType(matchedSess)
+                        : attendanceSpace === 'tutorial'
+                          ? 'tutorial'
+                          : 'lecture';
+                      return (
+                        <div
+                          key={r.sessionId}
+                          className="rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/60 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px]"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-[var(--blue)]">
+                                {r.courseShortname}
                               </span>
-                            ) : r.outcome === 'needs_password' ? (
-                              <span className="px-2.5 py-0.5 rounded-full font-semibold bg-[var(--yellow-light)] text-[var(--yellow)]">
-                                {t.autoAttendNeedsPassPrefix} {r.message}
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--surface)] border border-[var(--line)] text-[var(--muted)]">
+                                {fallbackSessType === 'lecture' ? 'Lecture' : 'Tutorial'}
                               </span>
-                            ) : (
-                              <span className="px-2.5 py-0.5 rounded-full font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300">
-                                {t.autoAttendBlockedPrefix} {r.message}
-                              </span>
-                            )}
+                              {r.outcome === 'submitted' ? (
+                                <span className="px-2.5 py-0.5 rounded-full font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
+                                  {t.attendanceRecordedBadge}
+                                  {r.statusLabel ? `: ${r.statusLabel}` : ''}
+                                </span>
+                              ) : r.outcome === 'needs_password' ? (
+                                <span className="px-2.5 py-0.5 rounded-full font-semibold bg-[var(--yellow-light)] text-[var(--yellow)]">
+                                  {t.autoAttendNeedsPassPrefix} {r.message}
+                                </span>
+                              ) : (
+                                <span className="px-2.5 py-0.5 rounded-full font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300">
+                                  {t.autoAttendBlockedPrefix} {r.message}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
 
-                        {r.outcome !== 'submitted' && (
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <a
-                              href={r.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] whitespace-nowrap"
-                            >
-                              <span>{t.openAttendancePage}</span>
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                recordSessionInPersonalLog(
-                                  r.courseId,
-                                  autoPrefs.preferredRole,
-                                  r.sessionId
-                                );
-                                showToast(
-                                  t.markViaPortalAndLog,
-                                  r.courseShortname,
-                                  'sage'
-                                );
-                              }}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] bg-[var(--green-light)] text-[var(--green-dark)] font-semibold whitespace-nowrap cursor-pointer"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              <span>{t.markViaPortalAndLog}</span>
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                          {r.outcome !== 'submitted' && (
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <a
+                                href={r.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] whitespace-nowrap"
+                              >
+                                <span>{t.openAttendancePage}</span>
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  recordSessionInPersonalLog(
+                                    r.courseId,
+                                    autoPrefs.preferredRole,
+                                    r.sessionId,
+                                    fallbackSessType
+                                  );
+                                  showToast(t.markViaPortalAndLog, r.courseShortname, 'sage');
+                                }}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] bg-[var(--green-light)] text-[var(--green-dark)] font-semibold whitespace-nowrap cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>{t.markViaPortalAndLog}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
 
-              {loadingAttendance && !attendanceData ? (
-                <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-8 flex items-center justify-center gap-2 text-[13px] text-[var(--muted)]">
+              {loadingAttendance && !attendanceData && (
+                <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-6 flex items-center justify-center gap-2 text-[13px] text-[var(--muted)]">
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>{t.loadingAttendance}</span>
                 </div>
-              ) : attendanceError ? (
+              )}
+
+              {attendanceError && (
                 <div className="rounded-[20px] border border-rose-500/35 bg-rose-500/10 p-4 text-[13px] text-rose-700 dark:text-rose-300">
                   {attendanceError}
                 </div>
-              ) : (
-                <>
-                  {/* Moodle Attendance Sessions & Discovered Attendance Links */}
-                  {attendanceData &&
-                  (filteredAttendanceSessions.length > 0 ||
-                    filteredAttendanceActivities.length > 0 ||
-                    hiddenOtherOccSessionsCount > 0) ? (
-                    <div className="space-y-3">
-                      {!attendanceData.wsSupported && (
-                        <div className="rounded-[16px] border border-[var(--yellow)]/35 bg-[var(--yellow-light)] p-3.5 text-[13px] text-[var(--yellow)]">
-                          {t.attendanceFallbackHint}
-                        </div>
-                      )}
-
-                      {hiddenOtherOccSessionsCount > 0 && (
-                        <div className="rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
-                          <span>
-                            {language === 'en'
-                              ? `Showing sessions matching your Tutorial Occ (${hiddenOtherOccSessionsCount} session(s) from other Occs hidden).`
-                              : `Menampilkan sesi sesuai Tutorial Occ kamu (${hiddenOtherOccSessionsCount} sesi dari Occ lain disembunyikan).`}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleFilterByOcc(false)}
-                            className="font-semibold text-[var(--green-dark)] hover:underline cursor-pointer"
-                          >
-                            {language === 'en' ? 'Show all Occs' : 'Tampilkan Semua Occ'}
-                          </button>
-                        </div>
-                      )}
-
-                      {filteredAttendanceSessions.map((session) => {
-                        const override = webSessionOverrides[String(session.sessionId)];
-                        const effectiveLabel = override?.statusLabel || session.statusLabel;
-                        const effectiveSource = override?.source || (session.statusLabel ? 'moodle' : null);
-                        const hasMoodleStatuses = session.statuses.length > 0;
-                        const selectedId =
-                          selectedSessionStatus[session.sessionId] ??
-                          session.statusId ??
-                          session.statuses[0]?.id ??
-                          0;
-                        const selectedWebKey: AttendanceStatusKey =
-                          sessionFallbackKey[session.sessionId] ??
-                          override?.statusKey ??
-                          (session.statusLabel
-                            ? mapAcronymOrLabelToStatusKey(session.statusAcronym, session.statusLabel)
-                            : 'present');
-                        const isEditing = editingSessionId === session.sessionId;
-                        const showForm = (session.canTakeAttendance && !effectiveLabel) || isEditing;
-                        const errInfo = sessionErrors[session.sessionId];
-                        const sessionCourseKey =
-                          courseIdByMoodleId.get(session.courseId) || `scourse_${session.courseId}`;
-                        const configuredOcc = courseOccMap[sessionCourseKey];
-                        const occBadgeLabel =
-                          session.groupName ||
-                          (session.groupId === null || session.groupId === 0
-                            ? language === 'en'
-                              ? 'All / General'
-                              : 'Umum / Semua'
-                            : null);
-
-                        return (
-                          <article
-                            key={session.sessionId}
-                            className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-3"
-                          >
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                              <div className="space-y-1 min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--blue-light)] text-[var(--blue)]">
-                                    {session.courseShortname}
-                                  </span>
-                                  {occBadgeLabel && (
-                                    <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--soft)] border border-[var(--line)] text-[var(--ink)]">
-                                      {occBadgeLabel}
-                                    </span>
-                                  )}
-                                  {configuredOcc &&
-                                    session.groupName &&
-                                    doesOccMatchTarget(session.groupName, configuredOcc) && (
-                                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
-                                        {language === 'en' ? 'Your Tutorial Occ' : 'Tutorial Occ Kamu'}
-                                      </span>
-                                    )}
-                                  {effectiveLabel ? (
-                                    <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
-                                      {t.attendanceRecordedBadge}
-                                      {effectiveSource === 'web' ? ' (Web)' : ' (Moodle)'}: {effectiveLabel}
-                                    </span>
-                                  ) : session.canTakeAttendance ? (
-                                    <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--pink-light)] text-[var(--pink)]">
-                                      {t.attendanceOpenBadge}
-                                    </span>
-                                  ) : null}
-                                </div>
-                                <p className="text-[15px] font-bold text-[var(--ink)]">
-                                  {session.description || session.courseFullname}
-                                </p>
-                                <p className="text-[13px] tabular-nums text-[var(--muted)]">
-                                  {formatDueDate(session.sessionDate, t)} · {session.durationMinutes}m
-                                  {session.activityName && session.activityName !== session.description
-                                    ? ` · ${session.activityName}`
-                                    : ''}
-                                </p>
-                                {override?.note && (
-                                  <p className="text-[12px] text-[var(--muted)]">
-                                    {language === 'en' ? 'Note:' : 'Catatan:'} {override.note}
-                                  </p>
-                                )}
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (isEditing) {
-                                      setEditingSessionId(null);
-                                    } else {
-                                      setEditingSessionId(session.sessionId);
-                                      if (override?.note && !sessionNotes[session.sessionId]) {
-                                        setSessionNotes((prev) => ({
-                                          ...prev,
-                                          [session.sessionId]: override.note || '',
-                                        }));
-                                      }
-                                    }
-                                  }}
-                                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] hover:border-[var(--green)] whitespace-nowrap cursor-pointer transition-colors"
-                                >
-                                  <Pencil className="w-3.5 h-3.5 text-[var(--green)]" />
-                                  <span>
-                                    {isEditing
-                                      ? language === 'en'
-                                        ? 'Close'
-                                        : 'Tutup'
-                                      : effectiveLabel
-                                        ? language === 'en'
-                                          ? 'Edit'
-                                          : 'Edit Presensi'
-                                        : language === 'en'
-                                          ? 'Fill in Web'
-                                          : 'Isi di Web'}
-                                  </span>
-                                </button>
-
-                                <a
-                                  href={session.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] whitespace-nowrap"
-                                >
-                                  <span>{t.openAttendancePage}</span>
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                </a>
-                              </div>
-                            </div>
-
-                            {showForm && (
-                              <div className="space-y-2.5 pt-3 border-t border-[var(--line)]">
-                                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-                                  {hasMoodleStatuses ? (
-                                    <select
-                                      value={selectedId}
-                                      onChange={(e) => {
-                                        const nextId = Number(e.target.value);
-                                        const opt = session.statuses.find((s) => s.id === nextId);
-                                        setSelectedSessionStatus((prev) => ({
-                                          ...prev,
-                                          [session.sessionId]: nextId,
-                                        }));
-                                        if (opt) {
-                                          setSessionFallbackKey((prev) => ({
-                                            ...prev,
-                                            [session.sessionId]: mapAcronymOrLabelToStatusKey(
-                                              opt.acronym,
-                                              opt.description
-                                            ),
-                                          }));
-                                        }
-                                      }}
-                                      className="min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
-                                    >
-                                      {session.statuses.map((st) => (
-                                        <option key={st.id} value={st.id}>
-                                          {st.description} ({st.acronym})
-                                        </option>
-                                      ))}
-                                    </select>
-                                  ) : (
-                                    <select
-                                      value={selectedWebKey}
-                                      onChange={(e) =>
-                                        setSessionFallbackKey((prev) => ({
-                                          ...prev,
-                                          [session.sessionId]: e.target.value as AttendanceStatusKey,
-                                        }))
-                                      }
-                                      className="min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
-                                    >
-                                      <option value="present">{t.presentShort}</option>
-                                      <option value="late">{t.lateShort}</option>
-                                      <option value="excused">{t.excusedShort}</option>
-                                      <option value="absent">{t.absentShort}</option>
-                                    </select>
-                                  )}
-
-                                  {hasMoodleStatuses && (
-                                    <div className="relative flex-1 min-w-0">
-                                      <KeyRound className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-                                      <input
-                                        type="text"
-                                        value={sessionPassword[session.sessionId] || ''}
-                                        onChange={(e) =>
-                                          setSessionPassword((prev) => ({
-                                            ...prev,
-                                            [session.sessionId]: e.target.value,
-                                          }))
-                                        }
-                                        placeholder={t.attendancePasswordPlaceholder}
-                                        className="w-full min-h-[44px] pl-9 pr-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
-                                      />
-                                    </div>
-                                  )}
-
-                                  <input
-                                    type="text"
-                                    value={sessionNotes[session.sessionId] || ''}
-                                    onChange={(e) =>
-                                      setSessionNotes((prev) => ({
-                                        ...prev,
-                                        [session.sessionId]: e.target.value,
-                                      }))
-                                    }
-                                    placeholder={
-                                      language === 'en'
-                                        ? 'Session note (optional)...'
-                                        : 'Catatan sesi (opsional)...'
-                                    }
-                                    className="flex-1 min-w-0 min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
-                                  />
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {hasMoodleStatuses && (
-                                    <button
-                                      type="button"
-                                      disabled={submittingSessionId === session.sessionId}
-                                      onClick={() => handleSubmitMoodleAttendance(session)}
-                                      className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-60 text-white text-[13px] font-bold whitespace-nowrap cursor-pointer transition-colors"
-                                    >
-                                      {submittingSessionId === session.sessionId ? (
-                                        <span>{t.markingAttendanceBtn}</span>
-                                      ) : (
-                                        <>
-                                          <CheckCircle2 className="w-4 h-4" />
-                                          <span>
-                                            {effectiveLabel
-                                              ? language === 'en'
-                                                ? 'Update in Moodle'
-                                                : 'Perbarui di Moodle'
-                                              : t.markAttendanceBtn}
-                                          </span>
-                                        </>
-                                      )}
-                                    </button>
-                                  )}
-
-                                  <button
-                                    type="button"
-                                    disabled={submittingSessionId === session.sessionId}
-                                    onClick={() => handleSaveSessionWebOnly(session)}
-                                    className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] whitespace-nowrap cursor-pointer transition-colors"
-                                  >
-                                    <Check className="w-4 h-4 text-[var(--green)]" />
-                                    <span>
-                                      {language === 'en' ? 'Save in Web' : 'Simpan di Web'}
-                                    </span>
-                                  </button>
-
-                                  {isEditing && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingSessionId(null)}
-                                      className="min-h-[42px] px-3 py-2 rounded-[12px] text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                                    >
-                                      {language === 'en' ? 'Cancel' : 'Batal'}
-                                    </button>
-                                  )}
-                                </div>
-
-                                {errInfo && (
-                                  <div className="rounded-[12px] border border-rose-500/35 bg-rose-500/10 p-3 text-[13px] text-rose-700 dark:text-rose-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                    <p className="min-w-0">{errInfo.message}</p>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSaveSessionWebOnly(session)}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] text-[12px] font-bold text-[var(--ink)] hover:border-[var(--green)] whitespace-nowrap shrink-0 cursor-pointer"
-                                    >
-                                      <Check className="w-3.5 h-3.5 text-[var(--green)]" />
-                                      <span>
-                                        {language === 'en'
-                                          ? 'Save in Web Instead'
-                                          : 'Simpan di Web Saja'}
-                                      </span>
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </article>
-                        );
-                      })}
-
-                      {filteredAttendanceActivities.length > 0 &&
-                        filteredAttendanceSessions.length === 0 && (
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            {filteredAttendanceActivities.map((act) => {
-                              const isFillingActivity = editingActivityId === act.instanceId;
-                              const actCourseKey =
-                                courseIdByMoodleId.get(act.courseId) || `scourse_${act.courseId}`;
-                              const defaultActOcc =
-                                act.groupName || courseOccMap[actCourseKey] || '';
-                              return (
-                                <div
-                                  key={`${act.courseId}-${act.instanceId}`}
-                                  className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3"
-                                >
-                                  <div className="flex items-center justify-between gap-3">
-                                    <div className="min-w-0">
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <span className="text-[12px] font-semibold text-[var(--blue)]">
-                                          {act.courseShortname}
-                                        </span>
-                                        {defaultActOcc && (
-                                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
-                                            {defaultActOcc}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <p className="text-[14px] font-bold text-[var(--ink)] truncate">
-                                        {act.name}
-                                      </p>
-                                    </div>
-                                    <div className="flex items-center gap-2 shrink-0">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (isFillingActivity) {
-                                            setEditingActivityId(null);
-                                          } else {
-                                            setEditingActivityId(act.instanceId);
-                                            setActivityDraftStatus('present');
-                                            setActivityDraftOcc(defaultActOcc);
-                                            setActivityDraftDate(toLocalDateTimeInput());
-                                            setActivityDraftNote('');
-                                          }
-                                        }}
-                                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
-                                      >
-                                        <Pencil className="w-3.5 h-3.5" />
-                                        <span>
-                                          {isFillingActivity
-                                            ? language === 'en'
-                                              ? 'Close'
-                                              : 'Tutup'
-                                            : language === 'en'
-                                              ? 'Fill / Edit in Web'
-                                              : 'Isi / Edit di Web'}
-                                        </span>
-                                      </button>
-                                      <a
-                                        href={act.url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[var(--ink)] text-[13px] font-semibold whitespace-nowrap transition-colors"
-                                      >
-                                        <span>{t.openAttendancePage}</span>
-                                        <ExternalLink className="w-3.5 h-3.5" />
-                                      </a>
-                                    </div>
-                                  </div>
-
-                                  {isFillingActivity && (
-                                    <div className="pt-3 border-t border-[var(--line)] space-y-2.5">
-                                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                                        <select
-                                          value={activityDraftStatus}
-                                          onChange={(e) =>
-                                            setActivityDraftStatus(
-                                              e.target.value as AttendanceStatusKey
-                                            )
-                                          }
-                                          className="min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)]"
-                                        >
-                                          <option value="present">{t.presentShort}</option>
-                                          <option value="late">{t.lateShort}</option>
-                                          <option value="excused">{t.excusedShort}</option>
-                                          <option value="absent">{t.absentShort}</option>
-                                        </select>
-                                        <input
-                                          type="text"
-                                          value={activityDraftOcc}
-                                          onChange={(e) => setActivityDraftOcc(e.target.value)}
-                                          placeholder={
-                                            language === 'en'
-                                              ? 'Tutorial Occ (e.g. Occ 2)'
-                                              : 'Tutorial Occ (mis. Occ 2)'
-                                          }
-                                          className="min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)]"
-                                        />
-                                        <input
-                                          type="datetime-local"
-                                          value={activityDraftDate}
-                                          onChange={(e) => setActivityDraftDate(e.target.value)}
-                                          className="min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)]"
-                                        />
-                                      </div>
-                                      <div className="flex flex-col sm:flex-row gap-2">
-                                        <input
-                                          type="text"
-                                          value={activityDraftNote}
-                                          onChange={(e) => setActivityDraftNote(e.target.value)}
-                                          placeholder={
-                                            language === 'en'
-                                              ? 'Meeting note (e.g. Week 8)...'
-                                              : 'Catatan pertemuan (mis. Pertemuan 8)...'
-                                          }
-                                          className="flex-1 min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)]"
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() => handleSaveActivityWebAttendance(act)}
-                                          className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-1.5 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap cursor-pointer"
-                                        >
-                                          <Check className="w-4 h-4" />
-                                          <span>
-                                            {language === 'en' ? 'Save Attendance' : 'Simpan Presensi'}
-                                          </span>
-                                        </button>
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                    </div>
-                  ) : (
-                    <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 text-[13px] text-[var(--muted)]">
-                      {t.noAttendanceFound}
-                    </div>
-                  )}
-                </>
               )}
 
-              {/* Always-available Personal Attendance Tracker + Quick Manual Input + Direct Edit */}
-              <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="font-display text-[16px] font-semibold text-[var(--ink)]">
-                    {t.personalAttendanceTitle}
-                  </h4>
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--green-light)] text-[13px] font-bold tabular-nums text-[var(--green-dark)]">
-                    <span>{t.overallAttendanceRate}:</span>
-                    <span>{overallAttendanceStats.rate}%</span>
-                  </span>
-                </div>
-
-                {/* Quick Manual Attendance Entry Form */}
-                {visibleCourses.length > 0 && (
-                  <form
-                    onSubmit={handleManualQuickAttendanceLog}
-                    className="pt-4 border-t border-[var(--line)] space-y-2.5"
-                  >
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                      <div className="sm:col-span-4 min-w-0">
-                        <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
-                          {t.manualEntryTitle} · {t.manualEntryCourseLabel}
-                        </label>
-                        <select
-                          value={manualLogCourseId || visibleCourses[0]?.id || ''}
-                          onChange={(e) => {
-                            const nextId = e.target.value;
-                            setManualLogCourseId(nextId);
-                            setManualLogOcc(courseOccMap[nextId] || '');
-                          }}
-                          className="w-full min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
-                        >
-                          {visibleCourses.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.shortname} — {c.fullname}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="sm:col-span-3 min-w-0">
-                        <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
-                          {language === 'en' ? 'Tutorial Occ' : 'Tutorial Occ'}
-                        </label>
-                        <input
-                          type="text"
-                          value={
-                            manualLogOcc ||
-                            courseOccMap[manualLogCourseId || visibleCourses[0]?.id || ''] ||
-                            ''
-                          }
-                          onChange={(e) => setManualLogOcc(e.target.value)}
-                          placeholder={
-                            language === 'en' ? 'e.g. Occ 2 / Lecture' : 'mis. Occ 2 / Tutorial'
-                          }
-                          className="w-full min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
-                          {t.manualEntryStatusLabel}
-                        </label>
-                        <select
-                          value={manualLogStatus}
-                          onChange={(e) =>
-                            setManualLogStatus(e.target.value as keyof PersonalCourseAttendance)
-                          }
-                          className="w-full min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
-                        >
-                          <option value="present">{t.presentShort}</option>
-                          <option value="late">{t.lateShort}</option>
-                          <option value="excused">{t.excusedShort}</option>
-                          <option value="absent">{t.absentShort}</option>
-                        </select>
-                      </div>
-
-                      <div className="sm:col-span-3">
-                        <label className="block text-[12px] font-semibold text-[var(--muted)] mb-1">
-                          {language === 'en' ? 'Date & Time' : 'Tanggal & Jam'}
-                        </label>
-                        <input
-                          type="datetime-local"
-                          value={manualLogDate}
-                          onChange={(e) => setManualLogDate(e.target.value)}
-                          className="w-full min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row gap-2.5">
-                      <input
-                        type="text"
-                        value={manualLogNote}
-                        onChange={(e) => setManualLogNote(e.target.value)}
-                        placeholder={
-                          language === 'en'
-                            ? 'Optional note (e.g. Week 7 Lab, QR scanned)...'
-                            : 'Catatan opsional (mis. Pertemuan 7, Praktikum)...'
-                        }
-                        className="flex-1 min-h-[44px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)]/70 focus:outline-none focus:border-[var(--green)]"
-                      />
-                      <button
-                        type="submit"
-                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>{t.manualEntrySaveBtn}</span>
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                <div className="divide-y divide-[var(--line)]">
-                  {filteredCourses.map((course) => {
-                    const log = personalAttendance[course.id] || {
-                      present: 0,
-                      late: 0,
-                      excused: 0,
-                      absent: 0,
-                    };
-                    const totalSessions = log.present + log.late + log.excused + log.absent;
-                    const attendPct =
-                      totalSessions > 0
-                        ? Math.round(((log.present + log.late + log.excused) / totalSessions) * 100)
-                        : 100;
-                    const isEditingCourse = editingCourseId === course.id;
-                    const activeOcc = courseOccMap[course.id]?.trim();
-                    const courseOccBreakdown = occStatsByCourse[course.id] || {};
-                    const occEntries = Object.entries(courseOccBreakdown);
-
-                    return (
-                      <div
-                        key={course.id}
-                        className="py-3.5 first:pt-1 last:pb-1 space-y-2.5"
-                      >
-                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-[13px] font-semibold text-[var(--blue)]">
-                                {course.shortname}
-                              </span>
-                              <span className="text-[13px] font-bold tabular-nums text-[var(--green-dark)]">
-                                {attendPct}%
-                              </span>
-                              {activeOcc && (
-                                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
-                                  {activeOcc}
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
-                              {course.fullname}
-                            </p>
-                            {occEntries.length > 0 && (
-                              <div className="flex flex-wrap gap-1.5">
-                                {occEntries.map(([occName, counts]) => {
-                                  const occTotal =
-                                    counts.present + counts.late + counts.excused + counts.absent;
-                                  const occPct =
-                                    occTotal > 0
-                                      ? Math.round(
-                                          ((counts.present + counts.late + counts.excused) /
-                                            occTotal) *
-                                            100
-                                        )
-                                      : 100;
-                                  return (
-                                    <span
-                                      key={occName}
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[8px] border border-[var(--line)] bg-[var(--soft)] text-[11px] font-semibold text-[var(--muted)] tabular-nums"
-                                    >
-                                      <span className="text-[var(--ink)]">{occName}:</span>
-                                      <span>
-                                        {counts.present}H · {counts.late}T · {counts.excused}I ·{' '}
-                                        {counts.absent}A ({occPct}%)
-                                      </span>
-                                    </span>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleQuickLogCourseWithOcc(course)}
-                              className="inline-flex items-center gap-1 rounded-[10px] bg-[var(--green-light)] px-3 py-1.5 text-[13px] font-semibold text-[var(--green-dark)] hover:opacity-90 whitespace-nowrap cursor-pointer"
-                            >
-                              {activeOcc
-                                ? `${t.quickLogPresentBtn} (${activeOcc})`
-                                : t.quickLogPresentBtn}
-                            </button>
-                            {(
-                              [
-                                ['present', t.presentShort, 'text-[var(--green-dark)]'],
-                                ['late', t.lateShort, 'text-[var(--yellow)]'],
-                                ['excused', t.excusedShort, 'text-[var(--blue)]'],
-                                ['absent', t.absentShort, 'text-rose-600 dark:text-rose-300'],
-                              ] as const
-                            ).map(([field, label, colorCls]) => (
-                              <div
-                                key={field}
-                                className="inline-flex items-center gap-1 rounded-[10px] bg-[var(--soft)] px-2.5 py-1 text-[13px]"
-                              >
-                                <span className={`font-semibold ${colorCls}`}>{label}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleAdjustPersonalAttendance(course.id, field, -1)}
-                                  className="w-6 h-6 rounded hover:bg-black/10 dark:hover:bg-white/10 font-bold cursor-pointer"
-                                >
-                                  -
-                                </button>
-                                <span className="font-bold tabular-nums min-w-[16px] text-center text-[var(--ink)]">
-                                  {log[field]}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleAdjustPersonalAttendance(course.id, field, 1)}
-                                  className="w-6 h-6 rounded hover:bg-black/10 dark:hover:bg-white/10 font-bold cursor-pointer"
-                                >
-                                  +
-                                </button>
-                              </div>
-                            ))}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (isEditingCourse) {
-                                  setEditingCourseId(null);
-                                } else {
-                                  setEditingCourseId(course.id);
-                                  setCourseEditCounts({ ...log });
-                                }
-                              }}
-                              className="inline-flex items-center gap-1 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-semibold text-[var(--ink)] hover:border-[var(--green)] cursor-pointer"
-                            >
-                              <Pencil className="w-3 h-3 text-[var(--green)]" />
-                              <span>{language === 'en' ? 'Edit' : 'Edit'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleAdjustPersonalAttendance(course.id, 'reset')}
-                              className="text-[12px] font-semibold text-[var(--muted)] hover:underline px-1.5 cursor-pointer"
-                            >
-                              {t.resetCounter}
-                            </button>
-                          </div>
-                        </div>
-
-                        {isEditingCourse && (
-                          <div className="rounded-[14px] border border-[var(--line)] bg-[var(--soft)] p-3 flex flex-wrap items-end gap-2.5">
-                            {(
-                              [
-                                ['present', t.presentShort],
-                                ['late', t.lateShort],
-                                ['excused', t.excusedShort],
-                                ['absent', t.absentShort],
-                              ] as const
-                            ).map(([field, label]) => (
-                              <label key={field} className="flex flex-col gap-1 text-[12px] font-semibold text-[var(--muted)]">
-                                <span>{label}</span>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  value={courseEditCounts[field]}
-                                  onChange={(e) =>
-                                    setCourseEditCounts((prev) => ({
-                                      ...prev,
-                                      [field]: Math.max(0, Number(e.target.value) || 0),
-                                    }))
-                                  }
-                                  className="w-20 min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-bold tabular-nums text-[var(--ink)]"
-                                />
-                              </label>
-                            ))}
-                            <div className="flex items-center gap-2 ml-auto">
-                              <button
-                                type="button"
-                                onClick={() => setEditingCourseId(null)}
-                                className="min-h-[38px] px-3 py-1.5 rounded-[10px] text-[12px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                              >
-                                {language === 'en' ? 'Cancel' : 'Batal'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleSaveCourseEditCounts(course.id)}
-                                className="inline-flex items-center gap-1 min-h-[38px] px-3.5 py-1.5 rounded-[10px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[12px] font-bold cursor-pointer"
-                              >
-                                <Check className="w-3.5 h-3.5" />
-                                <span>{language === 'en' ? 'Save' : 'Simpan'}</span>
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Editable Individual Attendance Entries */}
-                {filteredAttendanceEntries.length > 0 && (
-                  <div className="pt-4 border-t border-[var(--line)] space-y-2.5">
-                    <h5 className="text-[14px] font-semibold text-[var(--ink)]">
-                      {language === 'en'
-                        ? 'Recorded Attendance History (Editable)'
-                        : 'Riwayat Catatan Presensi (Bisa Diedit)'}
-                    </h5>
-                    <div className="divide-y divide-[var(--line)] rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/45 px-3">
-                      {filteredAttendanceEntries.slice(0, 30).map((entry) => {
-                        const meta = getWebStatusMeta(entry.status, language === 'en');
-                        const isEditingEntry = editingEntryId === entry.id;
-                        return (
-                          <div key={entry.id} className="py-2.5 space-y-2">
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                              <div className="min-w-0 space-y-0.5">
-                                <div className="flex flex-wrap items-center gap-2 text-[12px]">
-                                  <span className="font-semibold text-[var(--blue)]">
-                                    {entry.courseShortname}
-                                  </span>
-                                  {entry.occ && (
-                                    <span className="px-2 py-0.5 rounded-full font-semibold bg-[var(--surface)] border border-[var(--line)] text-[var(--ink)]">
-                                      {entry.occ}
-                                    </span>
-                                  )}
-                                  <span
-                                    className={`px-2 py-0.5 rounded-full font-semibold border ${meta.badgeCls}`}
-                                  >
-                                    {meta.label}
-                                  </span>
-                                  <span className="text-[var(--muted)] tabular-nums">
-                                    {entry.date ? new Date(entry.date).toLocaleString(t.locale) : ''}
-                                  </span>
-                                </div>
-                                {entry.note && (
-                                  <p className="text-[13px] text-[var(--ink)] truncate">
-                                    {entry.note}
-                                  </p>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (isEditingEntry) {
-                                      setEditingEntryId(null);
-                                    } else {
-                                      setEditingEntryId(entry.id);
-                                      setEntryEditDraft({
-                                        status: entry.status,
-                                        occ: entry.occ || courseOccMap[entry.courseId] || '',
-                                        date: entry.date,
-                                        note: entry.note,
-                                      });
-                                    }
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] text-[12px] font-semibold text-[var(--ink)] hover:border-[var(--green)] cursor-pointer"
-                                >
-                                  <Pencil className="w-3 h-3 text-[var(--green)]" />
-                                  <span>{language === 'en' ? 'Edit' : 'Edit'}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteEntry(entry)}
-                                  aria-label={language === 'en' ? 'Delete entry' : 'Hapus catatan'}
-                                  className="inline-flex items-center justify-center w-8 h-8 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-rose-600 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-
-                            {isEditingEntry && (
-                              <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-2.5 flex flex-col lg:flex-row lg:items-center gap-2">
-                                <select
-                                  value={entryEditDraft.status}
-                                  onChange={(e) =>
-                                    setEntryEditDraft((prev) => ({
-                                      ...prev,
-                                      status: e.target.value as AttendanceStatusKey,
-                                    }))
-                                  }
-                                  className="min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)]"
-                                >
-                                  <option value="present">{t.presentShort}</option>
-                                  <option value="late">{t.lateShort}</option>
-                                  <option value="excused">{t.excusedShort}</option>
-                                  <option value="absent">{t.absentShort}</option>
-                                </select>
-                                <input
-                                  type="text"
-                                  value={entryEditDraft.occ}
-                                  onChange={(e) =>
-                                    setEntryEditDraft((prev) => ({ ...prev, occ: e.target.value }))
-                                  }
-                                  placeholder={
-                                    language === 'en' ? 'Tutorial Occ...' : 'Tutorial Occ...'
-                                  }
-                                  className="w-full lg:w-36 min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)]"
-                                />
-                                <input
-                                  type="datetime-local"
-                                  value={entryEditDraft.date}
-                                  onChange={(e) =>
-                                    setEntryEditDraft((prev) => ({ ...prev, date: e.target.value }))
-                                  }
-                                  className="min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)]"
-                                />
-                                <input
-                                  type="text"
-                                  value={entryEditDraft.note}
-                                  onChange={(e) =>
-                                    setEntryEditDraft((prev) => ({ ...prev, note: e.target.value }))
-                                  }
-                                  placeholder={
-                                    language === 'en' ? 'Note...' : 'Catatan...'
-                                  }
-                                  className="flex-1 min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[13px] text-[var(--ink)]"
-                                />
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSaveEditedEntry(entry)}
-                                    className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-[10px] bg-[var(--green)] text-white text-[12px] font-bold cursor-pointer"
-                                  >
-                                    <Check className="w-3.5 h-3.5" />
-                                    <span>{language === 'en' ? 'Save' : 'Simpan'}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingEntryId(null)}
-                                    className="min-h-[38px] px-2.5 py-1 rounded-[10px] text-[12px] font-semibold text-[var(--muted)] cursor-pointer"
-                                  >
-                                    {language === 'en' ? 'Cancel' : 'Batal'}
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
+              {/* Separate Attendance Spaces: Lecture & Tutorial */}
+              <div className="space-y-5">
+                {(attendanceSpace === 'both' || attendanceSpace === 'lecture') &&
+                  renderAttendanceSpaceSection('lecture')}
+                {(attendanceSpace === 'both' || attendanceSpace === 'tutorial') &&
+                  renderAttendanceSpaceSection('tutorial')}
               </div>
             </section>
           )}

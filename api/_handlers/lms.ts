@@ -739,6 +739,10 @@ export default async function handler(req: any, res: any) {
         occByCourse:
           body.occByCourse && typeof body.occByCourse === 'object' ? body.occByCourse : undefined,
         onlyMyGroup: typeof body.onlyMyGroup === 'boolean' ? body.onlyMyGroup : true,
+        sessionType:
+          body.sessionType === 'lecture' || body.sessionType === 'tutorial'
+            ? body.sessionType
+            : 'all',
         courseIds: Array.isArray(body.courseIds)
           ? body.courseIds.map(Number).filter(Number.isFinite)
           : undefined,

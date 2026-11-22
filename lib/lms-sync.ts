@@ -678,6 +678,7 @@ export async function autoCheckInLmsAttendanceForUser(
     coursePasswordMap?: Record<number, string>;
     occByCourse?: Record<number, string>;
     onlyMyGroup?: boolean;
+    sessionType?: 'all' | 'lecture' | 'tutorial';
     courseIds?: number[];
   }
 ) {
@@ -694,6 +695,7 @@ export async function autoCheckInLmsAttendanceForUser(
       coursePasswordMap: input.coursePasswordMap,
       occByCourse: input.occByCourse,
       onlyMyGroup: input.onlyMyGroup,
+      sessionType: input.sessionType,
       courseIds: input.courseIds,
     })
   );

@@ -2,6 +2,7 @@ import dns from 'dns/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   autoCheckInMoodleAttendance,
+  classifyAttendanceSessionType,
   extractOccLabel,
   getMoodleAttendanceOverview,
   MoodleApiError,
@@ -443,5 +444,137 @@ describe('Moodle Attendance Overview & Submit Fixes', () => {
     expect(autoRes.totalOpen).toBe(1);
     expect(autoRes.submittedCount).toBe(1);
     expect(submittedSessionIds).toEqual([602]);
+  });
+
+  it('classifies Lecture vs Tutorial sessions cleanly and separates autoCheckIn by sessionType', async () => {
+    expect(
+      classifyAttendanceSessionType({ activityName: 'Lecture Attendance', description: 'Week 4' })
+    ).toBe('lecture');
+    expect(
+      classifyAttendanceSessionType({ activityName: 'Presensi Kuliah', description: 'Minggu 5' })
+    ).toBe('lecture');
+    expect(
+      classifyAttendanceSessionType({ activityName: 'Tutorial Attendance', description: 'Occ 2' })
+    ).toBe('tutorial');
+    expect(
+      classifyAttendanceSessionType({ activityName: 'Lab Amali', description: 'Week 2' })
+    ).toBe('tutorial');
+    expect(
+      classifyAttendanceSessionType({ activityName: 'Attendance', groupName: 'Occ 3', groupId: 14 })
+    ).toBe('tutorial');
+    expect(
+      classifyAttendanceSessionType({ activityName: 'Attendance', description: 'Regular session' })
+    ).toBe('lecture');
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const submittedByMode: number[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const bodyStr = String(init?.body || '');
+      if (bodyStr.includes('core_group_get_course_user_groups')) {
+        return new Response(JSON.stringify({ groups: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (bodyStr.includes('mod_attendance_get_courses_with_today_sessions')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 303,
+              shortname: 'WIA1006',
+              fullname: 'Machine Learning',
+              attendance_instances: [
+                {
+                  id: 11,
+                  cmid: 711,
+                  name: 'Lecture Attendance',
+                  today_sessions: [
+                    {
+                      id: 701,
+                      groupid: 0,
+                      description: 'Lecture Week 6',
+                      sessdate: nowSec,
+                      duration: 3600,
+                      studentscanmark: true,
+                      statuses: [{ id: 1, acronym: 'P', description: 'Present' }],
+                    },
+                  ],
+                },
+                {
+                  id: 12,
+                  cmid: 712,
+                  name: 'Tutorial Attendance',
+                  today_sessions: [
+                    {
+                      id: 702,
+                      groupid: 0,
+                      description: 'Tutorial Occ 1',
+                      sessdate: nowSec,
+                      duration: 3600,
+                      studentscanmark: true,
+                      statuses: [{ id: 1, acronym: 'P', description: 'Present' }],
+                    },
+                    {
+                      id: 703,
+                      groupid: 0,
+                      description: 'Tutorial Occ 2',
+                      sessdate: nowSec,
+                      duration: 3600,
+                      studentscanmark: true,
+                      statuses: [{ id: 1, acronym: 'P', description: 'Present' }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (bodyStr.includes('core_course_get_contents')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (bodyStr.includes('mod_attendance_update_user_status')) {
+        const params = new URLSearchParams(bodyStr);
+        submittedByMode.push(Number(params.get('sessionid')));
+        return new Response(JSON.stringify(null), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected call: ${bodyStr}`);
+    });
+
+    const lecRes = await autoCheckInMoodleAttendance({
+      baseUrl: 'https://lms.example.ac.id',
+      token: 'tok123',
+      moodleUserId: 7,
+      courses: [{ moodleCourseId: 303, shortname: 'WIA1006', fullname: 'Machine Learning' }],
+      occByCourse: { 303: 'Occ 2' },
+      sessionType: 'lecture',
+    });
+
+    expect(lecRes.totalOpen).toBe(1);
+    expect(lecRes.submittedCount).toBe(1);
+    expect(submittedByMode).toEqual([701]);
+
+    submittedByMode.length = 0;
+
+    const tutRes = await autoCheckInMoodleAttendance({
+      baseUrl: 'https://lms.example.ac.id',
+      token: 'tok123',
+      moodleUserId: 7,
+      courses: [{ moodleCourseId: 303, shortname: 'WIA1006', fullname: 'Machine Learning' }],
+      occByCourse: { 303: 'Occ 2' },
+      sessionType: 'tutorial',
+    });
+
+    expect(tutRes.totalOpen).toBe(1);
+    expect(tutRes.submittedCount).toBe(1);
+    expect(submittedByMode).toEqual([703]);
   });
 });

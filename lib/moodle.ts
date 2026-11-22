@@ -123,6 +123,8 @@ export interface NormalizedCourseGroup {
   name: string;
 }
 
+export type AttendanceSessionType = 'lecture' | 'tutorial';
+
 export interface NormalizedAttendanceSession {
   sessionId: number;
   attendanceId: number;
@@ -133,6 +135,7 @@ export interface NormalizedAttendanceSession {
   durationMinutes: number;
   description: string;
   activityName?: string;
+  sessionType?: AttendanceSessionType;
   groupId?: number | null;
   groupName?: string | null;
   isMyGroup?: boolean;
@@ -153,6 +156,7 @@ export interface NormalizedAttendanceActivity {
   courseId: number;
   courseShortname: string;
   courseFullname: string;
+  sessionType?: AttendanceSessionType;
   groupName?: string | null;
   url: string;
 }
@@ -1530,6 +1534,28 @@ export function normalizeOccToken(text?: string | null): string {
     .trim();
 }
 
+export function classifyAttendanceSessionType(input: {
+  activityName?: string | null;
+  description?: string | null;
+  groupName?: string | null;
+  groupId?: number | null;
+}): AttendanceSessionType {
+  const combined = `${input.activityName || ''} ${input.description || ''} ${input.groupName || ''}`.trim();
+  if (/\b(tutorial|tut|lab|amali|praktikum|bengkel|workshop)\b/i.test(combined)) {
+    return 'tutorial';
+  }
+  if (/\b(lecture|lec|kuliah|syarahan|plenary)\b/i.test(combined)) {
+    return 'lecture';
+  }
+  if (
+    (input.groupId && input.groupId > 0) ||
+    /\b(?:occ(?:urrence)?|group|kumpulan)\s*[-:#]?\s*(?:[0-9]+[a-z]?|[a-z])\b/i.test(combined)
+  ) {
+    return 'tutorial';
+  }
+  return 'lecture';
+}
+
 export function sessionMatchesTutorialOcc(
   targetOcc: string | undefined | null,
   session: {
@@ -1700,6 +1726,7 @@ export async function getMoodleAttendanceOverview(
           const attId = Number(att.id || 0);
           const cmid = Number(att.cmid || 0);
           const attName = String(att.name || 'Presensi');
+          const attGroupName = extractOccLabel(attName);
           if (attId && !seenActivityIds.has(attId)) {
             seenActivityIds.add(attId);
             activities.push({
@@ -1709,7 +1736,11 @@ export async function getMoodleAttendanceOverview(
               courseId: cid,
               courseShortname: courseMeta?.shortname || String(courseEntry.shortname || `COURSE-${cid}`),
               courseFullname: courseMeta?.fullname || String(courseEntry.fullname || ''),
-              groupName: extractOccLabel(attName),
+              sessionType: classifyAttendanceSessionType({
+                activityName: attName,
+                groupName: attGroupName,
+              }),
+              groupName: attGroupName,
               url: cmid
                 ? `${normalizedBase}/mod/attendance/view.php?id=${cmid}`
                 : `${normalizedBase}/course/view.php?id=${cid}`,
@@ -1752,6 +1783,12 @@ export async function getMoodleAttendanceOverview(
               durationMinutes: Math.round(Number(s.duration || 3600) / 60),
               description: cleanDesc,
               activityName: attName,
+              sessionType: classifyAttendanceSessionType({
+                activityName: attName,
+                description: cleanDesc,
+                groupName: groupMeta.groupName,
+                groupId: groupMeta.groupId,
+              }),
               groupId: groupMeta.groupId,
               groupName: groupMeta.groupName,
               isMyGroup: groupMeta.isMyGroup,
@@ -1785,6 +1822,7 @@ export async function getMoodleAttendanceOverview(
           for (const mod of sec.modules) {
             if (mod.modname !== 'attendance') continue;
             const instanceId = Number(mod.instance || mod.id);
+            const modGroupName = extractOccLabel(mod.name);
             if (!seenActivityIds.has(instanceId)) {
               seenActivityIds.add(instanceId);
               activities.push({
@@ -1794,7 +1832,11 @@ export async function getMoodleAttendanceOverview(
                 courseId: course.moodleCourseId,
                 courseShortname: course.shortname,
                 courseFullname: course.fullname,
-                groupName: extractOccLabel(mod.name),
+                sessionType: classifyAttendanceSessionType({
+                  activityName: mod.name,
+                  groupName: modGroupName,
+                }),
+                groupName: modGroupName,
                 url: mod.url || `${normalizedBase}/mod/attendance/view.php?id=${mod.id}`,
               });
             }
@@ -1862,6 +1904,12 @@ export async function getMoodleAttendanceOverview(
                       durationMinutes: Math.round(Number(s.duration || 3600) / 60),
                       description: cleanDesc,
                       activityName: mod.name,
+                      sessionType: classifyAttendanceSessionType({
+                        activityName: mod.name,
+                        description: cleanDesc,
+                        groupName: groupMeta.groupName,
+                        groupId: groupMeta.groupId,
+                      }),
                       groupId: groupMeta.groupId,
                       groupName: groupMeta.groupName,
                       isMyGroup: groupMeta.isMyGroup,
@@ -2025,6 +2073,7 @@ export async function autoCheckInMoodleAttendance(input: {
   coursePasswordMap?: Record<number, string>;
   occByCourse?: Record<number, string>;
   onlyMyGroup?: boolean;
+  sessionType?: 'all' | AttendanceSessionType;
   courseIds?: number[];
 }): Promise<{
   wsSupported: boolean;
@@ -2050,11 +2099,22 @@ export async function autoCheckInMoodleAttendance(input: {
     if (Array.isArray(input.courseIds) && input.courseIds.length > 0 && !input.courseIds.includes(s.courseId)) {
       return false;
     }
+    const resolvedType =
+      s.sessionType ||
+      classifyAttendanceSessionType({
+        activityName: s.activityName,
+        description: s.description,
+        groupName: s.groupName,
+        groupId: s.groupId,
+      });
+    if (input.sessionType === 'lecture' || input.sessionType === 'tutorial') {
+      if (resolvedType !== input.sessionType) return false;
+    }
     if (input.onlyMyGroup !== false && s.isMyGroup === false) {
       return false;
     }
     const targetOcc = input.occByCourse?.[s.courseId];
-    if (targetOcc && !sessionMatchesTutorialOcc(targetOcc, s)) {
+    if (targetOcc && resolvedType !== 'lecture' && !sessionMatchesTutorialOcc(targetOcc, s)) {
       return false;
     }
     if (parsedCode.sessid && s.sessionId !== parsedCode.sessid) {

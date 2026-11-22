@@ -1574,6 +1574,19 @@ function extractOccLabel(text) {
 function normalizeOccToken(text) {
   return String(text || "").toLowerCase().replace(/occurrence/g, "occ").replace(/[^a-z0-9]+/g, " ").trim();
 }
+function classifyAttendanceSessionType(input) {
+  const combined = `${input.activityName || ""} ${input.description || ""} ${input.groupName || ""}`.trim();
+  if (/\b(tutorial|tut|lab|amali|praktikum|bengkel|workshop)\b/i.test(combined)) {
+    return "tutorial";
+  }
+  if (/\b(lecture|lec|kuliah|syarahan|plenary)\b/i.test(combined)) {
+    return "lecture";
+  }
+  if (input.groupId && input.groupId > 0 || /\b(?:occ(?:urrence)?|group|kumpulan)\s*[-:#]?\s*(?:[0-9]+[a-z]?|[a-z])\b/i.test(combined)) {
+    return "tutorial";
+  }
+  return "lecture";
+}
 function sessionMatchesTutorialOcc(targetOcc, session) {
   const cleanTarget = normalizeOccToken(targetOcc);
   if (!cleanTarget || cleanTarget === "all" || cleanTarget === "semua") {
@@ -1678,6 +1691,7 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
           const attId = Number(att.id || 0);
           const cmid = Number(att.cmid || 0);
           const attName = String(att.name || "Presensi");
+          const attGroupName = extractOccLabel(attName);
           if (attId && !seenActivityIds.has(attId)) {
             seenActivityIds.add(attId);
             activities.push({
@@ -1687,7 +1701,11 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
               courseId: cid,
               courseShortname: courseMeta?.shortname || String(courseEntry.shortname || `COURSE-${cid}`),
               courseFullname: courseMeta?.fullname || String(courseEntry.fullname || ""),
-              groupName: extractOccLabel(attName),
+              sessionType: classifyAttendanceSessionType({
+                activityName: attName,
+                groupName: attGroupName
+              }),
+              groupName: attGroupName,
               url: cmid ? `${normalizedBase}/mod/attendance/view.php?id=${cmid}` : `${normalizedBase}/course/view.php?id=${cid}`
             });
           }
@@ -1722,6 +1740,12 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
               durationMinutes: Math.round(Number(s.duration || 3600) / 60),
               description: cleanDesc,
               activityName: attName,
+              sessionType: classifyAttendanceSessionType({
+                activityName: attName,
+                description: cleanDesc,
+                groupName: groupMeta.groupName,
+                groupId: groupMeta.groupId
+              }),
               groupId: groupMeta.groupId,
               groupName: groupMeta.groupName,
               isMyGroup: groupMeta.isMyGroup,
@@ -1751,6 +1775,7 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
           for (const mod of sec.modules) {
             if (mod.modname !== "attendance") continue;
             const instanceId = Number(mod.instance || mod.id);
+            const modGroupName = extractOccLabel(mod.name);
             if (!seenActivityIds.has(instanceId)) {
               seenActivityIds.add(instanceId);
               activities.push({
@@ -1760,7 +1785,11 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
                 courseId: course.moodleCourseId,
                 courseShortname: course.shortname,
                 courseFullname: course.fullname,
-                groupName: extractOccLabel(mod.name),
+                sessionType: classifyAttendanceSessionType({
+                  activityName: mod.name,
+                  groupName: modGroupName
+                }),
+                groupName: modGroupName,
                 url: mod.url || `${normalizedBase}/mod/attendance/view.php?id=${mod.id}`
               });
             }
@@ -1817,6 +1846,12 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
                       durationMinutes: Math.round(Number(s.duration || 3600) / 60),
                       description: cleanDesc,
                       activityName: mod.name,
+                      sessionType: classifyAttendanceSessionType({
+                        activityName: mod.name,
+                        description: cleanDesc,
+                        groupName: groupMeta.groupName,
+                        groupId: groupMeta.groupId
+                      }),
                       groupId: groupMeta.groupId,
                       groupName: groupMeta.groupName,
                       isMyGroup: groupMeta.isMyGroup,
@@ -1939,11 +1974,20 @@ async function autoCheckInMoodleAttendance(input) {
     if (Array.isArray(input.courseIds) && input.courseIds.length > 0 && !input.courseIds.includes(s.courseId)) {
       return false;
     }
+    const resolvedType = s.sessionType || classifyAttendanceSessionType({
+      activityName: s.activityName,
+      description: s.description,
+      groupName: s.groupName,
+      groupId: s.groupId
+    });
+    if (input.sessionType === "lecture" || input.sessionType === "tutorial") {
+      if (resolvedType !== input.sessionType) return false;
+    }
     if (input.onlyMyGroup !== false && s.isMyGroup === false) {
       return false;
     }
     const targetOcc = input.occByCourse?.[s.courseId];
-    if (targetOcc && !sessionMatchesTutorialOcc(targetOcc, s)) {
+    if (targetOcc && resolvedType !== "lecture" && !sessionMatchesTutorialOcc(targetOcc, s)) {
       return false;
     }
     if (parsedCode.sessid && s.sessionId !== parsedCode.sessid) {
@@ -2721,6 +2765,7 @@ async function handler(req, res) {
         coursePasswordMap: body.coursePasswordMap && typeof body.coursePasswordMap === "object" ? body.coursePasswordMap : void 0,
         occByCourse: body.occByCourse && typeof body.occByCourse === "object" ? body.occByCourse : void 0,
         onlyMyGroup: typeof body.onlyMyGroup === "boolean" ? body.onlyMyGroup : true,
+        sessionType: body.sessionType === "lecture" || body.sessionType === "tutorial" ? body.sessionType : "all",
         courseIds: Array.isArray(body.courseIds) ? body.courseIds.map(Number).filter(Number.isFinite) : void 0
       });
       return sendJson(res, 200, result);
