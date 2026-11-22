@@ -2349,19 +2349,30 @@ export function createApp() {
 
   app.post('/api/lms/attendance/auto-checkin', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
     try {
-      const { preferredAcronyms, qrOrPassword, passwordMap, coursePasswordMap, courseIds } =
-        req.body as {
-          preferredAcronyms?: string[];
-          qrOrPassword?: string;
-          passwordMap?: Record<number, string>;
-          coursePasswordMap?: Record<number, string>;
-          courseIds?: number[];
-        };
+      const {
+        preferredAcronyms,
+        qrOrPassword,
+        passwordMap,
+        coursePasswordMap,
+        occByCourse,
+        onlyMyGroup,
+        courseIds,
+      } = req.body as {
+        preferredAcronyms?: string[];
+        qrOrPassword?: string;
+        passwordMap?: Record<number, string>;
+        coursePasswordMap?: Record<number, string>;
+        occByCourse?: Record<number, string>;
+        onlyMyGroup?: boolean;
+        courseIds?: number[];
+      };
       const result = await autoCheckInLmsAttendanceForUser(req.userId!, {
         preferredAcronyms,
         qrOrPassword,
         passwordMap,
         coursePasswordMap,
+        occByCourse,
+        onlyMyGroup,
         courseIds,
       });
       res.json(result);

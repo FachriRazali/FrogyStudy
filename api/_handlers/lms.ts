@@ -736,6 +736,9 @@ export default async function handler(req: any, res: any) {
           body.coursePasswordMap && typeof body.coursePasswordMap === 'object'
             ? body.coursePasswordMap
             : undefined,
+        occByCourse:
+          body.occByCourse && typeof body.occByCourse === 'object' ? body.occByCourse : undefined,
+        onlyMyGroup: typeof body.onlyMyGroup === 'boolean' ? body.onlyMyGroup : true,
         courseIds: Array.isArray(body.courseIds)
           ? body.courseIds.map(Number).filter(Number.isFinite)
           : undefined,

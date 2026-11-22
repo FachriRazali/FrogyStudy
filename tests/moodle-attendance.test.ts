@@ -1,8 +1,11 @@
 import dns from 'dns/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  autoCheckInMoodleAttendance,
+  extractOccLabel,
   getMoodleAttendanceOverview,
   MoodleApiError,
+  sessionMatchesTutorialOcc,
   submitMoodleAttendance,
 } from '../lib/moodle';
 
@@ -18,6 +21,12 @@ describe('Moodle Attendance Overview & Submit Fixes', () => {
   it('does not mark open self-mark sessions without studentpassword as password-protected and sets canEdit/statusId', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
       const bodyStr = String(init?.body || '');
+      if (bodyStr.includes('core_group_get_course_user_groups')) {
+        return new Response(JSON.stringify({ groups: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       if (bodyStr.includes('mod_attendance_get_courses_with_today_sessions')) {
         return new Response(
           JSON.stringify([
@@ -115,6 +124,12 @@ describe('Moodle Attendance Overview & Submit Fixes', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
       const bodyStr = String(init?.body || '');
+      if (bodyStr.includes('core_group_get_course_user_groups')) {
+        return new Response(JSON.stringify({ groups: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       if (bodyStr.includes('mod_attendance_get_courses_with_today_sessions')) {
         return new Response(JSON.stringify([]), {
           status: 200,
@@ -157,7 +172,7 @@ describe('Moodle Attendance Overview & Submit Fixes', () => {
 
     expect(overview.sessions[0].sessionId).toBe(999);
     expect(overview.sessions[0].canTakeAttendance).toBe(true);
-    expect(overview.sessions.length).toBe(30);
+    expect(overview.sessions.length).toBe(36);
   });
 
   it('retries mod_attendance_update_user_status without password when password triggers invalidparameter', async () => {
@@ -234,5 +249,199 @@ describe('Moodle Attendance Overview & Submit Fixes', () => {
         statusId: 1,
       })
     ).rejects.toBeInstanceOf(MoodleApiError);
+  });
+
+  it('extracts and matches Tutorial Occ labels flexibly while excluding other Occs/groups', () => {
+    expect(extractOccLabel('WIA1005 Tutorial Occ 2 - Week 4')).toBe('Tutorial Occ 2');
+    expect(extractOccLabel('Attendance (Occurrence 3)')).toBe('Occurrence 3');
+    expect(extractOccLabel('Occ1 Lab Session')).toBe('Occ1');
+
+    expect(
+      sessionMatchesTutorialOcc('Occ 2', {
+        groupId: 22,
+        groupName: 'Tutorial Occurrence 2',
+        isMyGroup: true,
+      })
+    ).toBe(true);
+
+    expect(
+      sessionMatchesTutorialOcc('Occ 2', {
+        groupId: 21,
+        groupName: 'Occ 1',
+        isMyGroup: false,
+      })
+    ).toBe(false);
+
+    // Common all-students lecture session without competing Occ tag stays visible
+    expect(
+      sessionMatchesTutorialOcc('Occ 2', {
+        groupId: 0,
+        groupName: null,
+        description: 'Lecture Week 5',
+        isMyGroup: true,
+      })
+    ).toBe(true);
+  });
+
+  it('tags userGroups and prioritizes user Tutorial Occ sessions in getMoodleAttendanceOverview', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const bodyStr = String(init?.body || '');
+      if (bodyStr.includes('core_group_get_course_user_groups')) {
+        return new Response(
+          JSON.stringify({ groups: [{ id: 12, name: 'Tutorial Occ 2' }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (bodyStr.includes('mod_attendance_get_courses_with_today_sessions')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (bodyStr.includes('core_course_get_contents')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              name: 'Attendance',
+              visible: 1,
+              modules: [
+                {
+                  id: 700,
+                  instance: 99,
+                  name: 'Tutorial Attendance',
+                  modname: 'attendance',
+                  visible: 1,
+                },
+              ],
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (bodyStr.includes('mod_attendance_get_sessions')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 501,
+              groupid: 11,
+              groupname: 'Tutorial Occ 1',
+              sessdate: nowSec,
+              duration: 3600,
+              studentscanmark: true,
+              description: 'Tutorial Occ 1',
+              statuses: [{ id: 1, acronym: 'P', description: 'Present' }],
+            },
+            {
+              id: 502,
+              groupid: 12,
+              sessdate: nowSec - 300,
+              duration: 3600,
+              studentscanmark: true,
+              description: 'Week 3 session',
+              statuses: [{ id: 1, acronym: 'P', description: 'Present' }],
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected call: ${bodyStr}`);
+    });
+
+    const overview = await getMoodleAttendanceOverview('https://lms.example.ac.id', 'tok123', 7, [
+      { moodleCourseId: 202, shortname: 'WIA1005', fullname: 'Algorithms' },
+    ]);
+
+    expect(overview.userGroups).toEqual([
+      { courseId: 202, groupId: 12, name: 'Tutorial Occ 2' },
+    ]);
+    expect(overview.sessions[0].sessionId).toBe(502);
+    expect(overview.sessions[0].isMyGroup).toBe(true);
+    expect(overview.sessions[0].groupName).toBe('Tutorial Occ 2');
+    expect(overview.sessions[1].sessionId).toBe(501);
+    expect(overview.sessions[1].isMyGroup).toBe(false);
+  });
+
+  it('autoCheckInMoodleAttendance submits only sessions matching Tutorial Occ and student group', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const submittedSessionIds: number[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const bodyStr = String(init?.body || '');
+      if (bodyStr.includes('core_group_get_course_user_groups')) {
+        return new Response(JSON.stringify({ groups: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (bodyStr.includes('mod_attendance_get_courses_with_today_sessions')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 202,
+              shortname: 'WIA1005',
+              fullname: 'Algorithms',
+              attendance_instances: [
+                {
+                  id: 99,
+                  cmid: 700,
+                  name: 'Tutorial Attendance',
+                  today_sessions: [
+                    {
+                      id: 601,
+                      groupid: 0,
+                      description: 'Tutorial Occ 1',
+                      sessdate: nowSec,
+                      duration: 3600,
+                      studentscanmark: true,
+                      statuses: [{ id: 1, acronym: 'P', description: 'Present' }],
+                    },
+                    {
+                      id: 602,
+                      groupid: 0,
+                      description: 'Tutorial Occ 2',
+                      sessdate: nowSec,
+                      duration: 3600,
+                      studentscanmark: true,
+                      statuses: [{ id: 1, acronym: 'P', description: 'Present' }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (bodyStr.includes('core_course_get_contents')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (bodyStr.includes('mod_attendance_update_user_status')) {
+        const params = new URLSearchParams(bodyStr);
+        submittedSessionIds.push(Number(params.get('sessionid')));
+        return new Response(JSON.stringify(null), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected call: ${bodyStr}`);
+    });
+
+    const autoRes = await autoCheckInMoodleAttendance({
+      baseUrl: 'https://lms.example.ac.id',
+      token: 'tok123',
+      moodleUserId: 7,
+      courses: [{ moodleCourseId: 202, shortname: 'WIA1005', fullname: 'Algorithms' }],
+      occByCourse: { 202: 'Occ 2' },
+      onlyMyGroup: true,
+    });
+
+    expect(autoRes.totalOpen).toBe(1);
+    expect(autoRes.submittedCount).toBe(1);
+    expect(submittedSessionIds).toEqual([602]);
   });
 });

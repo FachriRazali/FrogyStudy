@@ -676,6 +676,8 @@ export async function autoCheckInLmsAttendanceForUser(
     qrOrPassword?: string;
     passwordMap?: Record<number, string>;
     coursePasswordMap?: Record<number, string>;
+    occByCourse?: Record<number, string>;
+    onlyMyGroup?: boolean;
     courseIds?: number[];
   }
 ) {
@@ -690,6 +692,8 @@ export async function autoCheckInLmsAttendanceForUser(
       qrOrPassword: input.qrOrPassword,
       passwordMap: input.passwordMap,
       coursePasswordMap: input.coursePasswordMap,
+      occByCourse: input.occByCourse,
+      onlyMyGroup: input.onlyMyGroup,
       courseIds: input.courseIds,
     })
   );

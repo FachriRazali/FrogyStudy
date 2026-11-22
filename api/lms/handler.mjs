@@ -1555,6 +1555,81 @@ async function submitMoodleAssignment(input) {
     submission
   };
 }
+function extractOccLabel(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  const patterns = [
+    /\b(?:tutorial|tut|lab|lecture|lec|amali|kuliah)?\s*(?:occ(?:urrence)?)\s*[-:#]?\s*([0-9]+[a-z]?|[a-z])\b/i,
+    /\b(?:occ)\s*([0-9]+[a-z]?)\b/i,
+    /\b(?:tutorial|tut|group|kumpulan)\s*[-:#]?\s*([0-9]+[a-z]?)\b/i
+  ];
+  for (const re of patterns) {
+    const m = re.exec(raw);
+    if (m?.[0]) {
+      return m[0].replace(/\s+/g, " ").trim();
+    }
+  }
+  return null;
+}
+function normalizeOccToken(text) {
+  return String(text || "").toLowerCase().replace(/occurrence/g, "occ").replace(/[^a-z0-9]+/g, " ").trim();
+}
+function sessionMatchesTutorialOcc(targetOcc, session) {
+  const cleanTarget = normalizeOccToken(targetOcc);
+  if (!cleanTarget || cleanTarget === "all" || cleanTarget === "semua") {
+    return session.isMyGroup !== false;
+  }
+  const compactTarget = cleanTarget.replace(/\s+/g, "");
+  const occNumMatch = /\bocc\s*([0-9]+[a-z]?)\b/i.exec(cleanTarget);
+  const targetOccCompact = occNumMatch ? `occ${occNumMatch[1]}` : null;
+  const haystack = [session.groupName, session.description, session.activityName].filter(Boolean).map((v) => normalizeOccToken(v)).join(" ");
+  const compactHaystack = haystack.replace(/\s+/g, "");
+  if (haystack.includes(cleanTarget) || compactHaystack.includes(compactTarget) || targetOccCompact && compactHaystack.includes(targetOccCompact)) {
+    return true;
+  }
+  if (session.isMyGroup === false) return false;
+  const detectedInSession = extractOccLabel(
+    `${session.groupName || ""} ${session.description || ""} ${session.activityName || ""}`
+  );
+  if (detectedInSession) {
+    const normDetected = normalizeOccToken(detectedInSession).replace(/\s+/g, "");
+    if (normDetected !== compactTarget && (!targetOccCompact || !normDetected.includes(targetOccCompact))) {
+      return false;
+    }
+  }
+  return !session.groupId || session.groupId === 0;
+}
+async function getMoodleCourseUserGroups(baseUrl, token, moodleUserId, courseIds) {
+  const userGroups = [];
+  const groupsByCourse = /* @__PURE__ */ new Map();
+  await Promise.all(
+    courseIds.slice(0, 16).map(async (courseId) => {
+      try {
+        const res = await callMoodleRest(baseUrl, token, "core_group_get_course_user_groups", {
+          courseid: courseId,
+          userid: moodleUserId
+        });
+        const list = Array.isArray(res?.groups) ? res.groups : [];
+        if (list.length > 0) {
+          const map = /* @__PURE__ */ new Map();
+          for (const g of list) {
+            const gid = Number(g.id || 0);
+            const name = String(g.name || "").trim();
+            if (!gid || !name) continue;
+            map.set(gid, name);
+            userGroups.push({ courseId, groupId: gid, name });
+          }
+          if (map.size > 0) {
+            groupsByCourse.set(courseId, map);
+          }
+        }
+      } catch (err) {
+        if (err instanceof MoodleTokenExpiredError) throw err;
+      }
+    })
+  );
+  return { userGroups, groupsByCourse };
+}
 async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses) {
   const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
   const courseMap = new Map(courses.map((c) => [c.moodleCourseId, c]));
@@ -1563,6 +1638,29 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
   const seenSessionIds = /* @__PURE__ */ new Set();
   const seenActivityIds = /* @__PURE__ */ new Set();
   let wsSupported = false;
+  const { userGroups, groupsByCourse } = await getMoodleCourseUserGroups(
+    normalizedBase,
+    token,
+    moodleUserId,
+    courses.map((c) => c.moodleCourseId)
+  );
+  const resolveGroupMeta = (courseId, rawGroupId, rawGroupName, description, activityName) => {
+    const gid = Number(rawGroupId || 0) || 0;
+    const userCourseGroupMap = groupsByCourse.get(courseId);
+    const resolvedFromUserGroups = gid > 0 ? userCourseGroupMap?.get(gid) : void 0;
+    const explicitGroupName = typeof rawGroupName === "string" && rawGroupName.trim() || resolvedFromUserGroups || extractOccLabel(description) || extractOccLabel(activityName) || null;
+    let isMyGroup;
+    if (gid === 0) {
+      isMyGroup = true;
+    } else if (userCourseGroupMap && userCourseGroupMap.size > 0) {
+      isMyGroup = userCourseGroupMap.has(gid);
+    }
+    return {
+      groupId: gid > 0 ? gid : null,
+      groupName: explicitGroupName,
+      isMyGroup
+    };
+  };
   try {
     const todayCourses = await callMoodleRest(
       normalizedBase,
@@ -1579,15 +1677,17 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
         for (const att of attInstances) {
           const attId = Number(att.id || 0);
           const cmid = Number(att.cmid || 0);
+          const attName = String(att.name || "Presensi");
           if (attId && !seenActivityIds.has(attId)) {
             seenActivityIds.add(attId);
             activities.push({
               cmid,
               instanceId: attId,
-              name: String(att.name || "Presensi"),
+              name: attName,
               courseId: cid,
               courseShortname: courseMeta?.shortname || String(courseEntry.shortname || `COURSE-${cid}`),
               courseFullname: courseMeta?.fullname || String(courseEntry.fullname || ""),
+              groupName: extractOccLabel(attName),
               url: cmid ? `${normalizedBase}/mod/attendance/view.php?id=${cmid}` : `${normalizedBase}/course/view.php?id=${cid}`
             });
           }
@@ -1604,6 +1704,14 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
             const currentStatusId = s.statusid ? Number(s.statusid) : null;
             const matched = currentStatusId ? statuses.find((x) => x.id === currentStatusId) : void 0;
             const studentsCanMark = s.studentscanmark === void 0 ? true : Boolean(s.studentscanmark);
+            const cleanDesc = stripHtmlToPlainText(String(s.description || ""), 300);
+            const groupMeta = resolveGroupMeta(
+              cid,
+              s.groupid,
+              s.groupname || s.group?.name,
+              cleanDesc,
+              attName
+            );
             sessions.push({
               sessionId: sid,
               attendanceId: attId,
@@ -1612,7 +1720,11 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
               courseFullname: courseMeta?.fullname || String(courseEntry.fullname || ""),
               sessionDate: s.sessdate ? new Date(Number(s.sessdate) * 1e3).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
               durationMinutes: Math.round(Number(s.duration || 3600) / 60),
-              description: stripHtmlToPlainText(String(s.description || ""), 300),
+              description: cleanDesc,
+              activityName: attName,
+              groupId: groupMeta.groupId,
+              groupName: groupMeta.groupName,
+              isMyGroup: groupMeta.isMyGroup,
               statusId: currentStatusId,
               statusLabel: currentStatusId ? matched?.description || "Tercatat" : null,
               statusAcronym: currentStatusId ? matched?.acronym || null : null,
@@ -1634,6 +1746,7 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
     courses.slice(0, 16).map(async (course) => {
       try {
         const sections = await getMoodleCourseContents(normalizedBase, token, course.moodleCourseId);
+        const userCourseGroupMap = groupsByCourse.get(course.moodleCourseId);
         for (const sec of sections) {
           for (const mod of sec.modules) {
             if (mod.modname !== "attendance") continue;
@@ -1647,6 +1760,7 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
                 courseId: course.moodleCourseId,
                 courseShortname: course.shortname,
                 courseFullname: course.fullname,
+                groupName: extractOccLabel(mod.name),
                 url: mod.url || `${normalizedBase}/mod/attendance/view.php?id=${mod.id}`
               });
             }
@@ -1661,6 +1775,11 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
                 if (Array.isArray(rawSessions)) {
                   wsSupported = true;
                   const prioritizedSessions = [...rawSessions].sort((a, b) => {
+                    const aGid = Number(a.groupid || 0);
+                    const bGid = Number(b.groupid || 0);
+                    const aIsMyGroup = aGid === 0 || !userCourseGroupMap || userCourseGroupMap.has(aGid);
+                    const bIsMyGroup = bGid === 0 || !userCourseGroupMap || userCourseGroupMap.has(bGid);
+                    if (aIsMyGroup !== bIsMyGroup) return aIsMyGroup ? -1 : 1;
                     const aOpen = Boolean(a.studentscanmark) || Boolean(a.autoassignstatus);
                     const bOpen = Boolean(b.studentscanmark) || Boolean(b.autoassignstatus);
                     if (aOpen !== bOpen) return aOpen ? -1 : 1;
@@ -1668,7 +1787,7 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
                     const bDiff = Math.abs(Number(b.sessdate || 0) - nowSec);
                     return aDiff - bDiff;
                   });
-                  for (const s of prioritizedSessions.slice(0, 30)) {
+                  for (const s of prioritizedSessions.slice(0, 60)) {
                     const sid = Number(s.id || 0);
                     if (!sid || seenSessionIds.has(sid)) continue;
                     seenSessionIds.add(sid);
@@ -1680,6 +1799,14 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
                     const logMatch = Array.isArray(s.attendance_log) ? s.attendance_log.find((l) => Number(l.studentid) === moodleUserId) : null;
                     const matchedStatus = logMatch ? statuses.find((x) => x.id === Number(logMatch.statusid)) : void 0;
                     const canSelfMark = Boolean(s.studentscanmark) || Boolean(s.autoassignstatus);
+                    const cleanDesc = stripHtmlToPlainText(String(s.description || mod.name), 300);
+                    const groupMeta = resolveGroupMeta(
+                      course.moodleCourseId,
+                      s.groupid,
+                      s.groupname || s.group?.name,
+                      cleanDesc,
+                      mod.name
+                    );
                     sessions.push({
                       sessionId: sid,
                       attendanceId: Number(mod.instance),
@@ -1688,7 +1815,11 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
                       courseFullname: course.fullname,
                       sessionDate: s.sessdate ? new Date(Number(s.sessdate) * 1e3).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
                       durationMinutes: Math.round(Number(s.duration || 3600) / 60),
-                      description: stripHtmlToPlainText(String(s.description || mod.name), 300),
+                      description: cleanDesc,
+                      activityName: mod.name,
+                      groupId: groupMeta.groupId,
+                      groupName: groupMeta.groupName,
+                      isMyGroup: groupMeta.isMyGroup,
                       statusId: matchedStatus?.id ?? (logMatch?.statusid ? Number(logMatch.statusid) : null),
                       statusLabel: matchedStatus?.description || null,
                       statusAcronym: matchedStatus?.acronym || null,
@@ -1712,12 +1843,15 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
     })
   );
   sessions.sort((a, b) => {
+    const aMine = a.isMyGroup !== false;
+    const bMine = b.isMyGroup !== false;
+    if (aMine !== bMine) return aMine ? -1 : 1;
     if (a.canTakeAttendance !== b.canTakeAttendance) {
       return a.canTakeAttendance ? -1 : 1;
     }
     return b.sessionDate.localeCompare(a.sessionDate);
   });
-  return { wsSupported, sessions, activities };
+  return { wsSupported, sessions, activities, userGroups };
 }
 function formatAttendanceSubmitError(err) {
   if (err instanceof MoodleTokenExpiredError) return err;
@@ -1803,6 +1937,13 @@ async function autoCheckInMoodleAttendance(input) {
   const openSessions = overview.sessions.filter((s) => {
     if (!s.canTakeAttendance) return false;
     if (Array.isArray(input.courseIds) && input.courseIds.length > 0 && !input.courseIds.includes(s.courseId)) {
+      return false;
+    }
+    if (input.onlyMyGroup !== false && s.isMyGroup === false) {
+      return false;
+    }
+    const targetOcc = input.occByCourse?.[s.courseId];
+    if (targetOcc && !sessionMatchesTutorialOcc(targetOcc, s)) {
       return false;
     }
     if (parsedCode.sessid && s.sessionId !== parsedCode.sessid) {
@@ -2578,6 +2719,8 @@ async function handler(req, res) {
         qrOrPassword: typeof body.qrOrPassword === "string" ? body.qrOrPassword : void 0,
         passwordMap: body.passwordMap && typeof body.passwordMap === "object" ? body.passwordMap : void 0,
         coursePasswordMap: body.coursePasswordMap && typeof body.coursePasswordMap === "object" ? body.coursePasswordMap : void 0,
+        occByCourse: body.occByCourse && typeof body.occByCourse === "object" ? body.occByCourse : void 0,
+        onlyMyGroup: typeof body.onlyMyGroup === "boolean" ? body.onlyMyGroup : true,
         courseIds: Array.isArray(body.courseIds) ? body.courseIds.map(Number).filter(Number.isFinite) : void 0
       });
       return sendJson(res, 200, result);
