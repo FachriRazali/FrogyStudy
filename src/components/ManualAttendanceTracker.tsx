@@ -409,12 +409,12 @@ export function ManualAttendanceTracker({
             return (
               <article
                 key={course.id}
-                className="rounded-[18px] border border-[var(--line)] bg-[var(--soft)]/35 p-4 space-y-3.5"
+                className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3.5 hover:border-[var(--green)]/40 transition-colors"
               >
                 {/* Title & Mode Indicator */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px]">
                       <span className="font-bold text-[var(--blue)]">{course.courseCode}</span>
                       <span className="text-[var(--muted)]">·</span>
                       <span className="inline-flex items-center gap-1 font-medium text-[var(--muted)]">
@@ -437,10 +437,10 @@ export function ManualAttendanceTracker({
                     </h5>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0">
                     <span
                       title={course.restrictionReason || undefined}
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap ${
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[8px] border text-[11px] font-semibold whitespace-nowrap ${
                         !isManualMode
                           ? 'border-[var(--green)]/30 bg-[var(--green-light)] text-[var(--green-dark)] dark:text-[#7CE0B0]'
                           : 'border-[#D97706]/30 bg-[#FFF3D6] text-[#92580A] dark:bg-[#3A2B14] dark:text-[#F6C873]'
@@ -465,7 +465,7 @@ export function ManualAttendanceTracker({
                       type="button"
                       onClick={() => openEditCourseModal(course)}
                       aria-label={isEn ? 'Edit course settings' : 'Edit pengaturan matkul'}
-                      className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer"
+                      className="p-1.5 rounded-[8px] text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer transition-colors"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                     </button>
@@ -473,7 +473,7 @@ export function ManualAttendanceTracker({
                       type="button"
                       onClick={() => void handleDeleteCourse(course)}
                       aria-label={isEn ? 'Delete tracked course' : 'Hapus matkul'}
-                      className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[#DC2626] hover:bg-rose-500/10 cursor-pointer"
+                      className="p-1.5 rounded-[8px] text-[var(--muted)] hover:text-[#DC2626] hover:bg-rose-500/10 cursor-pointer transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -481,7 +481,7 @@ export function ManualAttendanceTracker({
                 </div>
 
                 {course.restrictionReason && (
-                  <p className="text-[12px] text-[var(--muted)]">
+                  <p className="text-[12px] text-[var(--muted)] leading-snug">
                     {course.restrictionReason}
                   </p>
                 )}
@@ -500,7 +500,7 @@ export function ManualAttendanceTracker({
                     </span>
                   </div>
 
-                  <div className="relative h-2.5 rounded-full bg-[var(--surface)] border border-[var(--line)] overflow-hidden">
+                  <div className="relative h-2 rounded-full bg-[var(--soft)] border border-[var(--line)] overflow-hidden">
                     <div
                       className={`h-full transition-all duration-300 ${barColor}`}
                       style={{
@@ -529,7 +529,7 @@ export function ManualAttendanceTracker({
                 </div>
 
                 {/* Safe-Miss / Deficit Warning */}
-                <div className={`rounded-[12px] border px-3 py-2 text-[12.5px] font-medium flex items-start gap-2 ${warningPanelCls}`}>
+                <div className={`rounded-[10px] border px-3 py-2 text-[12.5px] font-medium flex items-start gap-2 ${warningPanelCls}`}>
                   {summary.statusLevel === 'safe' ? (
                     <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                   ) : (
@@ -540,7 +540,7 @@ export function ManualAttendanceTracker({
 
                 {/* 1-Click Session Logging Actions */}
                 <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                     {(
                       [
                         ['present', isEn ? '+ Present' : '+ Hadir', 'hover:border-[var(--green)] hover:bg-[var(--green-light)] hover:text-[var(--green-dark)]'],
@@ -556,7 +556,7 @@ export function ManualAttendanceTracker({
                           type="button"
                           disabled={Boolean(loggingCourseKey)}
                           onClick={() => void handleQuickLog(course, statusKey)}
-                          className={`inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[12px] font-semibold text-[var(--ink)] transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap ${hoverCls}`}
+                          className={`inline-flex items-center justify-center gap-1 min-h-[36px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)]/50 text-[12px] font-semibold text-[var(--ink)] transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap ${hoverCls}`}
                         >
                           {isBusy && <Loader2 className="w-3 h-3 animate-spin" />}
                           <span>{label}</span>
@@ -570,27 +570,27 @@ export function ManualAttendanceTracker({
                         setCustomLogCourseId((prev) => (prev === course.id ? null : course.id));
                         setCustomLogDate(getTodayDateInput());
                       }}
-                      className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[12px] font-medium text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap"
+                      className="col-span-2 sm:col-span-2 inline-flex items-center justify-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[12px] font-medium text-[var(--muted)] hover:text-[var(--ink)] hover:border-[var(--green)]/50 cursor-pointer whitespace-nowrap transition-colors"
                     >
-                      <Clock className="w-3 h-3" />
-                      <span>{isEn ? 'Date / Note' : 'Tanggal / Catatan'}</span>
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Custom Date / Note' : 'Tanggal / Catatan'}</span>
                     </button>
                   </div>
 
                   {customLogCourseId === course.id && (
-                    <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="rounded-[12px] border border-[var(--line)] bg-[var(--soft)]/45 p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <input
                         type="datetime-local"
                         value={customLogDate}
                         onChange={(e) => setCustomLogDate(e.target.value)}
-                        className="min-h-[36px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[12px] text-[var(--ink)]"
+                        className="min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[12.5px] text-[var(--ink)]"
                       />
                       <input
                         type="text"
                         value={customLogNote}
                         onChange={(e) => setCustomLogNote(e.target.value)}
                         placeholder={isEn ? 'Note (e.g. Week 7 Lab)' : 'Catatan (mis. Minggu 7)'}
-                        className="min-h-[36px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] text-[12px] text-[var(--ink)]"
+                        className="min-h-[38px] px-2.5 py-1 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[12.5px] text-[var(--ink)]"
                       />
                       <div className="sm:col-span-2 flex flex-wrap items-center justify-end gap-1.5">
                         {(['present', 'late', 'excused', 'absent'] as AttendanceStatusKey[]).map((st) => (
@@ -606,7 +606,7 @@ export function ManualAttendanceTracker({
                                 customLogNote.trim()
                               )
                             }
-                            className="min-h-[32px] px-2.5 py-1 rounded-[8px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[11.5px] font-semibold cursor-pointer"
+                            className="min-h-[34px] px-3 py-1 rounded-[8px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[12px] font-semibold cursor-pointer"
                           >
                             {isEn ? 'Save' : 'Simpan'} · {statusMeta(st, isEn).label}
                           </button>
