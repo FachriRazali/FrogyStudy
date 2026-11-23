@@ -1214,6 +1214,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const [autoAttendResults, setAutoAttendResults] = useState<AutoCheckInSessionResult[]>([]);
   const [manualLogCourseId, setManualLogCourseId] = useState<string>('');
   const [manualLogOcc, setManualLogOcc] = useState<string>('');
+  const [manualLogOccEdited, setManualLogOccEdited] = useState<boolean>(false);
   const [manualLogStatus, setManualLogStatus] = useState<keyof PersonalCourseAttendance>('present');
   const [manualLogDate, setManualLogDate] = useState<string>(() => toLocalDateTimeInput());
   const [manualLogNote, setManualLogNote] = useState<string>('');
@@ -1982,7 +1983,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               changed = true;
             }
           }
-          if (changed) {
+          if (changed && autoPrefsHydrated) {
             void writeStoredWebAttendanceData(activeUid, {
               sessionOverrides: webSessionOverrides,
               entries: attendanceEntries,
@@ -2004,6 +2005,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   }, [
     activeUid,
     attendanceEntries,
+    autoPrefsHydrated,
     filterSessionsByOcc,
     lmsFetch,
     personalLectureAttendance,
@@ -2474,8 +2476,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       statusAcronym: string;
       note?: string;
       source: 'moodle' | 'web';
+      spaceType?: AttendanceSessionType;
     }) => {
-      const { session, statusKey, statusLabel, statusAcronym, note, source } = params;
+      const { session, statusKey, statusLabel, statusAcronym, note, source, spaceType } = params;
       const key = String(session.sessionId);
       const prevOverride = webSessionOverrides[key];
       const hadMoodleStatus = Boolean(session.statusLabel);
@@ -2485,12 +2488,16 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           ? mapAcronymOrLabelToStatusKey(session.statusAcronym, session.statusLabel)
           : null;
 
-      const resolvedSessionType = getEffectiveSessionType(session);
+      const resolvedSessionType = spaceType || getEffectiveSessionType(session);
       const prevSessionType: AttendanceSessionType =
         prevOverride?.sessionType || resolvedSessionType;
 
       const courseKey = `scourse_${session.courseId}`;
-      const matchedCourse = state?.courses.find((c) => c.moodleCourseId === session.courseId);
+      const matchedCourse = state?.courses.find(
+        (c) =>
+          c.moodleCourseId === session.courseId ||
+          c.shortname.toLowerCase() === session.courseShortname.toLowerCase()
+      );
       const resolvedCourseId = matchedCourse?.id || courseKey;
       const resolvedOcc =
         resolvedSessionType === 'tutorial'
@@ -2583,8 +2590,14 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     ]
   );
 
-  const handleSaveSessionWebOnly = (session: AttendanceSessionItem) => {
-    const selectedMoodleId = selectedSessionStatus[session.sessionId];
+  const handleSaveSessionWebOnly = (
+    session: AttendanceSessionItem,
+    spaceType?: AttendanceSessionType
+  ) => {
+    const selectedMoodleId =
+      selectedSessionStatus[session.sessionId] ??
+      session.statusId ??
+      session.statuses[0]?.id;
     const matchedMoodleOpt =
       session.statuses.find((s) => s.id === selectedMoodleId) || null;
     const statusKey: AttendanceStatusKey =
@@ -2600,6 +2613,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       statusAcronym: matchedMoodleOpt?.acronym || meta.acronym,
       note: sessionNotes[session.sessionId],
       source: 'web',
+      spaceType,
     });
     setSessionErrors((prev) => {
       const next = { ...prev };
@@ -2749,7 +2763,11 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     act: AttendanceActivityItem,
     targetSpaceType?: AttendanceSessionType
   ) => {
-    const matchedCourse = state?.courses.find((c) => c.moodleCourseId === act.courseId);
+    const matchedCourse = state?.courses.find(
+      (c) =>
+        c.moodleCourseId === act.courseId ||
+        c.shortname.toLowerCase() === act.courseShortname.toLowerCase()
+    );
     const courseId = matchedCourse?.id || `scourse_${act.courseId}`;
     const resolvedType = targetSpaceType || getEffectiveActivityType(act);
     const resolvedOcc =
@@ -2924,7 +2942,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     e.preventDefault();
     const fallbackCourseId = visibleCourses[0]?.id || state?.courses[0]?.id || '';
     if (spaceType === 'lecture') {
-      const targetId = lectureManualDraft.courseId || fallbackCourseId;
+      const targetId =
+        lectureManualDraft.courseId || filteredCourses[0]?.id || fallbackCourseId;
       if (!targetId) return;
       const course = (state?.courses || []).find((c) => c.id === targetId);
       const resolvedOcc = lectureManualDraft.occ.trim() || undefined;
@@ -2958,10 +2977,15 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       return;
     }
 
-    const targetId = manualLogCourseId || fallbackCourseId;
+    const targetId =
+      manualLogCourseId && filteredCourses.some((c) => c.id === manualLogCourseId)
+        ? manualLogCourseId
+        : filteredCourses[0]?.id || fallbackCourseId;
     if (!targetId) return;
     const course = (state?.courses || []).find((c) => c.id === targetId);
-    const resolvedOcc = manualLogOcc.trim() || courseOccMap[targetId]?.trim() || undefined;
+    const resolvedOcc =
+      (manualLogOccEdited ? manualLogOcc : manualLogOcc || courseOccMap[targetId] || '').trim() ||
+      undefined;
     const entry: AttendanceEntryRecord = {
       id: `att_tut_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       courseId: targetId,
@@ -4123,8 +4147,19 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     </div>
                   </div>
 
-                  {showForm && (
+                  {showForm && (() => {
+                    const canSubmitToMoodle =
+                      hasMoodleStatuses && (session.canTakeAttendance || Boolean(session.canEdit));
+                    const preferWebPrimary = !session.canTakeAttendance;
+                    return (
                     <div className="space-y-2.5 pt-3 border-t border-[var(--line)]">
+                      {!canSubmitToMoodle && (
+                        <p className="text-[12px] text-[var(--muted)]">
+                          {language === 'en'
+                            ? 'Moodle self check-in is closed for this session. Record or edit your status in FrogyStudy Web below.'
+                            : 'Absen mandiri Moodle untuk sesi ini sedang ditutup. Catat atau edit status kehadiranmu di Web di bawah.'}
+                        </p>
+                      )}
                       <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
                         {hasMoodleStatuses ? (
                           <select
@@ -4172,7 +4207,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           </select>
                         )}
 
-                        {hasMoodleStatuses && (
+                        {canSubmitToMoodle && (
                           <div className="relative flex-1 min-w-0">
                             <KeyRound className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
                             <input
@@ -4209,7 +4244,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        {hasMoodleStatuses && (
+                        {canSubmitToMoodle && !preferWebPrimary && (
                           <button
                             type="button"
                             disabled={submittingSessionId === session.sessionId}
@@ -4236,14 +4271,44 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         <button
                           type="button"
                           disabled={submittingSessionId === session.sessionId}
-                          onClick={() => handleSaveSessionWebOnly(session)}
-                          className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] whitespace-nowrap cursor-pointer transition-colors"
+                          onClick={() => handleSaveSessionWebOnly(session, spaceType)}
+                          className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-[12px] text-[13px] whitespace-nowrap cursor-pointer transition-colors ${
+                            preferWebPrimary || !canSubmitToMoodle
+                              ? 'bg-[var(--green)] hover:bg-[var(--green-dark)] text-white font-bold'
+                              : 'border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] font-semibold text-[var(--ink)]'
+                          }`}
                         >
-                          <Check className="w-4 h-4 text-[var(--green)]" />
+                          <Check
+                            className={`w-4 h-4 ${
+                              preferWebPrimary || !canSubmitToMoodle
+                                ? 'text-white'
+                                : 'text-[var(--green)]'
+                            }`}
+                          />
                           <span>
                             {language === 'en' ? 'Save in Web' : 'Simpan di Web'}
                           </span>
                         </button>
+
+                        {canSubmitToMoodle && preferWebPrimary && (
+                          <button
+                            type="button"
+                            disabled={submittingSessionId === session.sessionId}
+                            onClick={() => handleSubmitMoodleAttendance(session)}
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] disabled:opacity-60 text-[var(--ink)] text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                          >
+                            <CheckCircle2 className="w-4 h-4 text-[var(--green)]" />
+                            <span>
+                              {submittingSessionId === session.sessionId
+                                ? t.markingAttendanceBtn
+                                : effectiveLabel
+                                  ? language === 'en'
+                                    ? 'Update in Moodle'
+                                    : 'Perbarui di Moodle'
+                                  : t.markAttendanceBtn}
+                            </span>
+                          </button>
+                        )}
 
                         {isEditing && (
                           <button
@@ -4261,7 +4326,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           <p className="min-w-0">{errInfo.message}</p>
                           <button
                             type="button"
-                            onClick={() => handleSaveSessionWebOnly(session)}
+                            onClick={() => handleSaveSessionWebOnly(session, spaceType)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] text-[12px] font-bold text-[var(--ink)] hover:border-[var(--green)] whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <Check className="w-3.5 h-3.5 text-[var(--green)]" />
@@ -4274,7 +4339,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         </div>
                       )}
                     </div>
-                  )}
+                    );
+                  })()}
                 </article>
               );
             })}
@@ -4284,11 +4350,34 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 {spaceActivitiesWithoutSessions.map((act) => {
                   const actEditKey = `${spaceType}::${act.instanceId}`;
                   const isFillingActivity = editingActivityId === actEditKey;
+                  const matchedActCourse = state?.courses.find(
+                    (c) =>
+                      c.moodleCourseId === act.courseId ||
+                      c.shortname.toLowerCase() === act.courseShortname.toLowerCase()
+                  );
                   const actCourseKey =
-                    courseIdByMoodleId.get(act.courseId) || `scourse_${act.courseId}`;
+                    matchedActCourse?.id ||
+                    courseIdByMoodleId.get(act.courseId) ||
+                    `scourse_${act.courseId}`;
                   const defaultActOcc = !isLecture
                     ? act.groupName || courseOccMap[actCourseKey] || ''
                     : act.groupName || '';
+                  const recordedForActivity = spaceEntries.filter(
+                    (e) =>
+                      e.courseId === actCourseKey ||
+                      e.courseShortname.toLowerCase() === act.courseShortname.toLowerCase()
+                  );
+                  const latestRecorded = recordedForActivity[0];
+                  const latestMeta = latestRecorded
+                    ? getWebStatusMeta(latestRecorded.status, language === 'en')
+                    : null;
+                  const actOccListId = `act-occ-datalist-${spaceType}-${act.instanceId}`;
+                  const actOccOptions = Array.from(
+                    new Set([
+                      ...(occOptionsByCourse.get(act.courseId) || []),
+                      ...COMMON_TUTORIAL_OCC_PRESETS,
+                    ])
+                  );
                   return (
                     <div
                       key={`${spaceType}-${act.courseId}-${act.instanceId}`}
@@ -4308,10 +4397,24 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 {defaultActOcc}
                               </span>
                             )}
+                            {recordedForActivity.length > 0 && latestMeta && (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
+                                {language === 'en'
+                                  ? `Web (${recordedForActivity.length}) · ${latestMeta.label}`
+                                  : `Web (${recordedForActivity.length}) · ${latestMeta.label}`}
+                              </span>
+                            )}
                           </div>
                           <p className="text-[14px] font-bold text-[var(--ink)] truncate mt-0.5">
                             {act.name}
                           </p>
+                          {latestRecorded && (
+                            <p className="text-[12px] text-[var(--muted)] truncate mt-0.5">
+                              {language === 'en' ? 'Last saved:' : 'Terakhir disimpan:'}{' '}
+                              {latestRecorded.occ ? `${latestRecorded.occ} · ` : ''}
+                              {latestRecorded.note || latestRecorded.date}
+                            </p>
+                          )}
                         </div>
                         <button
                           type="button"
@@ -4381,21 +4484,31 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                               <option value="excused">{t.excusedShort}</option>
                               <option value="absent">{t.absentShort}</option>
                             </select>
-                            <input
-                              type="text"
-                              value={activityDraftOcc}
-                              onChange={(e) => setActivityDraftOcc(e.target.value)}
-                              placeholder={
-                                isLecture
-                                  ? language === 'en'
-                                    ? 'Class/Tag (optional)'
-                                    : 'Grup/Tag (opsional)'
-                                  : language === 'en'
-                                    ? 'Tutorial Occ (e.g. Occ 2)'
-                                    : 'Tutorial Occ (mis. Occ 2)'
-                              }
-                              className="min-h-[40px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)]"
-                            />
+                            <div className="min-w-0">
+                              <input
+                                type="text"
+                                list={!isLecture ? actOccListId : undefined}
+                                value={activityDraftOcc}
+                                onChange={(e) => setActivityDraftOcc(e.target.value)}
+                                placeholder={
+                                  isLecture
+                                    ? language === 'en'
+                                      ? 'Class/Tag (optional)'
+                                      : 'Grup/Tag (opsional)'
+                                    : language === 'en'
+                                      ? 'Tutorial Occ (e.g. Occ 2)'
+                                      : 'Tutorial Occ (mis. Occ 2)'
+                                }
+                                className="w-full min-h-[40px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)]"
+                              />
+                              {!isLecture && (
+                                <datalist id={actOccListId}>
+                                  {actOccOptions.map((opt) => (
+                                    <option key={opt} value={opt} />
+                                  ))}
+                                </datalist>
+                              )}
+                            </div>
                             <input
                               type="datetime-local"
                               value={activityDraftDate}
@@ -4424,6 +4537,13 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                               <span>
                                 {language === 'en' ? 'Save Attendance' : 'Simpan Presensi'}
                               </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingActivityId(null)}
+                              className="min-h-[40px] px-3 py-1.5 rounded-[12px] text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                            >
+                              {language === 'en' ? 'Cancel' : 'Batal'}
                             </button>
                           </div>
                         </div>
@@ -4457,8 +4577,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 <select
                   value={
                     isLecture
-                      ? lectureManualDraft.courseId || visibleCourses[0]?.id || ''
-                      : manualLogCourseId || visibleCourses[0]?.id || ''
+                      ? lectureManualDraft.courseId || filteredCourses[0]?.id || visibleCourses[0]?.id || ''
+                      : manualLogCourseId && filteredCourses.some((c) => c.id === manualLogCourseId)
+                        ? manualLogCourseId
+                        : filteredCourses[0]?.id || visibleCourses[0]?.id || ''
                   }
                   onChange={(e) => {
                     const nextId = e.target.value;
@@ -4467,6 +4589,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     } else {
                       setManualLogCourseId(nextId);
                       setManualLogOcc(courseOccMap[nextId] || '');
+                      setManualLogOccEdited(false);
                     }
                   }}
                   className="w-full min-h-[42px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] focus:outline-none focus:border-[var(--green)]"
@@ -4492,9 +4615,16 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   value={
                     isLecture
                       ? lectureManualDraft.occ
-                      : manualLogOcc ||
-                        courseOccMap[manualLogCourseId || visibleCourses[0]?.id || ''] ||
-                        ''
+                      : manualLogOccEdited
+                        ? manualLogOcc
+                        : manualLogOcc ||
+                          courseOccMap[
+                            manualLogCourseId &&
+                            filteredCourses.some((c) => c.id === manualLogCourseId)
+                              ? manualLogCourseId
+                              : filteredCourses[0]?.id || visibleCourses[0]?.id || ''
+                          ] ||
+                          ''
                   }
                   onChange={(e) => {
                     const val = e.target.value;
@@ -4502,6 +4632,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       setLectureManualDraft((prev) => ({ ...prev, occ: val }));
                     } else {
                       setManualLogOcc(val);
+                      setManualLogOccEdited(true);
                     }
                   }}
                   placeholder={
