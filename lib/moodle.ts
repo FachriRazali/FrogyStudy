@@ -1630,7 +1630,7 @@ async function getMoodleCourseUserGroups(
   const groupsByCourse = new Map<number, Map<number, string>>();
 
   await Promise.all(
-    courseIds.slice(0, 16).map(async (courseId) => {
+    courseIds.slice(0, 40).map(async (courseId) => {
       try {
         const res = await callMoodleRest<{
           groups?: Array<{ id: number; name: string; courseid?: number }>;
@@ -1708,7 +1708,16 @@ export async function getMoodleAttendanceOverview(
     if (gid === 0) {
       isMyGroup = true;
     } else if (userCourseGroupMap && userCourseGroupMap.size > 0) {
-      isMyGroup = userCourseGroupMap.has(gid);
+      if (userCourseGroupMap.has(gid)) {
+        isMyGroup = true;
+      } else {
+        const hasTutorialLikeGroup = Array.from(userCourseGroupMap.values()).some((gName) =>
+          /\b(?:occ(?:urrence)?|tut(?:orial)?|lab|group|kumpulan)\b/i.test(gName)
+        );
+        if (hasTutorialLikeGroup) {
+          isMyGroup = false;
+        }
+      }
     }
 
     return {
@@ -1826,7 +1835,7 @@ export async function getMoodleAttendanceOverview(
   // 2. Scan course contents across up to 24 courses to find any mod_attendance modules
   const nowSec = Math.floor(Date.now() / 1000);
   await Promise.all(
-    courses.slice(0, 24).map(async (course) => {
+    courses.slice(0, 40).map(async (course) => {
       try {
         const sections = await getMoodleCourseContents(normalizedBase, token, course.moodleCourseId);
         const userCourseGroupMap = groupsByCourse.get(course.moodleCourseId);
@@ -1891,7 +1900,7 @@ export async function getMoodleAttendanceOverview(
                     const bDiff = Math.abs(Number(b.sessdate || 0) - nowSec);
                     return aDiff - bDiff;
                   });
-                  for (const s of prioritizedSessions.slice(0, 180)) {
+                  for (const s of prioritizedSessions.slice(0, 400)) {
                     const sid = Number(s.id || 0);
                     if (!sid || seenSessionIds.has(sid)) continue;
                     seenSessionIds.add(sid);

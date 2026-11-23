@@ -1620,7 +1620,7 @@ async function getMoodleCourseUserGroups(baseUrl, token, moodleUserId, courseIds
   const userGroups = [];
   const groupsByCourse = /* @__PURE__ */ new Map();
   await Promise.all(
-    courseIds.slice(0, 16).map(async (courseId) => {
+    courseIds.slice(0, 40).map(async (courseId) => {
       try {
         const res = await callMoodleRest(baseUrl, token, "core_group_get_course_user_groups", {
           courseid: courseId,
@@ -1670,7 +1670,16 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
     if (gid === 0) {
       isMyGroup = true;
     } else if (userCourseGroupMap && userCourseGroupMap.size > 0) {
-      isMyGroup = userCourseGroupMap.has(gid);
+      if (userCourseGroupMap.has(gid)) {
+        isMyGroup = true;
+      } else {
+        const hasTutorialLikeGroup = Array.from(userCourseGroupMap.values()).some(
+          (gName) => /\b(?:occ(?:urrence)?|tut(?:orial)?|lab|group|kumpulan)\b/i.test(gName)
+        );
+        if (hasTutorialLikeGroup) {
+          isMyGroup = false;
+        }
+      }
     }
     return {
       groupId: gid > 0 ? gid : null,
@@ -1771,7 +1780,7 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
   }
   const nowSec = Math.floor(Date.now() / 1e3);
   await Promise.all(
-    courses.slice(0, 24).map(async (course) => {
+    courses.slice(0, 40).map(async (course) => {
       try {
         const sections = await getMoodleCourseContents(normalizedBase, token, course.moodleCourseId);
         const userCourseGroupMap = groupsByCourse.get(course.moodleCourseId);
@@ -1833,7 +1842,7 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
                     const bDiff = Math.abs(Number(b.sessdate || 0) - nowSec);
                     return aDiff - bDiff;
                   });
-                  for (const s of prioritizedSessions.slice(0, 180)) {
+                  for (const s of prioritizedSessions.slice(0, 400)) {
                     const sid = Number(s.id || 0);
                     if (!sid || seenSessionIds.has(sid)) continue;
                     seenSessionIds.add(sid);

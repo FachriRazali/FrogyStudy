@@ -598,4 +598,79 @@ describe('Moodle Attendance Overview & Submit Fixes', () => {
     expect(tutRes.submittedCount).toBe(1);
     expect(submittedByMode).toEqual([703]);
   });
+
+  it('does not mark Tutorial Occ sessions as isMyGroup=false when user only belongs to a non-tutorial group like Lecture Section A', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const bodyStr = String(init?.body || '');
+      if (bodyStr.includes('core_group_get_course_user_groups')) {
+        return new Response(
+          JSON.stringify({ groups: [{ id: 88, name: 'Lecture Section A' }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (bodyStr.includes('mod_attendance_get_courses_with_today_sessions')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (bodyStr.includes('core_course_get_contents')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              name: 'Attendance',
+              visible: 1,
+              modules: [
+                {
+                  id: 705,
+                  instance: 105,
+                  name: 'Tutorial Attendance',
+                  modname: 'attendance',
+                  visible: 1,
+                },
+              ],
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (bodyStr.includes('mod_attendance_get_sessions')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 801,
+              groupid: 11,
+              groupname: 'Tutorial Occ 1',
+              sessdate: nowSec,
+              duration: 3600,
+              studentscanmark: true,
+              description: 'Tutorial Occ 1',
+              statuses: [{ id: 1, acronym: 'P', description: 'Present' }],
+            },
+            {
+              id: 802,
+              groupid: 12,
+              groupname: 'Tutorial Occ 2',
+              sessdate: nowSec,
+              duration: 3600,
+              studentscanmark: true,
+              description: 'Tutorial Occ 2',
+              statuses: [{ id: 1, acronym: 'P', description: 'Present' }],
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected call: ${bodyStr}`);
+    });
+
+    const overview = await getMoodleAttendanceOverview('https://lms.example.ac.id', 'tok123', 7, [
+      { moodleCourseId: 404, shortname: 'WIA2001', fullname: 'Database' },
+    ]);
+
+    expect(overview.sessions).toHaveLength(2);
+    expect(overview.sessions.every((s) => s.isMyGroup === undefined)).toBe(true);
+  });
 });
