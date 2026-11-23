@@ -300,6 +300,10 @@ export function initDatabase() {
       session_type TEXT NOT NULL DEFAULT 'lecture',
       occ TEXT,
       session_date TEXT NOT NULL,
+      start_time TEXT,
+      end_time TEXT,
+      timezone TEXT DEFAULT 'Asia/Kuala_Lumpur',
+      schedule_id TEXT,
       status TEXT NOT NULL DEFAULT 'present',
       note TEXT NOT NULL DEFAULT '',
       source TEXT NOT NULL DEFAULT 'manual',
@@ -310,9 +314,128 @@ export function initDatabase() {
       FOREIGN KEY (attendance_course_id) REFERENCES attendance_courses(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS attendance_schedules (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      attendance_course_id TEXT,
+      moodle_course_id INTEGER,
+      course_code TEXT NOT NULL,
+      course_name TEXT NOT NULL,
+      session_type TEXT NOT NULL DEFAULT 'lecture',
+      occ TEXT,
+      day_of_week INTEGER NOT NULL,
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      allow_early_minutes INTEGER NOT NULL DEFAULT 0,
+      late_after_minutes INTEGER NOT NULL DEFAULT 15,
+      timezone TEXT NOT NULL DEFAULT 'Asia/Kuala_Lumpur',
+      manual_override_allowed INTEGER NOT NULL DEFAULT 1,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS lms_grades (
+      id TEXT PRIMARY KEY,
+      connection_id TEXT NOT NULL,
+      moodle_course_id INTEGER NOT NULL,
+      moodle_item_id INTEGER NOT NULL,
+      item_name TEXT NOT NULL,
+      item_module TEXT NOT NULL DEFAULT 'grade',
+      category_name TEXT NOT NULL DEFAULT '',
+      grade_raw REAL,
+      grade_min REAL,
+      grade_max REAL,
+      grade_formatted TEXT NOT NULL DEFAULT '-',
+      percentage_formatted TEXT NOT NULL DEFAULT '-',
+      weight_formatted TEXT NOT NULL DEFAULT '',
+      range_formatted TEXT NOT NULL DEFAULT '',
+      feedback TEXT NOT NULL DEFAULT '',
+      UNIQUE(connection_id, moodle_course_id, moodle_item_id),
+      FOREIGN KEY (connection_id) REFERENCES lms_connections(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS lms_quizzes (
+      id TEXT PRIMARY KEY,
+      connection_id TEXT NOT NULL,
+      moodle_course_id INTEGER NOT NULL,
+      moodle_quiz_id INTEGER NOT NULL,
+      cmid INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      intro TEXT NOT NULL DEFAULT '',
+      time_open TEXT,
+      time_close TEXT,
+      time_limit_minutes INTEGER NOT NULL DEFAULT 0,
+      attempts_allowed INTEGER NOT NULL DEFAULT 0,
+      attempts_count INTEGER NOT NULL DEFAULT 0,
+      best_grade REAL,
+      grade_max REAL,
+      url TEXT NOT NULL,
+      UNIQUE(connection_id, moodle_quiz_id),
+      FOREIGN KEY (connection_id) REFERENCES lms_connections(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS lms_calendar_events (
+      id TEXT PRIMARY KEY,
+      connection_id TEXT NOT NULL,
+      moodle_event_id INTEGER NOT NULL,
+      moodle_course_id INTEGER,
+      course_shortname TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      event_type TEXT NOT NULL DEFAULT 'course',
+      module_name TEXT,
+      start_at TEXT NOT NULL,
+      end_at TEXT,
+      url TEXT,
+      UNIQUE(connection_id, moodle_event_id),
+      FOREIGN KEY (connection_id) REFERENCES lms_connections(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS lms_groups (
+      id TEXT PRIMARY KEY,
+      connection_id TEXT NOT NULL,
+      moodle_course_id INTEGER NOT NULL,
+      moodle_group_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      members_json TEXT NOT NULL DEFAULT '[]',
+      UNIQUE(connection_id, moodle_course_id, moodle_group_id),
+      FOREIGN KEY (connection_id) REFERENCES lms_connections(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS lms_notifications (
+      id TEXT PRIMARY KEY,
+      connection_id TEXT NOT NULL,
+      moodle_notification_id INTEGER NOT NULL,
+      subject TEXT NOT NULL,
+      short_message TEXT NOT NULL DEFAULT '',
+      full_message TEXT NOT NULL DEFAULT '',
+      component TEXT NOT NULL DEFAULT 'mod_assign',
+      event_type TEXT NOT NULL DEFAULT '',
+      is_read INTEGER NOT NULL DEFAULT 0,
+      context_url TEXT,
+      created_at_moodle TEXT NOT NULL,
+      UNIQUE(connection_id, moodle_notification_id),
+      FOREIGN KEY (connection_id) REFERENCES lms_connections(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS lms_module_completions (
+      id TEXT PRIMARY KEY,
+      connection_id TEXT NOT NULL,
+      moodle_course_id INTEGER NOT NULL,
+      cmid INTEGER NOT NULL,
+      completed INTEGER NOT NULL DEFAULT 0,
+      time_completed TEXT,
+      UNIQUE(connection_id, cmid),
+      FOREIGN KEY (connection_id) REFERENCES lms_connections(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_att_courses_user ON attendance_courses(user_id);
     CREATE INDEX IF NOT EXISTS idx_att_records_course ON attendance_records(attendance_course_id);
     CREATE INDEX IF NOT EXISTS idx_att_records_user ON attendance_records(user_id, session_date);
+    CREATE INDEX IF NOT EXISTS idx_att_schedules_user ON attendance_schedules(user_id, day_of_week);
   `);
 
   try {
@@ -355,6 +478,21 @@ export function initDatabase() {
     db.exec(`ALTER TABLE lms_assignments ADD COLUMN grading_status TEXT NOT NULL DEFAULT 'notgraded'`);
   } catch {
     // Column already exists
+  }
+
+  for (const alterSql of [
+    `ALTER TABLE attendance_records ADD COLUMN start_time TEXT`,
+    `ALTER TABLE attendance_records ADD COLUMN end_time TEXT`,
+    `ALTER TABLE attendance_records ADD COLUMN timezone TEXT DEFAULT 'Asia/Kuala_Lumpur'`,
+    `ALTER TABLE attendance_records ADD COLUMN schedule_id TEXT`,
+    `ALTER TABLE lms_announcements ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE lms_announcements ADD COLUMN is_unread INTEGER NOT NULL DEFAULT 0`,
+  ]) {
+    try {
+      db.exec(alterSql);
+    } catch {
+      // Column already exists
+    }
   }
 
   seedInitialData();
@@ -1091,10 +1229,35 @@ export interface DbAttendanceRecord {
   sessionType: 'lecture' | 'tutorial';
   occ: string | null;
   sessionDate: string;
+  startTime: string | null;
+  endTime: string | null;
+  timezone: string | null;
+  scheduleId: string | null;
   status: 'present' | 'late' | 'excused' | 'absent';
   note: string;
   source: 'spectrum' | 'manual';
   moodleSessionId: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DbAttendanceSchedule {
+  id: string;
+  userId: string;
+  attendanceCourseId: string | null;
+  moodleCourseId: number | null;
+  courseCode: string;
+  courseName: string;
+  sessionType: 'lecture' | 'tutorial';
+  occ: string | null;
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+  allowEarlyMinutes: number;
+  lateAfterMinutes: number;
+  timezone: string;
+  manualOverrideAllowed: boolean;
+  isActive: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -1135,10 +1298,37 @@ function mapAttendanceRecordRow(row: Record<string, unknown>): DbAttendanceRecor
     sessionType: row.session_type === 'tutorial' ? 'tutorial' : 'lecture',
     occ: row.occ ? String(row.occ) : null,
     sessionDate: String(row.session_date),
+    startTime: row.start_time ? String(row.start_time) : null,
+    endTime: row.end_time ? String(row.end_time) : null,
+    timezone: row.timezone ? String(row.timezone) : null,
+    scheduleId: row.schedule_id ? String(row.schedule_id) : null,
     status,
     note: String(row.note ?? ''),
     source: row.source === 'spectrum' ? 'spectrum' : 'manual',
     moodleSessionId: row.moodle_session_id == null ? null : Number(row.moodle_session_id),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function mapAttendanceScheduleRow(row: Record<string, unknown>): DbAttendanceSchedule {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    attendanceCourseId: row.attendance_course_id ? String(row.attendance_course_id) : null,
+    moodleCourseId: row.moodle_course_id == null ? null : Number(row.moodle_course_id),
+    courseCode: String(row.course_code),
+    courseName: String(row.course_name),
+    sessionType: row.session_type === 'tutorial' ? 'tutorial' : 'lecture',
+    occ: row.occ ? String(row.occ) : null,
+    dayOfWeek: Number(row.day_of_week ?? 1),
+    startTime: String(row.start_time || '09:00'),
+    endTime: String(row.end_time || '10:00'),
+    allowEarlyMinutes: Number(row.allow_early_minutes ?? 0),
+    lateAfterMinutes: Number(row.late_after_minutes ?? 15),
+    timezone: String(row.timezone || 'Asia/Kuala_Lumpur'),
+    manualOverrideAllowed: Number(row.manual_override_allowed ?? 1) === 1,
+    isActive: Number(row.is_active ?? 1) === 1,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
@@ -1336,6 +1526,10 @@ export function createAttendanceRecord(
     sessionType?: 'lecture' | 'tutorial';
     occ?: string | null;
     sessionDate: string;
+    startTime?: string | null;
+    endTime?: string | null;
+    timezone?: string | null;
+    scheduleId?: string | null;
     status: 'present' | 'late' | 'excused' | 'absent';
     note?: string;
     source?: 'spectrum' | 'manual';
@@ -1375,8 +1569,8 @@ export function createAttendanceRecord(
   db.prepare(
     `INSERT INTO attendance_records (
        id, user_id, attendance_course_id, course_code, session_type, occ, session_date,
-       status, note, source, moodle_session_id, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       start_time, end_time, timezone, schedule_id, status, note, source, moodle_session_id, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     userId,
@@ -1385,6 +1579,10 @@ export function createAttendanceRecord(
     sessionType,
     occ ? occ.slice(0, 40) : null,
     input.sessionDate.slice(0, 32),
+    input.startTime ? input.startTime.slice(0, 10) : null,
+    input.endTime ? input.endTime.slice(0, 10) : null,
+    input.timezone ? input.timezone.slice(0, 64) : 'Asia/Kuala_Lumpur',
+    input.scheduleId ? input.scheduleId.slice(0, 128) : null,
     input.status,
     (input.note ?? '').slice(0, 240),
     input.source === 'spectrum' ? 'spectrum' : 'manual',
@@ -1458,4 +1656,206 @@ export function deleteAttendanceRecord(
   const updatedCourse = recalculateAttendanceCourseCounts(existing.attendance_course_id);
   return { deleted: true, course: updatedCourse };
 }
+
+export function listAttendanceSchedules(userId: string): DbAttendanceSchedule[] {
+  const rows = db
+    .prepare('SELECT * FROM attendance_schedules WHERE user_id = ? ORDER BY day_of_week ASC, start_time ASC')
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(mapAttendanceScheduleRow);
+}
+
+export function upsertAttendanceSchedule(
+  userId: string,
+  input: {
+    id?: string;
+    attendanceCourseId?: string | null;
+    moodleCourseId?: number | null;
+    courseCode: string;
+    courseName: string;
+    sessionType?: 'lecture' | 'tutorial';
+    occ?: string | null;
+    dayOfWeek: number;
+    startTime: string;
+    endTime: string;
+    allowEarlyMinutes?: number;
+    lateAfterMinutes?: number;
+    timezone?: string;
+    manualOverrideAllowed?: boolean;
+    isActive?: boolean;
+  }
+): DbAttendanceSchedule {
+  const now = new Date().toISOString();
+  const id =
+    input.id && /^[a-zA-Z0-9_-]{3,80}$/.test(input.id) ? input.id : createId('attsch');
+  const existing = db
+    .prepare('SELECT * FROM attendance_schedules WHERE id = ? AND user_id = ?')
+    .get(id, userId) as Record<string, unknown> | undefined;
+
+  const dayOfWeek = Math.max(0, Math.min(6, Math.round(input.dayOfWeek)));
+  const allowEarly = Math.max(0, Math.min(120, Math.round(input.allowEarlyMinutes ?? 0)));
+  const lateAfter = Math.max(0, Math.min(180, Math.round(input.lateAfterMinutes ?? 15)));
+  const sessionType = input.sessionType === 'tutorial' ? 'tutorial' : 'lecture';
+  const occ = input.occ ? input.occ.trim().slice(0, 40) : null;
+  const tz = (input.timezone || 'Asia/Kuala_Lumpur').trim().slice(0, 64);
+
+  if (existing) {
+    db.prepare(
+      `UPDATE attendance_schedules
+       SET attendance_course_id = ?, moodle_course_id = ?, course_code = ?, course_name = ?,
+           session_type = ?, occ = ?, day_of_week = ?, start_time = ?, end_time = ?,
+           allow_early_minutes = ?, late_after_minutes = ?, timezone = ?,
+           manual_override_allowed = ?, is_active = ?, updated_at = ?
+       WHERE id = ? AND user_id = ?`
+    ).run(
+      input.attendanceCourseId ?? existing.attendance_course_id,
+      input.moodleCourseId ?? existing.moodle_course_id,
+      input.courseCode.trim().slice(0, 40),
+      input.courseName.trim().slice(0, 180),
+      sessionType,
+      occ,
+      dayOfWeek,
+      input.startTime.trim().slice(0, 10),
+      input.endTime.trim().slice(0, 10),
+      allowEarly,
+      lateAfter,
+      tz,
+      input.manualOverrideAllowed !== undefined ? (input.manualOverrideAllowed ? 1 : 0) : existing.manual_override_allowed,
+      input.isActive !== undefined ? (input.isActive ? 1 : 0) : existing.is_active,
+      now,
+      id,
+      userId
+    );
+  } else {
+    db.prepare(
+      `INSERT INTO attendance_schedules (
+         id, user_id, attendance_course_id, moodle_course_id, course_code, course_name,
+         session_type, occ, day_of_week, start_time, end_time, allow_early_minutes, late_after_minutes,
+         timezone, manual_override_allowed, is_active, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      userId,
+      input.attendanceCourseId ?? null,
+      input.moodleCourseId ?? null,
+      input.courseCode.trim().slice(0, 40),
+      input.courseName.trim().slice(0, 180),
+      sessionType,
+      occ,
+      dayOfWeek,
+      input.startTime.trim().slice(0, 10),
+      input.endTime.trim().slice(0, 10),
+      allowEarly,
+      lateAfter,
+      tz,
+      input.manualOverrideAllowed === false ? 0 : 1,
+      input.isActive === false ? 0 : 1,
+      now,
+      now
+    );
+  }
+
+  const row = db
+    .prepare('SELECT * FROM attendance_schedules WHERE id = ?')
+    .get(id) as Record<string, unknown>;
+  return mapAttendanceScheduleRow(row);
+}
+
+export function deleteAttendanceSchedule(userId: string, scheduleId: string): boolean {
+  const res = db
+    .prepare('DELETE FROM attendance_schedules WHERE id = ? AND user_id = ?')
+    .run(scheduleId, userId);
+  return res.changes > 0;
+}
+
+export function awardLmsActionReward(
+  userId: string,
+  input: {
+    actionKey: string;
+    type: string;
+    xpDelta: number;
+    coinsDelta: number;
+    reason: string;
+  }
+): {
+  awarded: boolean;
+  xpGained: number;
+  coinsGained: number;
+  xp: number;
+  coins: number;
+  level: number;
+  streakCount: number;
+} {
+  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
+    | { xp: number; coins: number; streak_count: number; last_active_date: string }
+    | undefined;
+  if (!userRow) {
+    return {
+      awarded: false,
+      xpGained: 0,
+      coinsGained: 0,
+      xp: 0,
+      coins: 0,
+      level: 1,
+      streakCount: 0,
+    };
+  }
+
+  const dup = db
+    .prepare('SELECT id FROM transactions WHERE user_id = ? AND type = ? AND meta_json = ? LIMIT 1')
+    .get(userId, input.type, JSON.stringify({ actionKey: input.actionKey })) as
+    | { id: string }
+    | undefined;
+  if (dup) {
+    return {
+      awarded: false,
+      xpGained: 0,
+      coinsGained: 0,
+      xp: userRow.xp,
+      coins: userRow.coins,
+      level: calculateLevel(userRow.xp).level,
+      streakCount: userRow.streak_count,
+    };
+  }
+
+  const today = getTodayDateStr();
+  let newStreak = userRow.streak_count;
+  if (userRow.last_active_date !== today) {
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    newStreak = userRow.last_active_date === yesterday ? userRow.streak_count + 1 : Math.max(1, userRow.streak_count);
+  }
+
+  const nextXp = userRow.xp + Math.max(0, Math.round(input.xpDelta));
+  const nextCoins = userRow.coins + Math.max(0, Math.round(input.coinsDelta));
+
+  db.transaction(() => {
+    db.prepare(
+      'UPDATE users SET xp = ?, coins = ?, streak_count = ?, last_active_date = ? WHERE id = ?'
+    ).run(nextXp, nextCoins, newStreak, today, userId);
+
+    db.prepare(
+      `INSERT INTO transactions (id, user_id, type, xp_delta, coins_delta, reason, meta_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      createId('tx'),
+      userId,
+      input.type,
+      Math.max(0, Math.round(input.xpDelta)),
+      Math.max(0, Math.round(input.coinsDelta)),
+      input.reason.slice(0, 180),
+      JSON.stringify({ actionKey: input.actionKey }),
+      new Date().toISOString()
+    );
+  })();
+
+  return {
+    awarded: true,
+    xpGained: Math.max(0, Math.round(input.xpDelta)),
+    coinsGained: Math.max(0, Math.round(input.coinsDelta)),
+    xp: nextXp,
+    coins: nextCoins,
+    level: calculateLevel(nextXp).level,
+    streakCount: newStreak,
+  };
+}
+
 

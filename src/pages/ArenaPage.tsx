@@ -134,6 +134,8 @@ export function ArenaPage() {
     useApp();
   const [searchParams] = useSearchParams();
   const initialUrlTopic = searchParams.get('topic')?.trim() || '';
+  const initialUrlMode = (searchParams.get('mode') || '').trim().toLowerCase();
+  const initialHunter = initialUrlMode === 'hunter' || initialUrlMode === 'boss';
   const { sfxMuted: muted, toggleSfxMuted } = useLofiAudio();
   const { reward } = useReward();
   const reducedMotion = useReducedMotionPref();
@@ -142,8 +144,12 @@ export function ArenaPage() {
   const isEn = language === 'en';
 
   // Progressive 3-step flow: mode -> setup -> play (1 decision per screen)
-  const [arenaStep, setArenaStep] = useState<ArenaStep>(initialUrlTopic ? 'setup' : 'mode');
-  const [activeTab, setActiveTab] = useState<ArenaTab>(initialUrlTopic ? 'quiz' : 'flashcards');
+  const [arenaStep, setArenaStep] = useState<ArenaStep>(
+    initialHunter || initialUrlTopic ? 'setup' : 'mode'
+  );
+  const [activeTab, setActiveTab] = useState<ArenaTab>(
+    initialHunter ? 'hunter' : initialUrlTopic ? 'quiz' : 'flashcards'
+  );
 
   // Source / Generator Controls
   const [sourceMode, setSourceMode] = useState<SourceMode>(initialUrlTopic ? 'topic' : 'starter');

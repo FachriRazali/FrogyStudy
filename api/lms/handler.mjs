@@ -399,6 +399,10 @@ var AttendanceRecordCreateSchema = z.object({
   sessionType: z.enum(["lecture", "tutorial"]).optional(),
   occ: z.string().trim().max(40).nullable().optional(),
   sessionDate: z.string().trim().min(8).max(32),
+  startTime: z.string().trim().max(10).nullable().optional(),
+  endTime: z.string().trim().max(10).nullable().optional(),
+  timezone: z.string().trim().max(64).nullable().optional(),
+  scheduleId: z.string().trim().max(128).nullable().optional(),
   status: z.enum(["present", "late", "excused", "absent"]),
   note: z.string().trim().max(240).default(""),
   source: z.enum(["spectrum", "manual"]).default("manual"),
@@ -409,6 +413,54 @@ var AttendanceRecordUpdateSchema = z.object({
   sessionDate: z.string().trim().min(8).max(32).optional(),
   note: z.string().trim().max(240).optional(),
   occ: z.string().trim().max(40).nullable().optional()
+}).strict();
+var AttendanceScheduleUpsertSchema = z.object({
+  id: z.string().trim().min(1).max(128).optional(),
+  attendanceCourseId: z.string().trim().max(128).nullable().optional(),
+  moodleCourseId: z.number().int().min(0).max(99999999).nullable().optional(),
+  courseCode: z.string().trim().min(1, "Course code is required.").max(40),
+  courseName: z.string().trim().min(1, "Course name is required.").max(180),
+  sessionType: z.enum(["lecture", "tutorial"]).default("lecture"),
+  occ: z.string().trim().max(40).nullable().optional(),
+  dayOfWeek: z.number().int().min(0).max(6),
+  startTime: z.string().regex(/^\d{2}:\d{2}$/, "Start time must be HH:MM."),
+  endTime: z.string().regex(/^\d{2}:\d{2}$/, "End time must be HH:MM."),
+  allowEarlyMinutes: z.number().int().min(0).max(120).default(0),
+  lateAfterMinutes: z.number().int().min(0).max(180).default(15),
+  timezone: z.string().trim().min(2).max(64).default("Asia/Kuala_Lumpur"),
+  manualOverrideAllowed: z.boolean().default(true),
+  isActive: z.boolean().default(true)
+}).strict();
+var ScheduleGatedCheckInSchema = z.object({
+  scheduleId: z.string().trim().max(128).optional(),
+  attendanceCourseId: z.string().trim().max(128).optional(),
+  moodleCourseId: z.number().int().min(0).max(99999999).nullable().optional(),
+  moodleSessionId: z.number().int().min(1).max(99999999).nullable().optional(),
+  moodleStatusId: z.number().int().min(1).max(99999999).optional(),
+  courseCode: z.string().trim().max(40).optional(),
+  courseName: z.string().trim().max(180).optional(),
+  sessionType: z.enum(["lecture", "tutorial"]).default("lecture"),
+  occ: z.string().trim().max(40).nullable().optional(),
+  sessionDate: z.string().trim().min(8).max(32),
+  startTime: z.string().trim().max(10).nullable().optional(),
+  endTime: z.string().trim().max(10).nullable().optional(),
+  durationMinutes: z.number().int().min(5).max(480).optional(),
+  allowEarlyMinutes: z.number().int().min(0).max(120).optional(),
+  lateAfterMinutes: z.number().int().min(0).max(180).nullable().optional(),
+  timezone: z.string().trim().max(64).optional(),
+  status: z.enum(["present", "late", "excused", "absent"]).default("present"),
+  password: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(240).default(""),
+  allowManualOverride: z.boolean().optional()
+}).strict();
+var CourseModuleCompletionSchema = z.object({
+  cmid: z.number().int().min(1).max(99999999),
+  moodleCourseId: z.number().int().min(1).max(99999999).optional(),
+  moduleName: z.string().trim().max(180).optional(),
+  completed: z.boolean()
+}).strict();
+var NotificationReadSchema = z.object({
+  notificationId: z.number().int().min(1).max(999999999)
 }).strict();
 
 // api/_lib/security.ts
@@ -1348,27 +1400,33 @@ async function getMoodleAnnouncements(baseUrl, token, courseIds) {
     return [];
   }
   if (!Array.isArray(forums)) return [];
-  const newsForums = forums.filter((f) => f.type === "news").slice(0, 15);
+  const newsForums = forums.filter((f) => f.type === "news").concat(forums.filter((f) => f.type !== "news")).slice(0, 25);
   const announcements = [];
+  const seenDiscussionIds = /* @__PURE__ */ new Set();
   await Promise.all(
     newsForums.map(async (forum) => {
       try {
         const res = await callMoodleRest(normalizedBase, token, "mod_forum_get_forum_discussions", {
           forumid: forum.id,
-          perpage: 6,
+          perpage: 8,
           page: 0
         });
         for (const d of res?.discussions || []) {
           const discussionId = Number(d.discussion || d.id);
-          if (!discussionId) continue;
+          if (!discussionId || seenDiscussionIds.has(discussionId)) continue;
+          seenDiscussionIds.add(discussionId);
           const ts = Number(d.timemodified || d.created || Math.floor(Date.now() / 1e3));
+          const isUnread = typeof d.unread === "boolean" ? d.unread : typeof d.timeread === "number" ? Number(d.timeread) === 0 : false;
           announcements.push({
             moodleDiscussionId: discussionId,
             moodleCourseId: Number(forum.course),
+            forumId: Number(forum.id),
             title: String(d.name || d.subject || "Pengumuman Mata Kuliah"),
             message: String(d.message || ""),
             author: String(d.userfullname || "Dosen / Pengajar"),
-            postedAt: new Date(ts * 1e3).toISOString()
+            postedAt: new Date(ts * 1e3).toISOString(),
+            pinned: Boolean(d.pinned),
+            isUnread
           });
         }
       } catch (err) {
@@ -1386,27 +1444,80 @@ async function getMoodleCourseContents(baseUrl, token, moodleCourseId) {
     { courseid: moodleCourseId }
   );
   if (!Array.isArray(rawSections)) return [];
-  return rawSections.filter((s) => s.visible !== 0).map((section) => ({
+  const sections = rawSections.filter((s) => s.visible !== 0).map((section) => ({
     id: Number(section.id),
     name: String(section.name || "Topik Perkuliahan"),
     summary: String(section.summary || ""),
-    modules: (Array.isArray(section.modules) ? section.modules : []).filter((m) => m.visible !== 0).map((m) => ({
-      id: Number(m.id),
-      instance: m.instance ? Number(m.instance) : void 0,
-      name: String(m.name || "Materi"),
-      modname: String(m.modname || "resource"),
-      modplural: m.modplural ? String(m.modplural) : void 0,
-      description: m.description ? stripHtmlToPlainText(m.description, 400) : void 0,
-      url: m.url ? String(m.url) : void 0,
-      files: (Array.isArray(m.contents) ? m.contents : []).filter((f) => f.type === "file" && f.fileurl).map((f) => ({
-        filename: String(f.filename || "file"),
-        fileurl: String(f.fileurl),
-        filesize: Number(f.filesize || 0),
-        mimetype: String(f.mimetype || "application/octet-stream"),
-        timemodified: Number(f.timemodified || 0)
-      }))
-    }))
+    modules: (Array.isArray(section.modules) ? section.modules : []).filter((m) => m.visible !== 0).map((m) => {
+      const rawContents = Array.isArray(m.contents) ? m.contents : [];
+      const urlEntry = rawContents.find((c) => c.type === "url" && c.fileurl);
+      const pageContentEntry = rawContents.find(
+        (c) => (c.type === "content" || c.filename === "index.html") && c.content
+      );
+      const completionState = m.completiondata?.state;
+      const completed = typeof completionState === "number" ? completionState === 1 || completionState === 2 : void 0;
+      return {
+        id: Number(m.id),
+        instance: m.instance ? Number(m.instance) : void 0,
+        name: String(m.name || "Materi"),
+        modname: String(m.modname || "resource"),
+        modplural: m.modplural ? String(m.modplural) : void 0,
+        description: m.description ? stripHtmlToPlainText(m.description, 400) : void 0,
+        url: m.url ? String(m.url) : void 0,
+        externalUrl: urlEntry?.fileurl ? String(urlEntry.fileurl) : m.modname === "url" && m.url ? String(m.url) : void 0,
+        pageContentHtml: pageContentEntry?.content ? String(pageContentEntry.content) : void 0,
+        completed,
+        files: rawContents.filter((f) => f.type === "file" && f.fileurl).map((f) => ({
+          filename: String(f.filename || "file"),
+          fileurl: String(f.fileurl),
+          filesize: Number(f.filesize || 0),
+          mimetype: String(f.mimetype || "application/octet-stream"),
+          timemodified: Number(f.timemodified || 0)
+        }))
+      };
+    })
   })).filter((s) => s.modules.length > 0 || s.summary.trim().length > 0);
+  const pagesWithoutHtml = sections.flatMap((s) => s.modules).filter((m) => m.modname === "page" && !m.pageContentHtml);
+  if (pagesWithoutHtml.length > 0) {
+    try {
+      const pageRes = await callMoodleRest(
+        baseUrl,
+        token,
+        "mod_page_get_pages_by_courses",
+        { courseids: [moodleCourseId] }
+      );
+      const byCmid = /* @__PURE__ */ new Map();
+      const byInst = /* @__PURE__ */ new Map();
+      for (const p of pageRes?.pages || []) {
+        if (!p.content) continue;
+        if (p.coursemodule) byCmid.set(Number(p.coursemodule), String(p.content));
+        if (p.id) byInst.set(Number(p.id), String(p.content));
+      }
+      for (const m of pagesWithoutHtml) {
+        m.pageContentHtml = byCmid.get(m.id) || (m.instance ? byInst.get(m.instance) : void 0);
+      }
+    } catch (err) {
+      if (err instanceof MoodleTokenExpiredError) throw err;
+    }
+  }
+  return sections;
+}
+async function toggleMoodleActivityCompletion(baseUrl, token, cmid, completed) {
+  try {
+    await callMoodleRest(
+      baseUrl,
+      token,
+      "core_completion_update_activity_completion_status_manually",
+      {
+        cmid,
+        completed: completed ? 1 : 0
+      }
+    );
+    return { ok: true, cmid, completed };
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+    return { ok: true, cmid, completed, fallbackWebOnly: true };
+  }
 }
 function escapeHtmlText(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -1482,6 +1593,7 @@ async function getMoodleAssignmentSubmission(baseUrl, token, assignId, moodleUse
     }
   }
   let feedbackHtml = "";
+  const rubricCriteria = [];
   const feedbackPlugins = Array.isArray(data?.feedback?.plugins) ? data.feedback.plugins : [];
   for (const fp of feedbackPlugins) {
     if (fp.type === "comments") {
@@ -1489,6 +1601,44 @@ async function getMoodleAssignmentSubmission(baseUrl, token, assignId, moodleUse
       if (editor?.text) {
         feedbackHtml = String(editor.text);
       }
+    }
+    const rawCriteria = fp?.rubric?.criteria || fp?.gradingform?.criteria || fp?.criteria || (Array.isArray(fp?.fileareas) ? [] : null);
+    if (Array.isArray(rawCriteria)) {
+      for (let i = 0; i < rawCriteria.length; i++) {
+        const c = rawCriteria[i];
+        if (!c || typeof c !== "object") continue;
+        const levels = Array.isArray(c.levels) ? c.levels.map((lv) => ({
+          score: Number(lv.score ?? 0),
+          definition: stripHtmlToPlainText(String(lv.definition || ""), 300)
+        })) : void 0;
+        const inferredMax = c.maxscore !== void 0 ? Number(c.maxscore) : levels && levels.length > 0 ? Math.max(...levels.map((l) => l.score)) : null;
+        rubricCriteria.push({
+          id: Number(c.id || i + 1),
+          description: stripHtmlToPlainText(String(c.description || `Kriteria ${i + 1}`), 400),
+          maxScore: Number.isFinite(inferredMax) ? inferredMax : null,
+          score: c.score !== void 0 && c.score !== null ? Number(c.score) : null,
+          remark: stripHtmlToPlainText(String(c.remark || c.feedback || ""), 400),
+          levels
+        });
+      }
+    }
+  }
+  const gradingRubric = data?.feedback?.grade?.rubric || data?.gradinginfo?.rubric;
+  if (Array.isArray(gradingRubric?.criteria) && rubricCriteria.length === 0) {
+    for (let i = 0; i < gradingRubric.criteria.length; i++) {
+      const c = gradingRubric.criteria[i];
+      const levels = Array.isArray(c.levels) ? c.levels.map((lv) => ({
+        score: Number(lv.score ?? 0),
+        definition: stripHtmlToPlainText(String(lv.definition || ""), 300)
+      })) : void 0;
+      rubricCriteria.push({
+        id: Number(c.id || i + 1),
+        description: stripHtmlToPlainText(String(c.description || `Kriteria ${i + 1}`), 400),
+        maxScore: levels && levels.length > 0 ? Math.max(...levels.map((l) => l.score)) : null,
+        score: c.score !== void 0 && c.score !== null ? Number(c.score) : null,
+        remark: stripHtmlToPlainText(String(c.remark || ""), 400),
+        levels
+      });
     }
   }
   const locked = Boolean(attempt?.locked);
@@ -1507,6 +1657,7 @@ async function getMoodleAssignmentSubmission(baseUrl, token, assignId, moodleUse
     feedbackHtml,
     onlineText,
     submittedFiles,
+    rubricCriteria: rubricCriteria.length > 0 ? rubricCriteria : void 0,
     timemodified: submission?.timemodified && Number(submission.timemodified) > 0 ? new Date(Number(submission.timemodified) * 1e3).toISOString() : null
   };
 }
@@ -2281,7 +2432,7 @@ async function getMoodleGradesOverview(baseUrl, token, moodleUserId, courses) {
   const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
   const results = [];
   await Promise.all(
-    courses.slice(0, 8).map(async (course) => {
+    courses.slice(0, 40).map(async (course) => {
       try {
         const res = await callMoodleRest(
           normalizedBase,
@@ -2290,11 +2441,24 @@ async function getMoodleGradesOverview(baseUrl, token, moodleUserId, courses) {
           { courseid: course.moodleCourseId, userid: moodleUserId }
         );
         const items = res?.usergrades?.[0]?.gradeitems || [];
+        const categoryNames = /* @__PURE__ */ new Map();
         for (const item of items) {
-          const itemName = String(item.itemname || (item.itemtype === "course" ? "Total Mata Kuliah" : "")).trim();
+          if (item.itemtype === "category" && item.categoryid) {
+            categoryNames.set(
+              Number(item.categoryid),
+              stripHtmlToPlainText(String(item.itemname || ""), 80)
+            );
+          }
+        }
+        for (const item of items) {
+          const itemName = String(
+            item.itemname || (item.itemtype === "course" ? "Total Mata Kuliah" : "")
+          ).trim();
           if (!itemName) continue;
           const gradeFormatted = stripHtmlToPlainText(String(item.gradeformatted || "-"), 40) || "-";
           const percentageFormatted = stripHtmlToPlainText(String(item.percentageformatted || "-"), 24) || "-";
+          const weightFormatted = item.weightformatted ? stripHtmlToPlainText(String(item.weightformatted), 24) : void 0;
+          const rangeFormatted = item.rangeformatted ? stripHtmlToPlainText(String(item.rangeformatted), 40) : void 0;
           results.push({
             id: Number(item.id || results.length + 1),
             courseId: course.moodleCourseId,
@@ -2305,6 +2469,11 @@ async function getMoodleGradesOverview(baseUrl, token, moodleUserId, courses) {
             gradeFormatted,
             percentageFormatted,
             gradeMax: typeof item.grademax === "number" ? item.grademax : null,
+            gradeRaw: typeof item.graderaw === "number" ? item.graderaw : null,
+            gradeMin: typeof item.grademin === "number" ? item.grademin : null,
+            weightFormatted,
+            rangeFormatted,
+            categoryName: item.categoryid && categoryNames.has(Number(item.categoryid)) ? categoryNames.get(Number(item.categoryid)) : void 0,
             feedback: stripHtmlToPlainText(String(item.feedback || ""), 400)
           });
         }
@@ -2315,11 +2484,12 @@ async function getMoodleGradesOverview(baseUrl, token, moodleUserId, courses) {
   );
   return results;
 }
-async function getMoodleQuizzesOverview(baseUrl, token, courses) {
+async function getMoodleQuizzesOverview(baseUrl, token, courses, moodleUserId) {
   const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
   const courseIds = courses.map((c) => c.moodleCourseId);
   if (courseIds.length === 0) return [];
   const courseMap = new Map(courses.map((c) => [c.moodleCourseId, c]));
+  let quizzes = [];
   try {
     const res = await callMoodleRest(
       normalizedBase,
@@ -2327,7 +2497,7 @@ async function getMoodleQuizzesOverview(baseUrl, token, courses) {
       "mod_quiz_get_quizzes_by_courses",
       { courseids: courseIds }
     );
-    return (res?.quizzes || []).map((q) => {
+    quizzes = (res?.quizzes || []).map((q) => {
       const cid = Number(q.course);
       const c = courseMap.get(cid);
       const cmid = Number(q.coursemodule || q.id);
@@ -2343,6 +2513,7 @@ async function getMoodleQuizzesOverview(baseUrl, token, courses) {
         timeClose: q.timeclose && Number(q.timeclose) > 0 ? new Date(Number(q.timeclose) * 1e3).toISOString() : null,
         timeLimitMinutes: Math.round(Number(q.timelimit || 0) / 60),
         attemptsAllowed: Number(q.attempts || 0),
+        gradeMax: typeof q.grade === "number" ? Number(q.grade) : null,
         url: `${normalizedBase}/mod/quiz/view.php?id=${cmid}`
       };
     });
@@ -2350,6 +2521,50 @@ async function getMoodleQuizzesOverview(baseUrl, token, courses) {
     if (err instanceof MoodleTokenExpiredError) throw err;
     return [];
   }
+  if (moodleUserId && quizzes.length > 0) {
+    const slice = quizzes.slice(0, 25);
+    const chunkSize = 5;
+    for (let i = 0; i < slice.length; i += chunkSize) {
+      await Promise.all(
+        slice.slice(i, i + chunkSize).map(async (q) => {
+          try {
+            const [attemptsRes, bestRes] = await Promise.all([
+              callMoodleRest(
+                normalizedBase,
+                token,
+                "mod_quiz_get_user_attempts",
+                { quizid: q.id, userid: moodleUserId, status: "all" }
+              ).catch((err) => {
+                if (err instanceof MoodleTokenExpiredError) throw err;
+                return null;
+              }),
+              callMoodleRest(
+                normalizedBase,
+                token,
+                "mod_quiz_get_user_best_grade",
+                { quizid: q.id, userid: moodleUserId }
+              ).catch((err) => {
+                if (err instanceof MoodleTokenExpiredError) throw err;
+                return null;
+              })
+            ]);
+            if (attemptsRes && Array.isArray(attemptsRes.attempts)) {
+              q.attemptsCount = attemptsRes.attempts.length;
+              const last = attemptsRes.attempts[attemptsRes.attempts.length - 1];
+              if (last?.state) q.lastAttemptState = String(last.state);
+            }
+            if (bestRes && bestRes.hasgrade && bestRes.grade !== void 0 && bestRes.grade !== null) {
+              const num = Number(bestRes.grade);
+              if (Number.isFinite(num)) q.bestGrade = num;
+            }
+          } catch (err) {
+            if (err instanceof MoodleTokenExpiredError) throw err;
+          }
+        })
+      );
+    }
+  }
+  return quizzes;
 }
 async function getMoodleForumPosts(baseUrl, token, discussionId) {
   const res = await callMoodleRest(
@@ -2394,6 +2609,405 @@ async function createMoodleForumDiscussion(baseUrl, token, forumId, subject, mes
   );
   return { discussionId: Number(res?.discussionid || 0) };
 }
+async function getMoodleCalendarEvents(baseUrl, token, courses) {
+  const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
+  const courseMap = new Map(courses.map((c) => [c.moodleCourseId, c]));
+  const courseIds = courses.map((c) => c.moodleCourseId);
+  const nowSec = Math.floor(Date.now() / 1e3);
+  const startSec = nowSec - 14 * 86400;
+  const endSec = nowSec + 60 * 86400;
+  const eventsById = /* @__PURE__ */ new Map();
+  try {
+    const calRes = await callMoodleRest(
+      normalizedBase,
+      token,
+      "core_calendar_get_calendar_events",
+      {
+        events: {
+          courseids: courseIds.length > 0 ? courseIds : void 0
+        },
+        options: {
+          timestart: startSec,
+          timeend: endSec,
+          userevents: 1,
+          siteevents: 1
+        }
+      }
+    );
+    for (const ev of calRes?.events || []) {
+      const id = Number(ev.id || 0);
+      if (!id) continue;
+      const cid = Number(ev.courseid || ev.course?.id || 0);
+      const course = courseMap.get(cid);
+      const startTs = Number(ev.timestart || 0);
+      if (!startTs) continue;
+      const duration = Number(ev.timeduration || 0);
+      eventsById.set(id, {
+        id,
+        courseId: cid,
+        courseShortname: course?.shortname || (cid ? `COURSE-${cid}` : "SPeCTRUM"),
+        courseFullname: course?.fullname || String(ev.course?.fullname || "Academic Calendar"),
+        title: String(ev.name || "Acara Akademik"),
+        description: stripHtmlToPlainText(String(ev.description || ""), 600),
+        eventType: String(ev.eventtype || "course"),
+        moduleName: String(ev.modulename || ev.eventtype || "calendar"),
+        startAt: new Date(startTs * 1e3).toISOString(),
+        endAt: duration > 0 ? new Date((startTs + duration) * 1e3).toISOString() : null,
+        url: String(
+          ev.url || (cid ? `${normalizedBase}/course/view.php?id=${cid}` : `${normalizedBase}/calendar/view.php`)
+        )
+      });
+    }
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+  }
+  try {
+    const actionRes = await callMoodleRest(
+      normalizedBase,
+      token,
+      "core_calendar_get_action_events_by_timesort",
+      {
+        timesortfrom: startSec,
+        timesortto: endSec,
+        limitnum: 50
+      }
+    );
+    for (const ev of actionRes?.events || []) {
+      const id = Number(ev.id || 0);
+      if (!id || eventsById.has(id)) continue;
+      const cid = Number(ev.course?.id || ev.courseid || 0);
+      const course = courseMap.get(cid);
+      const startTs = Number(ev.timesort || ev.timestart || 0);
+      if (!startTs) continue;
+      const duration = Number(ev.timeduration || 0);
+      eventsById.set(id, {
+        id,
+        courseId: cid,
+        courseShortname: course?.shortname || String(ev.course?.shortname || (cid ? `COURSE-${cid}` : "SPeCTRUM")),
+        courseFullname: course?.fullname || String(ev.course?.fullname || "Academic Calendar"),
+        title: String(ev.name || "Aktivitas LMS"),
+        description: stripHtmlToPlainText(String(ev.description || ""), 600),
+        eventType: String(ev.eventtype || "action"),
+        moduleName: String(ev.modulename || "calendar"),
+        startAt: new Date(startTs * 1e3).toISOString(),
+        endAt: duration > 0 ? new Date((startTs + duration) * 1e3).toISOString() : null,
+        url: String(
+          ev.url || (cid ? `${normalizedBase}/course/view.php?id=${cid}` : `${normalizedBase}/calendar/view.php`)
+        )
+      });
+    }
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+  }
+  return Array.from(eventsById.values()).sort((a, b) => a.startAt.localeCompare(b.startAt));
+}
+async function getMoodleCourseGroupsWithMembers(baseUrl, token, moodleUserId, courses) {
+  const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
+  const details = [];
+  await Promise.all(
+    courses.slice(0, 30).map(async (course) => {
+      try {
+        const res = await callMoodleRest(normalizedBase, token, "core_group_get_course_user_groups", {
+          courseid: course.moodleCourseId,
+          userid: moodleUserId
+        });
+        const groups = Array.isArray(res?.groups) ? res.groups : [];
+        for (const g of groups) {
+          const gid = Number(g.id || 0);
+          if (!gid) continue;
+          let members = [];
+          let membersRestricted = false;
+          try {
+            const memRes = await callMoodleRest(
+              normalizedBase,
+              token,
+              "core_group_get_group_members",
+              { groupids: [gid] }
+            );
+            const userIds = Array.isArray(memRes?.[0]?.userids) ? memRes[0].userids.slice(0, 40) : [];
+            if (userIds.length > 0) {
+              try {
+                const users = await callMoodleRest(
+                  normalizedBase,
+                  token,
+                  "core_user_get_users_by_id",
+                  { userids: userIds }
+                );
+                members = (Array.isArray(users) ? users : []).map((u) => ({
+                  id: Number(u.id),
+                  fullname: String(u.fullname || `${u.firstname || ""} ${u.lastname || ""}`.trim() || `User ${u.id}`),
+                  email: u.email ? String(u.email) : void 0,
+                  profileImageUrl: u.profileimageurlsmall ? String(u.profileimageurlsmall) : void 0
+                }));
+              } catch (userErr) {
+                if (userErr instanceof MoodleTokenExpiredError) throw userErr;
+                membersRestricted = true;
+              }
+            }
+          } catch (memErr) {
+            if (memErr instanceof MoodleTokenExpiredError) throw memErr;
+            try {
+              const enrolled = await callMoodleRest(
+                normalizedBase,
+                token,
+                "core_enrol_get_enrolled_users",
+                {
+                  courseid: course.moodleCourseId,
+                  options: [{ name: "groupid", value: gid }]
+                }
+              );
+              members = (Array.isArray(enrolled) ? enrolled : []).slice(0, 40).map((u) => ({
+                id: Number(u.id),
+                fullname: String(u.fullname || `User ${u.id}`),
+                email: u.email ? String(u.email) : void 0,
+                profileImageUrl: u.profileimageurlsmall ? String(u.profileimageurlsmall) : void 0,
+                role: Array.isArray(u.roles) && u.roles[0]?.shortname ? String(u.roles[0].shortname) : void 0
+              }));
+            } catch (enrolErr) {
+              if (enrolErr instanceof MoodleTokenExpiredError) throw enrolErr;
+              membersRestricted = true;
+            }
+          }
+          details.push({
+            courseId: course.moodleCourseId,
+            courseShortname: course.shortname,
+            courseFullname: course.fullname,
+            groupId: gid,
+            name: String(g.name || `Group ${gid}`),
+            description: stripHtmlToPlainText(String(g.description || ""), 300),
+            members,
+            membersRestricted
+          });
+        }
+      } catch (err) {
+        if (err instanceof MoodleTokenExpiredError) throw err;
+      }
+    })
+  );
+  return details;
+}
+async function getMoodleNotifications(baseUrl, token, moodleUserId) {
+  const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
+  const results = [];
+  const seenIds = /* @__PURE__ */ new Set();
+  try {
+    const res = await callMoodleRest(
+      normalizedBase,
+      token,
+      "message_popup_get_popup_notifications",
+      {
+        useridto: moodleUserId,
+        newestfirst: 1,
+        limit: 30,
+        offset: 0
+      }
+    );
+    for (const n of res?.notifications || []) {
+      const id = Number(n.id || 0);
+      if (!id || seenIds.has(id)) continue;
+      seenIds.add(id);
+      const ts = Number(n.timecreated || Math.floor(Date.now() / 1e3));
+      results.push({
+        id,
+        subject: stripHtmlToPlainText(String(n.subject || "Notifikasi SPeCTRUM"), 200),
+        shortMessage: stripHtmlToPlainText(
+          String(n.shortenedsubject || n.smallmessage || n.fullmessage || ""),
+          240
+        ),
+        fullMessage: stripHtmlToPlainText(String(n.fullmessage || n.smallmessage || ""), 1200),
+        component: String(n.component || "moodle"),
+        eventType: String(n.eventtype || "notification"),
+        createdAt: new Date(ts * 1e3).toISOString(),
+        isRead: Boolean(n.read),
+        contextUrl: n.contexturl ? String(n.contexturl) : null,
+        senderName: n.userfromfullname ? String(n.userfromfullname) : null
+      });
+    }
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+  }
+  if (results.length < 10) {
+    try {
+      const convRes = await callMoodleRest(
+        normalizedBase,
+        token,
+        "core_message_get_conversations",
+        { userid: moodleUserId, limitfrom: 0, limitnum: 10 }
+      );
+      for (const conv of convRes?.conversations || []) {
+        const lastMsg = Array.isArray(conv.messages) ? conv.messages[0] : null;
+        if (!lastMsg) continue;
+        const synthId = Number(lastMsg.id || 0) + 9e8;
+        if (seenIds.has(synthId)) continue;
+        seenIds.add(synthId);
+        const sender = Array.isArray(conv.members) && conv.members[0]?.fullname ? String(conv.members[0].fullname) : String(conv.name || "Pesan SPeCTRUM");
+        results.push({
+          id: synthId,
+          subject: `Pesan dari ${sender}`,
+          shortMessage: stripHtmlToPlainText(String(lastMsg.text || ""), 240),
+          fullMessage: stripHtmlToPlainText(String(lastMsg.text || ""), 1200),
+          component: "core_message",
+          eventType: "instantmessage",
+          createdAt: lastMsg.timecreated ? new Date(Number(lastMsg.timecreated) * 1e3).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+          isRead: Boolean(conv.isread),
+          contextUrl: `${normalizedBase}/message/index.php`,
+          senderName: sender
+        });
+      }
+    } catch (err) {
+      if (err instanceof MoodleTokenExpiredError) throw err;
+    }
+  }
+  return results.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+async function markMoodleNotificationRead(baseUrl, token, notificationId) {
+  try {
+    await callMoodleRest(
+      baseUrl,
+      token,
+      "core_message_mark_notification_read",
+      { notificationid: notificationId }
+    );
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+    return { ok: true };
+  }
+}
+
+// src/lib/attendanceSchedule.ts
+var DEFAULT_ATTENDANCE_TIMEZONE = "Asia/Kuala_Lumpur";
+function normalizeTimezone(tz) {
+  const candidate = (tz || "").trim() || DEFAULT_ATTENDANCE_TIMEZONE;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: candidate }).format(/* @__PURE__ */ new Date());
+    return candidate;
+  } catch {
+    return DEFAULT_ATTENDANCE_TIMEZONE;
+  }
+}
+function getZonedParts(dateInput, timeZone) {
+  const d = typeof dateInput === "number" ? new Date(dateInput) : dateInput;
+  const tz = normalizeTimezone(timeZone);
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+    weekday: "short"
+  });
+  const parts = fmt.formatToParts(d);
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== "literal") map[p.type] = p.value;
+  }
+  const year = Number(map.year || d.getUTCFullYear());
+  const month = Number(map.month || d.getUTCMonth() + 1);
+  const day = Number(map.day || d.getUTCDate());
+  let hour = Number(map.hour || 0);
+  if (hour === 24) hour = 0;
+  const minute = Number(map.minute || 0);
+  const second = Number(map.second || 0);
+  const weekdayMap = {
+    Sun: 0,
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6
+  };
+  const dayOfWeek = weekdayMap[map.weekday || ""] ?? new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  const ymd = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const hhmm = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  return { year, month, day, hour, minute, second, dayOfWeek, ymd, hhmm };
+}
+function zonedWallClockToUtcMs(ymd, hhmm, timeZone) {
+  const [yStr, mStr, dStr] = ymd.slice(0, 10).split("-");
+  const [hStr, minStr] = hhmm.slice(0, 5).split(":");
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const day = Number(dStr);
+  const hour = Number(hStr || 0);
+  const minute = Number(minStr || 0);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return Date.now();
+  }
+  const guessUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  const tz = normalizeTimezone(timeZone);
+  const rendered = getZonedParts(guessUtc, tz);
+  const renderedAsUtc = Date.UTC(
+    rendered.year,
+    rendered.month - 1,
+    rendered.day,
+    rendered.hour,
+    rendered.minute,
+    0,
+    0
+  );
+  const offsetMs = renderedAsUtc - guessUtc;
+  const corrected = guessUtc - offsetMs;
+  const check = getZonedParts(corrected, tz);
+  const checkAsUtc = Date.UTC(check.year, check.month - 1, check.day, check.hour, check.minute, 0, 0);
+  const diff2 = checkAsUtc - Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  return corrected - diff2;
+}
+function evaluateSessionWindow(input, nowMs = Date.now()) {
+  const tz = normalizeTimezone(input.timezone);
+  const allowEarly = Math.max(0, Math.min(120, Math.round(input.allowEarlyMinutes ?? 0)));
+  const lateAfter = typeof input.lateAfterMinutes === "number" && input.lateAfterMinutes >= 0 ? Math.round(input.lateAfterMinutes) : null;
+  let startMs;
+  let endMs;
+  let opensAtLabel;
+  let closesAtLabel;
+  const hasExplicitTimes = typeof input.startTime === "string" && /^\d{1,2}:\d{2}/.test(input.startTime.trim()) && typeof input.endTime === "string" && /^\d{1,2}:\d{2}/.test(input.endTime.trim());
+  if (hasExplicitTimes) {
+    const ymd = input.sessionDate.includes("T") ? getZonedParts(Date.parse(input.sessionDate), tz).ymd : input.sessionDate.slice(0, 10);
+    const startClock = input.startTime.trim().slice(0, 5);
+    const endClock = input.endTime.trim().slice(0, 5);
+    startMs = zonedWallClockToUtcMs(ymd, startClock, tz);
+    endMs = zonedWallClockToUtcMs(ymd, endClock, tz);
+    if (endMs <= startMs) {
+      endMs = startMs + 60 * 6e4;
+    }
+    const effectiveStartPreview = new Date(startMs - allowEarly * 6e4);
+    opensAtLabel = allowEarly > 0 ? getZonedParts(effectiveStartPreview, tz).hhmm : startClock;
+    closesAtLabel = endClock;
+  } else {
+    const parsedStart = Date.parse(input.sessionDate);
+    startMs = Number.isFinite(parsedStart) ? parsedStart : nowMs;
+    const durationMin = Math.max(5, Math.min(480, Math.round(input.durationMinutes ?? 60)));
+    endMs = startMs + durationMin * 6e4;
+    opensAtLabel = getZonedParts(startMs - allowEarly * 6e4, tz).hhmm;
+    closesAtLabel = getZonedParts(endMs, tz).hhmm;
+  }
+  const effectiveStartMs = startMs - allowEarly * 6e4;
+  let state;
+  if (nowMs < effectiveStartMs) {
+    state = "upcoming";
+  } else if (nowMs <= endMs) {
+    state = "active";
+  } else {
+    state = "closed";
+  }
+  const isLateWindow = state === "active" && lateAfter !== null && nowMs > startMs + lateAfter * 6e4;
+  return {
+    state,
+    effectiveStartMs,
+    startMs,
+    endMs,
+    remainingToOpenMs: Math.max(0, effectiveStartMs - nowMs),
+    remainingToCloseMs: Math.max(0, endMs - nowMs),
+    isLateWindow,
+    opensAtLabel,
+    closesAtLabel,
+    timezone: tz
+  };
+}
 
 // api/_handlers/lms.ts
 var LMS_COOKIE_NAME = "frogy_lms_session";
@@ -2405,12 +3019,15 @@ function loadTrackerState() {
       const raw = JSON.parse(fs2.readFileSync(TRACKER_PERSIST_FILE, "utf8"));
       return {
         courses: Array.isArray(raw?.courses) ? raw.courses : [],
-        records: Array.isArray(raw?.records) ? raw.records : []
+        records: Array.isArray(raw?.records) ? raw.records : [],
+        schedules: Array.isArray(raw?.schedules) ? raw.schedules : [],
+        completedCmids: Array.isArray(raw?.completedCmids) ? raw.completedCmids.map(Number) : [],
+        readNotificationIds: Array.isArray(raw?.readNotificationIds) ? raw.readNotificationIds.map(Number) : []
       };
     }
   } catch {
   }
-  return { courses: [], records: [] };
+  return { courses: [], records: [], schedules: [], completedCmids: [], readNotificationIds: [] };
 }
 function saveTrackerState(state) {
   try {
@@ -2516,6 +3133,10 @@ function upsertTrackerRecord(state, userId, input) {
     sessionType: input.sessionType === "tutorial" || course.sessionType === "tutorial" ? "tutorial" : "lecture",
     occ: input.occ !== void 0 ? input.occ : course.occ,
     sessionDate: String(input.sessionDate).slice(0, 32),
+    startTime: input.startTime ? String(input.startTime).slice(0, 10) : null,
+    endTime: input.endTime ? String(input.endTime).slice(0, 10) : null,
+    timezone: input.timezone ? String(input.timezone).slice(0, 64) : "Asia/Kuala_Lumpur",
+    scheduleId: input.scheduleId ? String(input.scheduleId).slice(0, 128) : null,
     status: input.status,
     note: String(input.note ?? "").slice(0, 240),
     source: input.source === "spectrum" ? "spectrum" : "manual",
@@ -2526,6 +3147,54 @@ function upsertTrackerRecord(state, userId, input) {
   state.records.unshift(created);
   recalcCourse(state, course.id);
   return { record: created, course };
+}
+function upsertTrackerSchedule(state, userId, input) {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const id = input.id && /^[a-zA-Z0-9_-]{3,80}$/.test(String(input.id)) ? String(input.id) : makeTrackerId("attsch");
+  const existing = state.schedules.find((s) => s.id === id && s.userId === userId);
+  const sessionType = input.sessionType === "tutorial" ? "tutorial" : "lecture";
+  const occ = input.occ ? String(input.occ).trim().slice(0, 40) : null;
+  const tz = String(input.timezone || "Asia/Kuala_Lumpur").trim().slice(0, 64);
+  if (existing) {
+    existing.attendanceCourseId = input.attendanceCourseId !== void 0 ? input.attendanceCourseId : existing.attendanceCourseId;
+    existing.moodleCourseId = input.moodleCourseId !== void 0 ? input.moodleCourseId : existing.moodleCourseId;
+    existing.courseCode = String(input.courseCode).trim().slice(0, 40);
+    existing.courseName = String(input.courseName).trim().slice(0, 180);
+    existing.sessionType = sessionType;
+    existing.occ = occ;
+    existing.dayOfWeek = Math.max(0, Math.min(6, Math.round(Number(input.dayOfWeek))));
+    existing.startTime = String(input.startTime).trim().slice(0, 10);
+    existing.endTime = String(input.endTime).trim().slice(0, 10);
+    existing.allowEarlyMinutes = Math.max(0, Math.min(120, Math.round(Number(input.allowEarlyMinutes ?? 0))));
+    existing.lateAfterMinutes = Math.max(0, Math.min(180, Math.round(Number(input.lateAfterMinutes ?? 15))));
+    existing.timezone = tz;
+    existing.manualOverrideAllowed = input.manualOverrideAllowed !== void 0 ? Boolean(input.manualOverrideAllowed) : existing.manualOverrideAllowed;
+    existing.isActive = input.isActive !== void 0 ? Boolean(input.isActive) : existing.isActive;
+    existing.updatedAt = now;
+    return existing;
+  }
+  const created = {
+    id,
+    userId,
+    attendanceCourseId: input.attendanceCourseId ?? null,
+    moodleCourseId: input.moodleCourseId ?? null,
+    courseCode: String(input.courseCode).trim().slice(0, 40),
+    courseName: String(input.courseName).trim().slice(0, 180),
+    sessionType,
+    occ,
+    dayOfWeek: Math.max(0, Math.min(6, Math.round(Number(input.dayOfWeek)))),
+    startTime: String(input.startTime).trim().slice(0, 10),
+    endTime: String(input.endTime).trim().slice(0, 10),
+    allowEarlyMinutes: Math.max(0, Math.min(120, Math.round(Number(input.allowEarlyMinutes ?? 0)))),
+    lateAfterMinutes: Math.max(0, Math.min(180, Math.round(Number(input.lateAfterMinutes ?? 15)))),
+    timezone: tz,
+    manualOverrideAllowed: input.manualOverrideAllowed !== false,
+    isActive: input.isActive !== false,
+    createdAt: now,
+    updatedAt: now
+  };
+  state.schedules.push(created);
+  return created;
 }
 function sendJson(res, status, payload) {
   if (typeof res?.setHeader === "function") {
@@ -2767,12 +3436,15 @@ async function fetchAndBuildState(session, options) {
       courseShortname: c.shortname,
       courseFullname: c.fullname,
       moodleDiscussionId: n.moodleDiscussionId,
+      forumId: n.forumId,
       title: n.title,
       message: n.message || "",
       author: n.author || "Dosen",
-      postedAt: n.postedAt
+      postedAt: n.postedAt,
+      pinned: Boolean(n.pinned),
+      isUnread: Boolean(n.isUnread)
     };
-  }).filter((item) => item !== null).sort((a, b) => b.postedAt.localeCompare(a.postedAt));
+  }).filter((item) => item !== null).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.postedAt.localeCompare(a.postedAt));
   return {
     connected: true,
     stateless: true,
@@ -2936,7 +3608,33 @@ async function handler(req, res) {
         return sendJson(res, 400, { error: "ID mata kuliah LMS tidak valid." });
       }
       const sections = await getMoodleCourseContents(session.baseUrl, session.token, moodleCourseId);
+      const trackerState = loadTrackerState();
+      if (trackerState.completedCmids.length > 0) {
+        const doneSet = new Set(trackerState.completedCmids);
+        for (const sec of sections) {
+          for (const mod of sec.modules) {
+            if (doneSet.has(mod.id)) mod.completed = true;
+          }
+        }
+      }
       return sendJson(res, 200, { sections });
+    }
+    if (method === "POST" && subRoute === "courses/completion") {
+      const session = readLmsSessionFromCookie(req, user.uid);
+      const parsed = parseWithSchema(CourseModuleCompletionSchema, await readJsonBody(req));
+      const result = await toggleMoodleActivityCompletion(
+        session.baseUrl,
+        session.token,
+        parsed.cmid,
+        parsed.completed
+      );
+      const trackerState = loadTrackerState();
+      const set = new Set(trackerState.completedCmids);
+      if (parsed.completed) set.add(parsed.cmid);
+      else set.delete(parsed.cmid);
+      trackerState.completedCmids = Array.from(set);
+      saveTrackerState(trackerState);
+      return sendJson(res, 200, { ...result, reward: null });
     }
     if (method === "GET" && subRoute === "file") {
       const session = readLmsSessionFromCookie(req, user.uid);
@@ -3280,6 +3978,138 @@ async function handler(req, res) {
         return sendJson(res, 200, { deleted: true, course });
       }
     }
+    if (method === "GET" && subRoute === "attendance/schedules") {
+      const trackerState = loadTrackerState();
+      return sendJson(res, 200, {
+        schedules: trackerState.schedules.filter((s) => s.userId === user.uid)
+      });
+    }
+    if (method === "POST" && subRoute === "attendance/schedules") {
+      const parsed = parseWithSchema(AttendanceScheduleUpsertSchema, await readJsonBody(req));
+      const trackerState = loadTrackerState();
+      const schedule = upsertTrackerSchedule(trackerState, user.uid, parsed);
+      saveTrackerState(trackerState);
+      return sendJson(res, 201, { schedule });
+    }
+    const attSchedMatch = /^attendance\/schedules\/([^/]+)$/.exec(subRoute);
+    if (attSchedMatch) {
+      const schedId = attSchedMatch[1];
+      const trackerState = loadTrackerState();
+      if (method === "PATCH") {
+        const parsed = parseWithSchema(AttendanceScheduleUpsertSchema, await readJsonBody(req));
+        const schedule = upsertTrackerSchedule(trackerState, user.uid, { ...parsed, id: schedId });
+        saveTrackerState(trackerState);
+        return sendJson(res, 200, { schedule });
+      }
+      if (method === "DELETE") {
+        const before = trackerState.schedules.length;
+        trackerState.schedules = trackerState.schedules.filter(
+          (s) => !(s.id === schedId && s.userId === user.uid)
+        );
+        if (trackerState.schedules.length === before) {
+          return sendJson(res, 404, { error: "Jadwal kelas berulang tidak ditemukan." });
+        }
+        saveTrackerState(trackerState);
+        return sendJson(res, 200, { deleted: true });
+      }
+    }
+    if (method === "POST" && subRoute === "attendance/check-in") {
+      const parsed = parseWithSchema(ScheduleGatedCheckInSchema, await readJsonBody(req));
+      const trackerState = loadTrackerState();
+      const matchedSchedule = parsed.scheduleId ? trackerState.schedules.find((s) => s.id === parsed.scheduleId && s.userId === user.uid) : void 0;
+      const targetCourse = parsed.attendanceCourseId ? trackerState.courses.find(
+        (c) => c.id === parsed.attendanceCourseId && c.userId === user.uid
+      ) : matchedSchedule?.attendanceCourseId ? trackerState.courses.find(
+        (c) => c.id === matchedSchedule.attendanceCourseId && c.userId === user.uid
+      ) : void 0;
+      const startTime = parsed.startTime ?? matchedSchedule?.startTime ?? null;
+      const endTime = parsed.endTime ?? matchedSchedule?.endTime ?? null;
+      const timezone = parsed.timezone ?? matchedSchedule?.timezone ?? "Asia/Kuala_Lumpur";
+      const windowEval = evaluateSessionWindow({
+        sessionDate: parsed.sessionDate,
+        startTime,
+        endTime,
+        durationMinutes: parsed.durationMinutes,
+        allowEarlyMinutes: parsed.allowEarlyMinutes ?? matchedSchedule?.allowEarlyMinutes ?? 0,
+        lateAfterMinutes: parsed.lateAfterMinutes !== void 0 ? parsed.lateAfterMinutes : matchedSchedule?.lateAfterMinutes ?? 15,
+        timezone
+      });
+      const manualAllowed = Boolean(parsed.allowManualOverride) || Boolean(matchedSchedule?.manualOverrideAllowed) || targetCourse?.syncSource === "manual";
+      if (windowEval.state === "upcoming") {
+        return sendJson(res, 400, {
+          error: `Jendela presensi belum dibuka. Akan dibuka pada ${windowEval.opensAtLabel} (${windowEval.timezone}).`
+        });
+      }
+      if (windowEval.state === "closed" && !manualAllowed) {
+        return sendJson(res, 400, {
+          error: `Jendela presensi sudah ditutup pada ${windowEval.closesAtLabel}.`
+        });
+      }
+      let effectiveStatus = parsed.status;
+      if (effectiveStatus === "present" && windowEval.isLateWindow) {
+        effectiveStatus = "late";
+      }
+      let moodleSynced = false;
+      let apiRestrictedNotice = null;
+      if (parsed.moodleSessionId && parsed.moodleStatusId) {
+        const session = readLmsSessionFromCookie(req, user.uid);
+        try {
+          await submitMoodleAttendance({
+            baseUrl: session.baseUrl,
+            token: session.token,
+            moodleUserId: session.moodleUserId,
+            sessionId: parsed.moodleSessionId,
+            statusId: parsed.moodleStatusId,
+            password: parsed.password
+          });
+          moodleSynced = true;
+        } catch (err) {
+          if (err instanceof MoodleTokenExpiredError) throw err;
+          const code = String(err?.errorcode || "").toLowerCase();
+          if (code === "accessexception" || code === "nopermission") {
+            apiRestrictedNotice = String(err?.message || "");
+          } else {
+            throw err;
+          }
+        }
+      }
+      const courseCode = parsed.courseCode?.trim() || matchedSchedule?.courseCode || targetCourse?.courseCode || "COURSE";
+      const courseName = parsed.courseName?.trim() || matchedSchedule?.courseName || targetCourse?.courseName || courseCode;
+      const ensuredCourse = targetCourse || upsertTrackerCourse(trackerState, user.uid, {
+        moodleCourseId: parsed.moodleCourseId ?? matchedSchedule?.moodleCourseId ?? null,
+        courseCode,
+        courseName,
+        sessionType: parsed.sessionType || matchedSchedule?.sessionType || "lecture",
+        occ: parsed.occ !== void 0 ? parsed.occ : matchedSchedule?.occ ?? null,
+        syncSource: moodleSynced ? "spectrum" : "manual",
+        apiRestricted: Boolean(apiRestrictedNotice),
+        restrictionReason: apiRestrictedNotice
+      });
+      const saved = upsertTrackerRecord(trackerState, user.uid, {
+        attendanceCourseId: ensuredCourse.id,
+        courseCode: ensuredCourse.courseCode,
+        sessionType: parsed.sessionType || matchedSchedule?.sessionType || ensuredCourse.sessionType,
+        occ: parsed.occ !== void 0 ? parsed.occ : matchedSchedule?.occ ?? ensuredCourse.occ,
+        sessionDate: parsed.sessionDate.slice(0, 10),
+        startTime,
+        endTime,
+        timezone,
+        scheduleId: parsed.scheduleId ?? null,
+        status: effectiveStatus,
+        note: parsed.note?.trim() || "Check-in terjadwal",
+        source: moodleSynced ? "spectrum" : "manual",
+        moodleSessionId: parsed.moodleSessionId ?? null
+      });
+      saveTrackerState(trackerState);
+      return sendJson(res, 200, {
+        record: saved.record,
+        course: saved.course,
+        window: windowEval,
+        reward: null,
+        moodleSynced,
+        apiRestrictedNotice
+      });
+    }
     if (method === "GET" && subRoute === "academic-overview") {
       const session = readLmsSessionFromCookie(req, user.uid);
       const coursesRaw = await getMoodleUserCourses(
@@ -3290,7 +4120,7 @@ async function handler(req, res) {
       const courseIds = coursesRaw.map((c) => c.moodleCourseId);
       const [grades, quizzes, forumsRaw] = await Promise.all([
         getMoodleGradesOverview(session.baseUrl, session.token, session.moodleUserId, coursesRaw),
-        getMoodleQuizzesOverview(session.baseUrl, session.token, coursesRaw),
+        getMoodleQuizzesOverview(session.baseUrl, session.token, coursesRaw, session.moodleUserId),
         courseIds.length > 0 ? callMoodleRest(session.baseUrl, session.token, "mod_forum_get_forums_by_courses", {
           courseids: courseIds
         }).catch(() => []) : Promise.resolve([])
@@ -3302,6 +4132,63 @@ async function handler(req, res) {
         type: String(f.type || "general")
       })) : [];
       return sendJson(res, 200, { grades, quizzes, forums });
+    }
+    if (method === "GET" && subRoute === "calendar") {
+      const session = readLmsSessionFromCookie(req, user.uid);
+      const coursesRaw = await getMoodleUserCourses(
+        session.baseUrl,
+        session.token,
+        session.moodleUserId
+      );
+      const events = await getMoodleCalendarEvents(session.baseUrl, session.token, coursesRaw);
+      return sendJson(res, 200, { events });
+    }
+    if (method === "GET" && subRoute === "groups") {
+      const session = readLmsSessionFromCookie(req, user.uid);
+      const coursesRaw = await getMoodleUserCourses(
+        session.baseUrl,
+        session.token,
+        session.moodleUserId
+      );
+      const groups = await getMoodleCourseGroupsWithMembers(
+        session.baseUrl,
+        session.token,
+        session.moodleUserId,
+        coursesRaw
+      );
+      return sendJson(res, 200, { groups });
+    }
+    if (method === "GET" && subRoute === "notifications") {
+      const session = readLmsSessionFromCookie(req, user.uid);
+      const notifications = await getMoodleNotifications(
+        session.baseUrl,
+        session.token,
+        session.moodleUserId
+      );
+      const trackerState = loadTrackerState();
+      const readSet = new Set(trackerState.readNotificationIds);
+      for (const n of notifications) {
+        if (readSet.has(n.id)) n.isRead = true;
+      }
+      return sendJson(res, 200, {
+        notifications,
+        unreadCount: notifications.filter((n) => !n.isRead).length
+      });
+    }
+    if (method === "POST" && subRoute === "notifications/read") {
+      const session = readLmsSessionFromCookie(req, user.uid);
+      const parsed = parseWithSchema(NotificationReadSchema, await readJsonBody(req));
+      const result = await markMoodleNotificationRead(
+        session.baseUrl,
+        session.token,
+        parsed.notificationId
+      );
+      const trackerState = loadTrackerState();
+      if (!trackerState.readNotificationIds.includes(parsed.notificationId)) {
+        trackerState.readNotificationIds.push(parsed.notificationId);
+        saveTrackerState(trackerState);
+      }
+      return sendJson(res, 200, result);
     }
     const forumPostsMatch = /^forums\/([^/]+)\/posts$/.exec(subRoute);
     if (method === "GET" && forumPostsMatch) {

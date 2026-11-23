@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { APP_COPY } from '../lib/i18n';
+import { addDaysToYmd, getZonedParts, zonedWallClockToUtcMs } from '../lib/attendanceSchedule';
 import { LmsCachedDeadline, LmsCachedSnapshot, readCachedLmsSnapshot } from '../lib/lmsSyncHelper';
 import {
   checkAndNotifyUpcomingDeadlines,
@@ -85,6 +86,43 @@ export function CalendarPage() {
       ...a,
       source: 'lms',
     }));
+
+    const existingLmsIds = new Set(fromLms.map((a) => a.title.toLowerCase()));
+    const fromCalendarEvents: LmsCachedDeadline[] = (lmsSnapshot?.calendarEvents || [])
+      .filter((ev) => !existingLmsIds.has(ev.title.toLowerCase()))
+      .map((ev) => ({
+        id: `calev_${ev.id}`,
+        courseShortname: ev.courseShortname || 'SPeCTRUM',
+        title: ev.title,
+        dueDate: ev.startAt,
+        courseUrl: ev.url || undefined,
+        isCompleted: false,
+        source: 'lms' as const,
+      }));
+
+    const fromSchedules: LmsCachedDeadline[] = [];
+    const nowMs = Date.now();
+    for (const sched of lmsSnapshot?.schedules || []) {
+      if (!sched.isActive) continue;
+      const todayYmd = getZonedParts(nowMs, sched.timezone).ymd;
+      for (let offset = 0; offset < 14; offset++) {
+        const ymd = addDaysToYmd(todayYmd, offset);
+        const middayMs = zonedWallClockToUtcMs(ymd, '12:00', sched.timezone);
+        if (getZonedParts(middayMs, sched.timezone).dayOfWeek !== sched.dayOfWeek) continue;
+        const startIso = new Date(
+          zonedWallClockToUtcMs(ymd, sched.startTime, sched.timezone)
+        ).toISOString();
+        fromSchedules.push({
+          id: `sched_${sched.id}_${ymd}`,
+          courseShortname: sched.courseCode,
+          title: `${sched.courseName || sched.courseCode} (${sched.sessionType}${sched.occ ? ` · ${sched.occ}` : ''}) ${sched.startTime}–${sched.endTime}`,
+          dueDate: startIso,
+          isCompleted: false,
+          source: 'lms' as const,
+        });
+      }
+    }
+
     const fromCustom: LmsCachedDeadline[] = reminders.map((r) => ({
       id: r.id,
       courseShortname: r.courseShortname || 'Belajar',
@@ -93,7 +131,7 @@ export function CalendarPage() {
       isCompleted: r.isCompleted,
       source: 'custom',
     }));
-    return [...fromLms, ...fromCustom].sort((a, b) => {
+    return [...fromLms, ...fromCalendarEvents, ...fromSchedules, ...fromCustom].sort((a, b) => {
       const ams = a.dueDate ? new Date(a.dueDate).getTime() : Number.MAX_SAFE_INTEGER;
       const bms = b.dueDate ? new Date(b.dueDate).getTime() : Number.MAX_SAFE_INTEGER;
       return ams - bms;

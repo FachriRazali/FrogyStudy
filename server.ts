@@ -27,6 +27,8 @@ import {
   AttendanceCourseUpsertSchema,
   AttendanceRecordCreateSchema,
   AttendanceRecordUpdateSchema,
+  AttendanceScheduleUpsertSchema,
+  CourseModuleCompletionSchema,
   FileMoveFolderSchema,
   FileNotesUpdateSchema,
   FileStatusUpdateSchema,
@@ -37,9 +39,11 @@ import {
   FrogyTipSchema,
   LobbyPresenceSchema,
   NoteCreateSchema,
+  NotificationReadSchema,
   OnboardingFeatureUpdateSchema,
   parseWithSchema,
   QuestTriggerSchema,
+  ScheduleGatedCheckInSchema,
   ShopBuySchema,
   ShopEquipSchema,
   WorkspaceSaveSchema,
@@ -52,9 +56,14 @@ import {
   getLmsAcademicOverviewForUser,
   getLmsAssignmentSubmissionForUser,
   getLmsAttendanceForUser,
+  getLmsCalendarEventsForUser,
   getLmsCourseContentsForUser,
+  getLmsCourseGroupsForUser,
   getLmsForumPostsForUser,
+  getLmsNotificationsForUser,
   getLmsStateForUser,
+  markLmsNotificationReadForUser,
+  performScheduleGatedCheckIn,
   replyLmsForumPostForUser,
   resolveAuthorizedLmsFileUrl,
   saveAndSyncLmsConnection,
@@ -62,6 +71,7 @@ import {
   submitLmsAttendanceForUser,
   syncLmsAttendanceToTracker,
   syncLmsForUser,
+  toggleCourseModuleCompletionForUser,
   toggleLmsAssignmentCompletion,
   toggleLmsCourseVisibility,
 } from './lib/lms-sync';
@@ -85,12 +95,14 @@ import {
   db,
   deleteAttendanceCourse,
   deleteAttendanceRecord,
+  deleteAttendanceSchedule,
   ensureFirebaseUserInDb,
   ensureTodayQuests,
   getTodayDateStr,
   getUserOnboardingCompleted,
   getUserProfile,
   initDatabase,
+  listAttendanceSchedules,
   listAttendanceTracker,
   PRIVATE_UPLOADS_DIR,
   recordTransaction,
@@ -99,6 +111,7 @@ import {
   updateUserOnboarding,
   UPLOADS_DIR,
   upsertAttendanceCourse,
+  upsertAttendanceSchedule,
 } from './server/db';
 import {
   FrogyChatTurn,
@@ -2503,6 +2516,132 @@ export function createApp() {
       return res.status(404).json({ error: 'Log sesi kehadiran tidak ditemukan.' });
     }
     res.json(result);
+  });
+
+  app.get('/api/lms/attendance/schedules', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
+    const schedules = listAttendanceSchedules(req.userId!);
+    res.json({ schedules });
+  });
+
+  app.post('/api/lms/attendance/schedules', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = parseWithSchema(AttendanceScheduleUpsertSchema, req.body);
+      const schedule = upsertAttendanceSchedule(req.userId!, parsed);
+      res.status(201).json({ schedule });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/lms/attendance/schedules/:id', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = parseWithSchema(AttendanceScheduleUpsertSchema, req.body);
+      const schedule = upsertAttendanceSchedule(req.userId!, {
+        ...parsed,
+        id: req.params.id,
+      });
+      res.json({ schedule });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/lms/attendance/schedules/:id', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
+    const deleted = deleteAttendanceSchedule(req.userId!, req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Jadwal kelas berulang tidak ditemukan.' });
+    }
+    res.json({ deleted: true });
+  });
+
+  app.post('/api/lms/attendance/check-in', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
+    try {
+      const parsed = parseWithSchema(ScheduleGatedCheckInSchema, req.body);
+      const result = await performScheduleGatedCheckIn(req.userId!, parsed);
+      broadcastUpdate('lms_attendance_checked_in');
+      res.json(result);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status =
+        err instanceof MoodleApiError
+          ? err.statusCode
+          : err?.statusCode && Number.isFinite(err.statusCode)
+            ? Number(err.statusCode)
+            : 400;
+      res.status(status).json({
+        error: err?.message || 'Gagal memproses check-in presensi terjadwal.',
+        errorcode: err?.errorcode,
+      });
+    }
+  });
+
+  app.post('/api/lms/courses/completion', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
+    try {
+      const parsed = parseWithSchema(CourseModuleCompletionSchema, req.body);
+      const result = await toggleCourseModuleCompletionForUser(req.userId!, parsed);
+      res.json(result);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({ error: err?.message || 'Gagal memperbarui status selesai modul.' });
+    }
+  });
+
+  app.get('/api/lms/calendar', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
+    try {
+      const events = await getLmsCalendarEventsForUser(req.userId!);
+      res.json({ events });
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({ error: err?.message || 'Gagal memuat kalender akademik SPeCTRUM.' });
+    }
+  });
+
+  app.get('/api/lms/groups', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
+    try {
+      const groups = await getLmsCourseGroupsForUser(req.userId!);
+      res.json({ groups });
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({ error: err?.message || 'Gagal memuat info grup dan Occ SPeCTRUM.' });
+    }
+  });
+
+  app.get('/api/lms/notifications', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
+    try {
+      const data = await getLmsNotificationsForUser(req.userId!);
+      res.json(data);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({ error: err?.message || 'Gagal memuat notifikasi SPeCTRUM.' });
+    }
+  });
+
+  app.post('/api/lms/notifications/read', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
+    try {
+      const parsed = parseWithSchema(NotificationReadSchema, req.body);
+      const result = await markLmsNotificationReadForUser(req.userId!, parsed.notificationId);
+      res.json(result);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({ error: err?.message || 'Gagal menandai notifikasi telah dibaca.' });
+    }
   });
 
   app.get('/api/lms/academic-overview', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {

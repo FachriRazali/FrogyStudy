@@ -8,7 +8,11 @@ import {
   AttendanceCourseUpsertSchema,
   AttendanceRecordCreateSchema,
   AttendanceRecordUpdateSchema,
+  AttendanceScheduleUpsertSchema,
+  CourseModuleCompletionSchema,
+  NotificationReadSchema,
   parseWithSchema,
+  ScheduleGatedCheckInSchema,
 } from '../_lib/validate.js';
 import { decryptEnvelopeObject, encryptEnvelopeObject, EncryptedEnvelope } from '../../lib/crypto.js';
 import {
@@ -22,20 +26,26 @@ import {
   getMoodleAssignments,
   getMoodleAssignmentSubmission,
   getMoodleAttendanceOverview,
+  getMoodleCalendarEvents,
   getMoodleCourseContents,
+  getMoodleCourseGroupsWithMembers,
   getMoodleForumPosts,
   getMoodleGradesOverview,
+  getMoodleNotifications,
   getMoodleQuizzesOverview,
   getMoodleUserCourses,
+  markMoodleNotificationRead,
   MoodleApiError,
   MoodleTokenExpiredError,
   normalizeMoodleBaseUrl,
   replyMoodleForumPost,
   submitMoodleAssignment,
   submitMoodleAttendance,
+  toggleMoodleActivityCompletion,
   validateMoodleToken,
 } from '../../lib/moodle.js';
 import { classifyMoodleStatusAcronym } from '../../src/lib/attendanceMath.js';
+import { evaluateSessionWindow } from '../../src/lib/attendanceSchedule.js';
 
 const LMS_COOKIE_NAME = 'frogy_lms_session';
 const MAX_PROXY_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
@@ -71,6 +81,10 @@ interface ServerlessAttRecord {
   sessionType: 'lecture' | 'tutorial';
   occ: string | null;
   sessionDate: string;
+  startTime?: string | null;
+  endTime?: string | null;
+  timezone?: string | null;
+  scheduleId?: string | null;
   status: 'present' | 'late' | 'excused' | 'absent';
   note: string;
   source: 'spectrum' | 'manual';
@@ -79,9 +93,33 @@ interface ServerlessAttRecord {
   updatedAt: string;
 }
 
+interface ServerlessAttSchedule {
+  id: string;
+  userId: string;
+  attendanceCourseId: string | null;
+  moodleCourseId: number | null;
+  courseCode: string;
+  courseName: string;
+  sessionType: 'lecture' | 'tutorial';
+  occ: string | null;
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+  allowEarlyMinutes: number;
+  lateAfterMinutes: number;
+  timezone: string;
+  manualOverrideAllowed: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface TrackerState {
   courses: ServerlessAttCourse[];
   records: ServerlessAttRecord[];
+  schedules: ServerlessAttSchedule[];
+  completedCmids: number[];
+  readNotificationIds: number[];
 }
 
 function loadTrackerState(): TrackerState {
@@ -91,12 +129,15 @@ function loadTrackerState(): TrackerState {
       return {
         courses: Array.isArray(raw?.courses) ? raw.courses : [],
         records: Array.isArray(raw?.records) ? raw.records : [],
+        schedules: Array.isArray(raw?.schedules) ? raw.schedules : [],
+        completedCmids: Array.isArray(raw?.completedCmids) ? raw.completedCmids.map(Number) : [],
+        readNotificationIds: Array.isArray(raw?.readNotificationIds) ? raw.readNotificationIds.map(Number) : [],
       };
     }
   } catch {
     // ignore corrupt tmp
   }
-  return { courses: [], records: [] };
+  return { courses: [], records: [], schedules: [], completedCmids: [], readNotificationIds: [] };
 }
 
 function saveTrackerState(state: TrackerState) {
@@ -239,6 +280,10 @@ function upsertTrackerRecord(
       input.sessionType === 'tutorial' || course.sessionType === 'tutorial' ? 'tutorial' : 'lecture',
     occ: input.occ !== undefined ? input.occ : course.occ,
     sessionDate: String(input.sessionDate).slice(0, 32),
+    startTime: input.startTime ? String(input.startTime).slice(0, 10) : null,
+    endTime: input.endTime ? String(input.endTime).slice(0, 10) : null,
+    timezone: input.timezone ? String(input.timezone).slice(0, 64) : 'Asia/Kuala_Lumpur',
+    scheduleId: input.scheduleId ? String(input.scheduleId).slice(0, 128) : null,
     status: input.status,
     note: String(input.note ?? '').slice(0, 240),
     source: input.source === 'spectrum' ? 'spectrum' : 'manual',
@@ -249,6 +294,69 @@ function upsertTrackerRecord(
   state.records.unshift(created);
   recalcCourse(state, course.id);
   return { record: created, course };
+}
+
+function upsertTrackerSchedule(
+  state: TrackerState,
+  userId: string,
+  input: Record<string, any>
+): ServerlessAttSchedule {
+  const now = new Date().toISOString();
+  const id =
+    input.id && /^[a-zA-Z0-9_-]{3,80}$/.test(String(input.id))
+      ? String(input.id)
+      : makeTrackerId('attsch');
+  const existing = state.schedules.find((s) => s.id === id && s.userId === userId);
+  const sessionType = input.sessionType === 'tutorial' ? 'tutorial' : 'lecture';
+  const occ = input.occ ? String(input.occ).trim().slice(0, 40) : null;
+  const tz = String(input.timezone || 'Asia/Kuala_Lumpur').trim().slice(0, 64);
+
+  if (existing) {
+    existing.attendanceCourseId =
+      input.attendanceCourseId !== undefined ? input.attendanceCourseId : existing.attendanceCourseId;
+    existing.moodleCourseId =
+      input.moodleCourseId !== undefined ? input.moodleCourseId : existing.moodleCourseId;
+    existing.courseCode = String(input.courseCode).trim().slice(0, 40);
+    existing.courseName = String(input.courseName).trim().slice(0, 180);
+    existing.sessionType = sessionType;
+    existing.occ = occ;
+    existing.dayOfWeek = Math.max(0, Math.min(6, Math.round(Number(input.dayOfWeek))));
+    existing.startTime = String(input.startTime).trim().slice(0, 10);
+    existing.endTime = String(input.endTime).trim().slice(0, 10);
+    existing.allowEarlyMinutes = Math.max(0, Math.min(120, Math.round(Number(input.allowEarlyMinutes ?? 0))));
+    existing.lateAfterMinutes = Math.max(0, Math.min(180, Math.round(Number(input.lateAfterMinutes ?? 15))));
+    existing.timezone = tz;
+    existing.manualOverrideAllowed =
+      input.manualOverrideAllowed !== undefined
+        ? Boolean(input.manualOverrideAllowed)
+        : existing.manualOverrideAllowed;
+    existing.isActive = input.isActive !== undefined ? Boolean(input.isActive) : existing.isActive;
+    existing.updatedAt = now;
+    return existing;
+  }
+
+  const created: ServerlessAttSchedule = {
+    id,
+    userId,
+    attendanceCourseId: input.attendanceCourseId ?? null,
+    moodleCourseId: input.moodleCourseId ?? null,
+    courseCode: String(input.courseCode).trim().slice(0, 40),
+    courseName: String(input.courseName).trim().slice(0, 180),
+    sessionType,
+    occ,
+    dayOfWeek: Math.max(0, Math.min(6, Math.round(Number(input.dayOfWeek)))),
+    startTime: String(input.startTime).trim().slice(0, 10),
+    endTime: String(input.endTime).trim().slice(0, 10),
+    allowEarlyMinutes: Math.max(0, Math.min(120, Math.round(Number(input.allowEarlyMinutes ?? 0)))),
+    lateAfterMinutes: Math.max(0, Math.min(180, Math.round(Number(input.lateAfterMinutes ?? 15)))),
+    timezone: tz,
+    manualOverrideAllowed: input.manualOverrideAllowed !== false,
+    isActive: input.isActive !== false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  state.schedules.push(created);
+  return created;
 }
 
 interface EncryptedCookiePayload {
@@ -546,14 +654,17 @@ async function fetchAndBuildState(
         courseShortname: c.shortname,
         courseFullname: c.fullname,
         moodleDiscussionId: n.moodleDiscussionId,
+        forumId: n.forumId,
         title: n.title,
         message: n.message || '',
         author: n.author || 'Dosen',
         postedAt: n.postedAt,
+        pinned: Boolean(n.pinned),
+        isUnread: Boolean(n.isUnread),
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null)
-    .sort((a, b) => b.postedAt.localeCompare(a.postedAt));
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.postedAt.localeCompare(a.postedAt));
 
   return {
     connected: true,
@@ -751,7 +862,35 @@ export default async function handler(req: any, res: any) {
         return sendJson(res, 400, { error: 'ID mata kuliah LMS tidak valid.' });
       }
       const sections = await getMoodleCourseContents(session.baseUrl, session.token, moodleCourseId);
+      const trackerState = loadTrackerState();
+      if (trackerState.completedCmids.length > 0) {
+        const doneSet = new Set(trackerState.completedCmids);
+        for (const sec of sections) {
+          for (const mod of sec.modules) {
+            if (doneSet.has(mod.id)) mod.completed = true;
+          }
+        }
+      }
       return sendJson(res, 200, { sections });
+    }
+
+    // 7b. POST /api/lms/courses/completion
+    if (method === 'POST' && subRoute === 'courses/completion') {
+      const session = readLmsSessionFromCookie(req, user.uid);
+      const parsed = parseWithSchema(CourseModuleCompletionSchema, await readJsonBody(req));
+      const result = await toggleMoodleActivityCompletion(
+        session.baseUrl,
+        session.token,
+        parsed.cmid,
+        parsed.completed
+      );
+      const trackerState = loadTrackerState();
+      const set = new Set(trackerState.completedCmids);
+      if (parsed.completed) set.add(parsed.cmid);
+      else set.delete(parsed.cmid);
+      trackerState.completedCmids = Array.from(set);
+      saveTrackerState(trackerState);
+      return sendJson(res, 200, { ...result, reward: null });
     }
 
     // 8. GET /api/lms/file (authenticated + SSRF checked + size capped)
@@ -1151,6 +1290,172 @@ export default async function handler(req: any, res: any) {
       }
     }
 
+    // 12e. Attendance Schedules + Schedule-Gated Check-In
+    if (method === 'GET' && subRoute === 'attendance/schedules') {
+      const trackerState = loadTrackerState();
+      return sendJson(res, 200, {
+        schedules: trackerState.schedules.filter((s) => s.userId === user.uid),
+      });
+    }
+
+    if (method === 'POST' && subRoute === 'attendance/schedules') {
+      const parsed = parseWithSchema(AttendanceScheduleUpsertSchema, await readJsonBody(req));
+      const trackerState = loadTrackerState();
+      const schedule = upsertTrackerSchedule(trackerState, user.uid, parsed);
+      saveTrackerState(trackerState);
+      return sendJson(res, 201, { schedule });
+    }
+
+    const attSchedMatch = /^attendance\/schedules\/([^/]+)$/.exec(subRoute);
+    if (attSchedMatch) {
+      const schedId = attSchedMatch[1];
+      const trackerState = loadTrackerState();
+      if (method === 'PATCH') {
+        const parsed = parseWithSchema(AttendanceScheduleUpsertSchema, await readJsonBody(req));
+        const schedule = upsertTrackerSchedule(trackerState, user.uid, { ...parsed, id: schedId });
+        saveTrackerState(trackerState);
+        return sendJson(res, 200, { schedule });
+      }
+      if (method === 'DELETE') {
+        const before = trackerState.schedules.length;
+        trackerState.schedules = trackerState.schedules.filter(
+          (s) => !(s.id === schedId && s.userId === user.uid)
+        );
+        if (trackerState.schedules.length === before) {
+          return sendJson(res, 404, { error: 'Jadwal kelas berulang tidak ditemukan.' });
+        }
+        saveTrackerState(trackerState);
+        return sendJson(res, 200, { deleted: true });
+      }
+    }
+
+    if (method === 'POST' && subRoute === 'attendance/check-in') {
+      const parsed = parseWithSchema(ScheduleGatedCheckInSchema, await readJsonBody(req));
+      const trackerState = loadTrackerState();
+      const matchedSchedule = parsed.scheduleId
+        ? trackerState.schedules.find((s) => s.id === parsed.scheduleId && s.userId === user.uid)
+        : undefined;
+      const targetCourse = parsed.attendanceCourseId
+        ? trackerState.courses.find(
+            (c) => c.id === parsed.attendanceCourseId && c.userId === user.uid
+          )
+        : matchedSchedule?.attendanceCourseId
+          ? trackerState.courses.find(
+              (c) => c.id === matchedSchedule.attendanceCourseId && c.userId === user.uid
+            )
+          : undefined;
+
+      const startTime = parsed.startTime ?? matchedSchedule?.startTime ?? null;
+      const endTime = parsed.endTime ?? matchedSchedule?.endTime ?? null;
+      const timezone = parsed.timezone ?? matchedSchedule?.timezone ?? 'Asia/Kuala_Lumpur';
+      const windowEval = evaluateSessionWindow({
+        sessionDate: parsed.sessionDate,
+        startTime,
+        endTime,
+        durationMinutes: parsed.durationMinutes,
+        allowEarlyMinutes: parsed.allowEarlyMinutes ?? matchedSchedule?.allowEarlyMinutes ?? 0,
+        lateAfterMinutes:
+          parsed.lateAfterMinutes !== undefined
+            ? parsed.lateAfterMinutes
+            : (matchedSchedule?.lateAfterMinutes ?? 15),
+        timezone,
+      });
+
+      const manualAllowed =
+        Boolean(parsed.allowManualOverride) ||
+        Boolean(matchedSchedule?.manualOverrideAllowed) ||
+        targetCourse?.syncSource === 'manual';
+
+      if (windowEval.state === 'upcoming') {
+        return sendJson(res, 400, {
+          error: `Jendela presensi belum dibuka. Akan dibuka pada ${windowEval.opensAtLabel} (${windowEval.timezone}).`,
+        });
+      }
+      if (windowEval.state === 'closed' && !manualAllowed) {
+        return sendJson(res, 400, {
+          error: `Jendela presensi sudah ditutup pada ${windowEval.closesAtLabel}.`,
+        });
+      }
+
+      let effectiveStatus = parsed.status;
+      if (effectiveStatus === 'present' && windowEval.isLateWindow) {
+        effectiveStatus = 'late';
+      }
+
+      let moodleSynced = false;
+      let apiRestrictedNotice: string | null = null;
+      if (parsed.moodleSessionId && parsed.moodleStatusId) {
+        const session = readLmsSessionFromCookie(req, user.uid);
+        try {
+          await submitMoodleAttendance({
+            baseUrl: session.baseUrl,
+            token: session.token,
+            moodleUserId: session.moodleUserId,
+            sessionId: parsed.moodleSessionId,
+            statusId: parsed.moodleStatusId,
+            password: parsed.password,
+          });
+          moodleSynced = true;
+        } catch (err: any) {
+          if (err instanceof MoodleTokenExpiredError) throw err;
+          const code = String(err?.errorcode || '').toLowerCase();
+          if (code === 'accessexception' || code === 'nopermission') {
+            apiRestrictedNotice = String(err?.message || '');
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      const courseCode =
+        parsed.courseCode?.trim() ||
+        matchedSchedule?.courseCode ||
+        targetCourse?.courseCode ||
+        'COURSE';
+      const courseName =
+        parsed.courseName?.trim() ||
+        matchedSchedule?.courseName ||
+        targetCourse?.courseName ||
+        courseCode;
+      const ensuredCourse =
+        targetCourse ||
+        upsertTrackerCourse(trackerState, user.uid, {
+          moodleCourseId: parsed.moodleCourseId ?? matchedSchedule?.moodleCourseId ?? null,
+          courseCode,
+          courseName,
+          sessionType: parsed.sessionType || matchedSchedule?.sessionType || 'lecture',
+          occ: parsed.occ !== undefined ? parsed.occ : (matchedSchedule?.occ ?? null),
+          syncSource: moodleSynced ? 'spectrum' : 'manual',
+          apiRestricted: Boolean(apiRestrictedNotice),
+          restrictionReason: apiRestrictedNotice,
+        });
+
+      const saved = upsertTrackerRecord(trackerState, user.uid, {
+        attendanceCourseId: ensuredCourse.id,
+        courseCode: ensuredCourse.courseCode,
+        sessionType: parsed.sessionType || matchedSchedule?.sessionType || ensuredCourse.sessionType,
+        occ: parsed.occ !== undefined ? parsed.occ : (matchedSchedule?.occ ?? ensuredCourse.occ),
+        sessionDate: parsed.sessionDate.slice(0, 10),
+        startTime,
+        endTime,
+        timezone,
+        scheduleId: parsed.scheduleId ?? null,
+        status: effectiveStatus,
+        note: parsed.note?.trim() || 'Check-in terjadwal',
+        source: moodleSynced ? 'spectrum' : 'manual',
+        moodleSessionId: parsed.moodleSessionId ?? null,
+      });
+      saveTrackerState(trackerState);
+      return sendJson(res, 200, {
+        record: saved.record,
+        course: saved.course,
+        window: windowEval,
+        reward: null,
+        moodleSynced,
+        apiRestrictedNotice,
+      });
+    }
+
     // 13. GET /api/lms/academic-overview
     if (method === 'GET' && subRoute === 'academic-overview') {
       const session = readLmsSessionFromCookie(req, user.uid);
@@ -1162,7 +1467,7 @@ export default async function handler(req: any, res: any) {
       const courseIds = coursesRaw.map((c) => c.moodleCourseId);
       const [grades, quizzes, forumsRaw] = await Promise.all([
         getMoodleGradesOverview(session.baseUrl, session.token, session.moodleUserId, coursesRaw),
-        getMoodleQuizzesOverview(session.baseUrl, session.token, coursesRaw),
+        getMoodleQuizzesOverview(session.baseUrl, session.token, coursesRaw, session.moodleUserId),
         courseIds.length > 0
           ? callMoodleRest<any[]>(session.baseUrl, session.token, 'mod_forum_get_forums_by_courses', {
               courseids: courseIds,
@@ -1178,6 +1483,70 @@ export default async function handler(req: any, res: any) {
           }))
         : [];
       return sendJson(res, 200, { grades, quizzes, forums });
+    }
+
+    // 13b. GET /api/lms/calendar
+    if (method === 'GET' && subRoute === 'calendar') {
+      const session = readLmsSessionFromCookie(req, user.uid);
+      const coursesRaw = await getMoodleUserCourses(
+        session.baseUrl,
+        session.token,
+        session.moodleUserId
+      );
+      const events = await getMoodleCalendarEvents(session.baseUrl, session.token, coursesRaw);
+      return sendJson(res, 200, { events });
+    }
+
+    // 13c. GET /api/lms/groups
+    if (method === 'GET' && subRoute === 'groups') {
+      const session = readLmsSessionFromCookie(req, user.uid);
+      const coursesRaw = await getMoodleUserCourses(
+        session.baseUrl,
+        session.token,
+        session.moodleUserId
+      );
+      const groups = await getMoodleCourseGroupsWithMembers(
+        session.baseUrl,
+        session.token,
+        session.moodleUserId,
+        coursesRaw
+      );
+      return sendJson(res, 200, { groups });
+    }
+
+    // 13d. GET /api/lms/notifications & POST /api/lms/notifications/read
+    if (method === 'GET' && subRoute === 'notifications') {
+      const session = readLmsSessionFromCookie(req, user.uid);
+      const notifications = await getMoodleNotifications(
+        session.baseUrl,
+        session.token,
+        session.moodleUserId
+      );
+      const trackerState = loadTrackerState();
+      const readSet = new Set(trackerState.readNotificationIds);
+      for (const n of notifications) {
+        if (readSet.has(n.id)) n.isRead = true;
+      }
+      return sendJson(res, 200, {
+        notifications,
+        unreadCount: notifications.filter((n) => !n.isRead).length,
+      });
+    }
+
+    if (method === 'POST' && subRoute === 'notifications/read') {
+      const session = readLmsSessionFromCookie(req, user.uid);
+      const parsed = parseWithSchema(NotificationReadSchema, await readJsonBody(req));
+      const result = await markMoodleNotificationRead(
+        session.baseUrl,
+        session.token,
+        parsed.notificationId
+      );
+      const trackerState = loadTrackerState();
+      if (!trackerState.readNotificationIds.includes(parsed.notificationId)) {
+        trackerState.readNotificationIds.push(parsed.notificationId);
+        saveTrackerState(trackerState);
+      }
+      return sendJson(res, 200, result);
     }
 
     // 14. GET /api/lms/forums/:discussionId/posts

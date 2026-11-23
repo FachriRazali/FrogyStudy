@@ -45,12 +45,106 @@ export interface AttendanceRecordItem {
   sessionType: AttendanceSessionType;
   occ: string | null;
   sessionDate: string;
+  startTime?: string | null;
+  endTime?: string | null;
+  timezone?: string | null;
+  scheduleId?: string | null;
   status: AttendanceStatusKey;
   note: string;
   source: 'spectrum' | 'manual';
   moodleSessionId?: number | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type AttendanceWindowState = 'upcoming' | 'active' | 'closed';
+
+export interface AttendanceScheduleItem {
+  id: string;
+  userId: string;
+  attendanceCourseId: string | null;
+  moodleCourseId: number | null;
+  courseCode: string;
+  courseName: string;
+  sessionType: AttendanceSessionType;
+  occ: string | null;
+  dayOfWeek: number; // 0 = Sun .. 6 = Sat
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM
+  allowEarlyMinutes: number;
+  lateAfterMinutes: number;
+  timezone: string;
+  manualOverrideAllowed: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EvaluatedSessionWindow {
+  state: AttendanceWindowState;
+  effectiveStartMs: number;
+  startMs: number;
+  endMs: number;
+  remainingToOpenMs: number;
+  remainingToCloseMs: number;
+  isLateWindow: boolean;
+  opensAtLabel: string;
+  closesAtLabel: string;
+  timezone: string;
+}
+
+export interface LmsRubricCriterion {
+  id: number;
+  description: string;
+  levelDescription?: string;
+  score: number | null;
+  maxScore: number | null;
+  remark?: string;
+}
+
+export interface LmsCourseGroupMember {
+  id: number;
+  fullname: string;
+  email?: string;
+  profileimageurl?: string;
+  roles?: string[];
+}
+
+export interface LmsCourseGroupDetail {
+  courseId: number;
+  courseShortname: string;
+  courseFullname: string;
+  groupId: number;
+  name: string;
+  description?: string;
+  members: LmsCourseGroupMember[];
+  membersRestricted?: boolean;
+}
+
+export interface LmsCalendarEventItem {
+  id: number;
+  title: string;
+  description: string;
+  eventType: string;
+  moduleName: string | null;
+  courseId: number | null;
+  courseShortname: string;
+  startAt: string;
+  endAt: string | null;
+  url: string | null;
+  source: 'moodle_calendar' | 'assignment' | 'quiz' | 'schedule';
+}
+
+export interface LmsNotificationItem {
+  id: number;
+  subject: string;
+  shortMessage: string;
+  fullMessage: string;
+  component: string;
+  eventType: string;
+  isRead: boolean;
+  contextUrl: string | null;
+  createdAt: string;
 }
 
 export interface UserProfile {

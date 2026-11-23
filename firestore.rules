@@ -276,7 +276,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'userId', 'attendanceCourseId', 'courseCode', 'sessionType', 'occ',
-          'sessionDate', 'status', 'note', 'source', 'moodleSessionId', 'createdAt', 'updatedAt'
+          'sessionDate', 'startTime', 'endTime', 'timezone', 'scheduleId',
+          'status', 'note', 'source', 'moodleSessionId', 'createdAt', 'updatedAt'
         ])
         && data.id == recordId
         && data.userId == userId
@@ -285,6 +286,10 @@ service cloud.firestore {
         && data.sessionType in ['lecture', 'tutorial']
         && (!('occ' in data) || isOptionalNullableString(data.occ, 40))
         && data.sessionDate is string && data.sessionDate.size() >= 8 && data.sessionDate.size() <= 32
+        && (!('startTime' in data) || isOptionalNullableString(data.startTime, 10))
+        && (!('endTime' in data) || isOptionalNullableString(data.endTime, 10))
+        && (!('timezone' in data) || isOptionalNullableString(data.timezone, 64))
+        && (!('scheduleId' in data) || isOptionalNullableString(data.scheduleId, 128))
         && data.status in ['present', 'late', 'excused', 'absent']
         && data.note is string && data.note.size() <= 240
         && data.source in ['spectrum', 'manual']

@@ -40,13 +40,14 @@ model User {
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 
-  folders             Folder[]
-  files               FileItem[]
-  dailyQuests         DailyQuest[]
-  inventory           UserInventory[]
-  lmsConnection       LmsConnection?
-  attendanceCourses   AttendanceCourse[]
-  attendanceRecords   AttendanceRecord[]
+  folders              Folder[]
+  files                FileItem[]
+  dailyQuests          DailyQuest[]
+  inventory            UserInventory[]
+  lmsConnection        LmsConnection?
+  attendanceCourses    AttendanceCourse[]
+  attendanceRecords    AttendanceRecord[]
+  attendanceSchedules  AttendanceSchedule[]
 }
 
 model Folder {
@@ -125,50 +126,58 @@ model UserInventory {
 }
 
 model LmsConnection {
-  id             String         @id @default(cuid())
-  userId         String         @unique
-  universityName String
-  baseUrl        String
-  authType       String         // "standard" | "sso"
-  encryptedToken String
-  moodleUserId   Int
-  moodleFullName String?
-  status         String         @default("active") // "active" | "expired"
-  lastSyncedAt   DateTime       @default(now())
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  id                String                 @id @default(cuid())
+  userId            String                 @unique
+  universityName    String
+  baseUrl           String
+  authType          String                 // "standard" | "sso"
+  encryptedToken    String
+  moodleUserId      Int
+  moodleFullName    String?
+  status            String                 @default("active") // "active" | "expired"
+  lastSyncedAt      DateTime               @default(now())
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
 
-  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  courses        SyncedCourse[]
+  user              User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courses           SyncedCourse[]
+  calendarEvents    SyncedCalendarEvent[]
+  notifications     SyncedNotification[]
 }
 
 model SyncedCourse {
-  id             String               @id @default(cuid())
-  connectionId   String
-  moodleCourseId Int
-  shortname      String
-  fullname       String
-  isHidden       Boolean              @default(false)
+  id                String                  @id @default(cuid())
+  connectionId      String
+  moodleCourseId    Int
+  shortname         String
+  fullname          String
+  isHidden          Boolean                 @default(false)
 
-  connection     LmsConnection        @relation(fields: [connectionId], references: [id], onDelete: Cascade)
-  assignments    SyncedAssignment[]
-  announcements  SyncedAnnouncement[]
+  connection        LmsConnection           @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  assignments       SyncedAssignment[]
+  announcements     SyncedAnnouncement[]
+  gradeItems        SyncedGradeItem[]
+  quizzes           SyncedQuiz[]
+  groups            SyncedCourseGroup[]
+  moduleCompletions SyncedModuleCompletion[]
 
   @@unique([connectionId, moodleCourseId])
   @@index([connectionId])
 }
 
 model SyncedAssignment {
-  id             String       @id @default(cuid())
-  courseId       String
-  moodleAssignId Int
-  title          String
-  description    String       @default("")
-  dueDate        DateTime?
-  courseUrl      String
-  isCompleted    Boolean      @default(false)
+  id               String       @id @default(cuid())
+  courseId         String
+  moodleAssignId   Int
+  title            String
+  description      String       @default("")
+  dueDate          DateTime?
+  courseUrl        String
+  isCompleted      Boolean      @default(false)
+  submissionStatus String       @default("new")
+  gradingStatus    String       @default("notgraded")
 
-  course         SyncedCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  course           SyncedCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
 
   @@unique([courseId, moodleAssignId])
   @@index([courseId])
@@ -182,6 +191,8 @@ model SyncedAnnouncement {
   title              String
   message            String       @default("")
   author             String       @default("Dosen")
+  pinned             Boolean      @default(false)
+  isUnread           Boolean      @default(false)
   postedAt           DateTime
 
   course             SyncedCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
@@ -191,32 +202,172 @@ model SyncedAnnouncement {
   @@index([postedAt])
 }
 
+model SyncedGradeItem {
+  id                  String       @id @default(cuid())
+  courseId            String
+  moodleItemId        Int
+  itemName            String
+  itemModule          String       @default("grade")
+  categoryName        String       @default("")
+  gradeRaw            Float?
+  gradeMin            Float?
+  gradeMax            Float?
+  gradeFormatted      String       @default("-")
+  percentageFormatted String       @default("-")
+  weightFormatted     String       @default("")
+  rangeFormatted      String       @default("")
+  feedback            String       @default("")
+
+  course              SyncedCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, moodleItemId])
+  @@index([courseId])
+}
+
+model SyncedQuiz {
+  id               String       @id @default(cuid())
+  courseId         String
+  moodleQuizId     Int
+  cmid             Int
+  name             String
+  intro            String       @default("")
+  timeOpen         DateTime?
+  timeClose        DateTime?
+  timeLimitMinutes Int          @default(0)
+  attemptsAllowed  Int          @default(0)
+  attemptsCount    Int          @default(0)
+  bestGrade        Float?
+  gradeMax         Float?
+  url              String
+
+  course           SyncedCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, moodleQuizId])
+  @@index([courseId])
+  @@index([timeClose])
+}
+
+model SyncedCourseGroup {
+  id             String       @id @default(cuid())
+  courseId       String
+  moodleGroupId  Int
+  name           String
+  description    String       @default("")
+  membersJson    Json         @default("[]")
+
+  course         SyncedCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, moodleGroupId])
+  @@index([courseId])
+}
+
+model SyncedModuleCompletion {
+  id            String       @id @default(cuid())
+  courseId      String
+  cmid          Int
+  moduleName    String
+  modname       String
+  completed     Boolean      @default(false)
+  timeCompleted DateTime?
+
+  course        SyncedCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, cmid])
+  @@index([courseId])
+}
+
+model SyncedCalendarEvent {
+  id             String        @id @default(cuid())
+  connectionId   String
+  moodleEventId  Int
+  moodleCourseId Int?
+  title          String
+  description    String        @default("")
+  eventType      String        @default("course")
+  moduleName     String?
+  startAt        DateTime
+  endAt          DateTime?
+  url            String?
+
+  connection     LmsConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, moodleEventId])
+  @@index([connectionId, startAt])
+}
+
+model SyncedNotification {
+  id                   String        @id @default(cuid())
+  connectionId         String
+  moodleNotificationId Int
+  subject              String
+  shortMessage         String        @default("")
+  fullMessage          String        @default("")
+  component            String        @default("mod_assign")
+  eventType            String        @default("")
+  isRead               Boolean       @default(false)
+  contextUrl           String?
+  createdAtMoodle      DateTime
+
+  connection           LmsConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, moodleNotificationId])
+  @@index([connectionId, createdAtMoodle])
+}
+
 model AttendanceCourse {
-  id                   String             @id @default(cuid())
+  id                   String               @id @default(cuid())
   userId               String
   moodleCourseId       Int?
   courseCode           String
   courseName           String
-  sessionType          String             @default("lecture") // "lecture" | "tutorial"
+  sessionType          String               @default("lecture") // "lecture" | "tutorial"
   occ                  String?
-  totalRequiredClasses Int                @default(14)
-  minThresholdPercent  Int                @default(80)
-  syncSource           String             @default("manual") // "spectrum" | "manual"
-  apiRestricted        Boolean            @default(false)
+  totalRequiredClasses Int                  @default(14)
+  minThresholdPercent  Int                  @default(80)
+  syncSource           String               @default("manual") // "spectrum" | "manual"
+  apiRestricted        Boolean              @default(false)
   restrictionReason    String?
-  presentCount         Int                @default(0)
-  lateCount            Int                @default(0)
-  excusedCount         Int                @default(0)
-  absentCount          Int                @default(0)
+  presentCount         Int                  @default(0)
+  lateCount            Int                  @default(0)
+  excusedCount         Int                  @default(0)
+  absentCount          Int                  @default(0)
   lastSyncedAt         DateTime?
-  createdAt            DateTime           @default(now())
-  updatedAt            DateTime           @updatedAt
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
 
-  user                 User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                 User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   records              AttendanceRecord[]
+  schedules            AttendanceSchedule[]
 
   @@index([userId])
   @@index([userId, moodleCourseId, sessionType])
+}
+
+model AttendanceSchedule {
+  id                    String            @id @default(cuid())
+  userId                String
+  attendanceCourseId    String?
+  moodleCourseId        Int?
+  courseCode            String
+  courseName            String
+  sessionType           String            @default("lecture") // "lecture" | "tutorial"
+  occ                   String?
+  dayOfWeek             Int               // 0 = Sun .. 6 = Sat
+  startTime             String            // HH:MM
+  endTime               String            // HH:MM
+  allowEarlyMinutes     Int               @default(0)
+  lateAfterMinutes      Int               @default(15)
+  timezone              String            @default("Asia/Kuala_Lumpur")
+  manualOverrideAllowed Boolean           @default(true)
+  isActive              Boolean           @default(true)
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  user                  User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course                AttendanceCourse? @relation(fields: [attendanceCourseId], references: [id], onDelete: SetNull)
+
+  @@index([userId, dayOfWeek])
+  @@index([attendanceCourseId])
 }
 
 model AttendanceRecord {
@@ -227,6 +378,10 @@ model AttendanceRecord {
   sessionType        String           @default("lecture") // "lecture" | "tutorial"
   occ                String?
   sessionDate        String
+  startTime          String?
+  endTime            String?
+  timezone           String?          @default("Asia/Kuala_Lumpur")
+  scheduleId         String?
   status             String           @default("present") // "present" | "late" | "excused" | "absent"
   note               String           @default("")
   source             String           @default("manual") // "spectrum" | "manual"
@@ -240,4 +395,5 @@ model AttendanceRecord {
   @@index([userId, sessionDate])
   @@index([attendanceCourseId])
 }
+
 

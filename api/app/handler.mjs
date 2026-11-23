@@ -944,6 +944,10 @@ var AttendanceRecordCreateSchema = z.object({
   sessionType: z.enum(["lecture", "tutorial"]).optional(),
   occ: z.string().trim().max(40).nullable().optional(),
   sessionDate: z.string().trim().min(8).max(32),
+  startTime: z.string().trim().max(10).nullable().optional(),
+  endTime: z.string().trim().max(10).nullable().optional(),
+  timezone: z.string().trim().max(64).nullable().optional(),
+  scheduleId: z.string().trim().max(128).nullable().optional(),
   status: z.enum(["present", "late", "excused", "absent"]),
   note: z.string().trim().max(240).default(""),
   source: z.enum(["spectrum", "manual"]).default("manual"),
@@ -954,6 +958,54 @@ var AttendanceRecordUpdateSchema = z.object({
   sessionDate: z.string().trim().min(8).max(32).optional(),
   note: z.string().trim().max(240).optional(),
   occ: z.string().trim().max(40).nullable().optional()
+}).strict();
+var AttendanceScheduleUpsertSchema = z.object({
+  id: z.string().trim().min(1).max(128).optional(),
+  attendanceCourseId: z.string().trim().max(128).nullable().optional(),
+  moodleCourseId: z.number().int().min(0).max(99999999).nullable().optional(),
+  courseCode: z.string().trim().min(1, "Course code is required.").max(40),
+  courseName: z.string().trim().min(1, "Course name is required.").max(180),
+  sessionType: z.enum(["lecture", "tutorial"]).default("lecture"),
+  occ: z.string().trim().max(40).nullable().optional(),
+  dayOfWeek: z.number().int().min(0).max(6),
+  startTime: z.string().regex(/^\d{2}:\d{2}$/, "Start time must be HH:MM."),
+  endTime: z.string().regex(/^\d{2}:\d{2}$/, "End time must be HH:MM."),
+  allowEarlyMinutes: z.number().int().min(0).max(120).default(0),
+  lateAfterMinutes: z.number().int().min(0).max(180).default(15),
+  timezone: z.string().trim().min(2).max(64).default("Asia/Kuala_Lumpur"),
+  manualOverrideAllowed: z.boolean().default(true),
+  isActive: z.boolean().default(true)
+}).strict();
+var ScheduleGatedCheckInSchema = z.object({
+  scheduleId: z.string().trim().max(128).optional(),
+  attendanceCourseId: z.string().trim().max(128).optional(),
+  moodleCourseId: z.number().int().min(0).max(99999999).nullable().optional(),
+  moodleSessionId: z.number().int().min(1).max(99999999).nullable().optional(),
+  moodleStatusId: z.number().int().min(1).max(99999999).optional(),
+  courseCode: z.string().trim().max(40).optional(),
+  courseName: z.string().trim().max(180).optional(),
+  sessionType: z.enum(["lecture", "tutorial"]).default("lecture"),
+  occ: z.string().trim().max(40).nullable().optional(),
+  sessionDate: z.string().trim().min(8).max(32),
+  startTime: z.string().trim().max(10).nullable().optional(),
+  endTime: z.string().trim().max(10).nullable().optional(),
+  durationMinutes: z.number().int().min(5).max(480).optional(),
+  allowEarlyMinutes: z.number().int().min(0).max(120).optional(),
+  lateAfterMinutes: z.number().int().min(0).max(180).nullable().optional(),
+  timezone: z.string().trim().max(64).optional(),
+  status: z.enum(["present", "late", "excused", "absent"]).default("present"),
+  password: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(240).default(""),
+  allowManualOverride: z.boolean().optional()
+}).strict();
+var CourseModuleCompletionSchema = z.object({
+  cmid: z.number().int().min(1).max(99999999),
+  moodleCourseId: z.number().int().min(1).max(99999999).optional(),
+  moduleName: z.string().trim().max(180).optional(),
+  completed: z.boolean()
+}).strict();
+var NotificationReadSchema = z.object({
+  notificationId: z.number().int().min(1).max(999999999)
 }).strict();
 
 // api/_lib/security.ts

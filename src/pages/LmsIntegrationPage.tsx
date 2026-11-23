@@ -5,15 +5,18 @@ import DOMPurify from 'dompurify';
 import {
   AlertTriangle,
   Award,
+  Bell,
   BellRing,
   BookOpen,
   CalendarClock,
+  CalendarDays,
   CalendarPlus,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
+  ClipboardList,
   Clock,
   Download,
   ExternalLink,
@@ -32,6 +35,7 @@ import {
   MoreHorizontal,
   NotebookPen,
   Pencil,
+  Pin,
   Play,
   Plus,
   QrCode,
@@ -45,6 +49,7 @@ import {
   Unlink,
   UploadCloud,
   UserCheck,
+  Users,
   Eye,
   EyeOff,
   X,
@@ -53,11 +58,22 @@ import {
 import { useApp } from '../context/AppContext';
 import { FeatureHelpButton, FeatureOnboarding } from '../components/FeatureOnboarding';
 import { ManualAttendanceTracker } from '../components/ManualAttendanceTracker';
+import { ScheduleGatedAttendance } from '../components/ScheduleGatedAttendance';
 import { apiFetchBlob, getFreshIdToken } from '../lib/api';
+import { evaluateSessionWindow, formatCountdownMs } from '../lib/attendanceSchedule';
 import { APP_COPY } from '../lib/i18n';
 import { clearLmsCalendarSnapshot, saveLmsCalendarSnapshot } from '../lib/lmsSyncHelper';
 import { readEncryptedStorage, writeEncryptedStorage } from '../lib/clientCrypto';
-import { AttendanceCourseItem, AttendanceRecordItem } from '../types';
+import {
+  AttendanceCourseItem,
+  AttendanceRecordItem,
+  AttendanceScheduleItem,
+  LmsCalendarEventItem,
+  LmsCourseGroupDetail,
+  LmsNotificationItem,
+  LmsRubricCriterion,
+  RewardEvent,
+} from '../types';
 
 interface DiscoveryResponse {
   baseUrl: string;
@@ -113,6 +129,9 @@ interface SyncedAnnouncement {
   courseShortname: string;
   courseFullname: string;
   moodleDiscussionId: number;
+  forumId?: number | null;
+  pinned?: boolean;
+  isUnread?: boolean;
   title: string;
   message: string;
   author: string;
@@ -185,6 +204,9 @@ interface CourseModule {
   modplural?: string;
   description?: string;
   url?: string;
+  externalUrl?: string | null;
+  pageContentHtml?: string | null;
+  completed?: boolean;
   files: ModuleFile[];
 }
 
@@ -193,6 +215,10 @@ interface CourseSection {
   name: string;
   summary: string;
   modules: CourseModule[];
+}
+
+interface RubricCriterionItem extends LmsRubricCriterion {
+  levels?: Array<{ score: number; definition: string }>;
 }
 
 interface AssignmentSubmissionInfo {
@@ -208,6 +234,7 @@ interface AssignmentSubmissionInfo {
   feedbackHtml: string;
   onlineText: string;
   submittedFiles: ModuleFile[];
+  rubricCriteria?: RubricCriterionItem[];
   timemodified: string | null;
 }
 
@@ -327,7 +354,12 @@ interface GradeOverviewItem {
   itemModule: string;
   gradeFormatted: string;
   percentageFormatted: string;
+  gradeRaw?: number | null;
+  gradeMin?: number | null;
   gradeMax: number | null;
+  weightFormatted?: string;
+  rangeFormatted?: string;
+  categoryName?: string;
   feedback: string;
 }
 
@@ -343,6 +375,10 @@ interface QuizOverviewItem {
   timeClose: string | null;
   timeLimitMinutes: number;
   attemptsAllowed: number;
+  gradeMax?: number | null;
+  attemptsCount?: number;
+  bestGrade?: number | null;
+  lastAttemptState?: string;
   url: string;
 }
 
@@ -948,7 +984,14 @@ const UNIVERSITY_PRESETS = [
   },
 ];
 
-type ActiveTab = 'deadlines' | 'attendance' | 'grades' | 'announcements' | 'courses';
+type ActiveTab =
+  | 'deadlines'
+  | 'attendance'
+  | 'grades'
+  | 'announcements'
+  | 'courses'
+  | 'calendar'
+  | 'groups';
 type SortOrder = 'due_asc' | 'course_asc' | 'status_urgent';
 type LmsCopy = (typeof APP_COPY)['id' | 'en']['lms'];
 
@@ -1050,7 +1093,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     language,
     showToast,
     setAuthModalOpen,
+    triggerReward,
     attendanceCourses,
+    attendanceRecords,
     upsertAttendanceTrackerCourse,
     logAttendanceTrackerRecord,
     applySyncedTrackerSnapshot,
@@ -1298,9 +1343,32 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const [newTopicSubject, setNewTopicSubject] = useState('');
   const [newTopicMessage, setNewTopicMessage] = useState('');
   const [creatingTopic, setCreatingTopic] = useState(false);
+  const [unreadAnnouncementsOnly, setUnreadAnnouncementsOnly] = useState(false);
+  const [togglingCmid, setTogglingCmid] = useState<number | null>(null);
+  const [previewPageModule, setPreviewPageModule] = useState<{
+    courseName: string;
+    mod: CourseModule;
+  } | null>(null);
+
+  // SPeCTRUM Calendar, Groups, Schedules & Notifications states
+  const [calendarEvents, setCalendarEvents] = useState<LmsCalendarEventItem[]>([]);
+  const [loadingCalendar, setLoadingCalendar] = useState(false);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [calendarLoaded, setCalendarLoaded] = useState(false);
+  const [attendanceSchedules, setAttendanceSchedules] = useState<AttendanceScheduleItem[]>([]);
+
+  const [courseGroups, setCourseGroups] = useState<LmsCourseGroupDetail[]>([]);
+  const [loadingGroups, setLoadingGroups] = useState(false);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
+  const [groupsLoaded, setGroupsLoaded] = useState(false);
+
+  const [notifications, setNotifications] = useState<LmsNotificationItem[]>([]);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [loadingNotifications, setLoadingNotifications] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
 
   const syncCalendarCache = useCallback(
-    (nextState: LmsState) => {
+    (nextState: LmsState, extra?: { calendarEvents?: LmsCalendarEventItem[]; schedules?: AttendanceScheduleItem[] }) => {
       if (!nextState.connected) return;
       saveLmsCalendarSnapshot(activeUid, {
         connected: true,
@@ -1322,9 +1390,11 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           gradingStatus: a.gradingStatus,
           source: 'lms' as const,
         })),
+        calendarEvents: extra?.calendarEvents ?? calendarEvents,
+        schedules: extra?.schedules ?? attendanceSchedules,
       });
     },
-    [activeUid]
+    [activeUid, attendanceSchedules, calendarEvents]
   );
 
   const applySyncedState = useCallback(
@@ -2214,18 +2284,138 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     }
   }, [activeTab, state?.connected, autoPrefsHydrated, autoPrefs.autoEnabled, handleRunAutoAttendance]);
 
-  // Background 60s scheduler for time-windowed auto-attendance
+  // 1s live countdown clock tick + 180s throttled background auto-attendance check
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setClockTick(Date.now());
-      if (!state?.connected || !autoPrefs.autoEnabled) return;
       const nowMs = Date.now();
+      setClockTick(nowMs);
+      if (!state?.connected || !autoPrefs.autoEnabled) return;
       if (nowMs - lastAutoBgRunRef.current < 180_000) return;
       lastAutoBgRunRef.current = nowMs;
       void handleRunAutoAttendance({ silentIfNoOpen: true, scheduledOnly: true });
-    }, 60_000);
+    }, 1_000);
     return () => window.clearInterval(timer);
   }, [state?.connected, autoPrefs.autoEnabled, handleRunAutoAttendance]);
+
+  const fetchNotifications = useCallback(async () => {
+    setLoadingNotifications(true);
+    try {
+      const res = await lmsFetch<{
+        notifications: LmsNotificationItem[];
+        unreadCount: number;
+      }>('/api/lms/notifications');
+      setNotifications(Array.isArray(res.notifications) ? res.notifications : []);
+      setUnreadNotifCount(typeof res.unreadCount === 'number' ? res.unreadCount : 0);
+    } catch {
+      // ignore passive notification fetch errors
+    } finally {
+      setLoadingNotifications(false);
+    }
+  }, [lmsFetch]);
+
+  const handleMarkNotificationRead = async (notificationId: number) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === notificationId ? { ...n, isRead: true } : n))
+    );
+    setUnreadNotifCount((prev) => Math.max(0, prev - 1));
+    try {
+      await lmsFetch('/api/lms/notifications/read', {
+        method: 'POST',
+        body: JSON.stringify({ notificationId }),
+      });
+    } catch {
+      // non-blocking
+    }
+  };
+
+  const fetchCalendarData = useCallback(async () => {
+    setLoadingCalendar(true);
+    setCalendarError(null);
+    try {
+      const [calRes, schedRes] = await Promise.all([
+        lmsFetch<{ events: LmsCalendarEventItem[] }>('/api/lms/calendar'),
+        lmsFetch<{ schedules: AttendanceScheduleItem[] }>('/api/lms/attendance/schedules'),
+      ]);
+      const evs = Array.isArray(calRes.events) ? calRes.events : [];
+      const scheds = Array.isArray(schedRes.schedules) ? schedRes.schedules : [];
+      setCalendarEvents(evs);
+      setAttendanceSchedules(scheds);
+      setCalendarLoaded(true);
+      if (stateRef.current?.connected) {
+        syncCalendarCache(stateRef.current, { calendarEvents: evs, schedules: scheds });
+      }
+    } catch (err: any) {
+      setCalendarError(err?.message || t.requestFailedError(400));
+    } finally {
+      setLoadingCalendar(false);
+    }
+  }, [lmsFetch, syncCalendarCache, t]);
+
+  const fetchCourseGroups = useCallback(async () => {
+    setLoadingGroups(true);
+    setGroupsError(null);
+    try {
+      const res = await lmsFetch<{ groups: LmsCourseGroupDetail[] }>('/api/lms/groups');
+      setCourseGroups(Array.isArray(res.groups) ? res.groups : []);
+      setGroupsLoaded(true);
+    } catch (err: any) {
+      setGroupsError(err?.message || t.requestFailedError(400));
+    } finally {
+      setLoadingGroups(false);
+    }
+  }, [lmsFetch, t]);
+
+  const handleToggleModuleCompletion = async (course: SyncedCourse, mod: CourseModule) => {
+    const nextCompleted = !mod.completed;
+    setTogglingCmid(mod.id);
+    setCourseSections((prev) => ({
+      ...prev,
+      [course.id]: (prev[course.id] || []).map((sec) => ({
+        ...sec,
+        modules: sec.modules.map((m) =>
+          m.id === mod.id ? { ...m, completed: nextCompleted } : m
+        ),
+      })),
+    }));
+    try {
+      const res = await lmsFetch<{
+        completed: boolean;
+        reward?: RewardEvent | null;
+      }>('/api/lms/courses/completion', {
+        method: 'POST',
+        body: JSON.stringify({
+          cmid: mod.id,
+          courseId: course.moodleCourseId,
+          completed: nextCompleted,
+        }),
+      });
+      if (res.reward) {
+        triggerReward(
+          res.reward,
+          language === 'en' ? `Completed: ${mod.name}` : `Selesai: ${mod.name}`
+        );
+      }
+    } catch (err: any) {
+      setCourseSections((prev) => ({
+        ...prev,
+        [course.id]: (prev[course.id] || []).map((sec) => ({
+          ...sec,
+          modules: sec.modules.map((m) =>
+            m.id === mod.id ? { ...m, completed: !nextCompleted } : m
+          ),
+        })),
+      }));
+      showToast(t.saveTaskErrToast, err?.message, 'error');
+    } finally {
+      setTogglingCmid(null);
+    }
+  };
+
+  useEffect(() => {
+    if (state?.connected) {
+      void fetchNotifications();
+    }
+  }, [state?.connected, fetchNotifications]);
 
   useEffect(() => {
     if (
@@ -2237,6 +2427,18 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       void fetchAcademicOverview();
     }
   }, [activeTab, state?.connected, academicOverview, loadingAcademic, fetchAcademicOverview]);
+
+  useEffect(() => {
+    if (activeTab === 'calendar' && state?.connected && !calendarLoaded && !loadingCalendar) {
+      void fetchCalendarData();
+    }
+  }, [activeTab, state?.connected, calendarLoaded, loadingCalendar, fetchCalendarData]);
+
+  useEffect(() => {
+    if (activeTab === 'groups' && state?.connected && !groupsLoaded && !loadingGroups) {
+      void fetchCourseGroups();
+    }
+  }, [activeTab, state?.connected, groupsLoaded, loadingGroups, fetchCourseGroups]);
 
   const focusSubmissionError = useCallback((message: string) => {
     setSubmissionError(message);
@@ -3793,6 +3995,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     const q = searchQuery.trim().toLowerCase();
     const filtered = list.filter((n) => {
       if (selectedCourseFilter !== 'all' && n.courseId !== selectedCourseFilter) return false;
+      if (unreadAnnouncementsOnly && !n.isUnread) return false;
       if (!q) return true;
       return (
         n.title.toLowerCase().includes(q) ||
@@ -3806,8 +4009,11 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
         (a, b) => a.courseShortname.localeCompare(b.courseShortname) || b.postedAt.localeCompare(a.postedAt)
       );
     }
-    return filtered;
-  }, [state?.announcements, searchQuery, selectedCourseFilter, sortOrder]);
+    return [...filtered].sort((a, b) => {
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+      return b.postedAt.localeCompare(a.postedAt);
+    });
+  }, [state?.announcements, searchQuery, selectedCourseFilter, sortOrder, unreadAnnouncementsOnly]);
 
   const filteredCourses = useMemo(() => {
     const list = visibleCourses;
@@ -4567,8 +4773,30 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 (session.statusLabel
                   ? mapAcronymOrLabelToStatusKey(session.statusAcronym, session.statusLabel)
                   : 'present');
-              const isEditing = editingSessionId === session.sessionId;
-              const showForm = (session.canTakeAttendance && !effectiveLabel) || isEditing;
+              const windowEval = evaluateSessionWindow(
+                {
+                  sessionDate: session.sessionDate,
+                  durationMinutes: session.durationMinutes,
+                  allowEarlyMinutes: 0,
+                  lateAfterMinutes: 15,
+                  timezone: 'Asia/Kuala_Lumpur',
+                },
+                clockTick
+              );
+              const isManualCourseMode = attendanceCourses.some(
+                (c) =>
+                  c.syncSource === 'manual' &&
+                  ((c.moodleCourseId && c.moodleCourseId === session.courseId) ||
+                    c.courseCode.toLowerCase() === session.courseShortname.toLowerCase())
+              );
+              const isWindowOpen = windowEval.state === 'active' || session.canTakeAttendance;
+              const canEditAfterClose = windowEval.state === 'closed' && isManualCourseMode;
+              const isEditing =
+                editingSessionId === session.sessionId && (isWindowOpen || canEditAfterClose);
+              const showForm =
+                (windowEval.state !== 'upcoming' &&
+                  ((isWindowOpen && !effectiveLabel) || isEditing)) ||
+                false;
               const errInfo = sessionErrors[session.sessionId];
               const sessionCourseKey =
                 courseIdByMoodleId.get(session.courseId) || `scourse_${session.courseId}`;
@@ -4630,13 +4858,29 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                               </span>
                             );
                           })()
-                        ) : session.canTakeAttendance ? (
-                          <span className="px-2 py-0.5 rounded-[8px] text-[11.5px] font-semibold bg-[var(--pink-light)] text-[var(--pink)] whitespace-nowrap">
-                            {language === 'en' ? 'Open · Not Filled' : 'Buka · Belum Diisi'}
+                        ) : windowEval.state === 'upcoming' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[8px] text-[11.5px] font-semibold border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] whitespace-nowrap tabular-nums">
+                            <Lock className="w-3 h-3 shrink-0" />
+                            <span>
+                              {language === 'en'
+                                ? `Upcoming · Opens at ${windowEval.opensAtLabel} (${formatCountdownMs(windowEval.remainingToOpenMs)})`
+                                : `Akan Datang · Buka ${windowEval.opensAtLabel} (${formatCountdownMs(windowEval.remainingToOpenMs)})`}
+                            </span>
+                          </span>
+                        ) : isWindowOpen ? (
+                          <span className="px-2 py-0.5 rounded-[8px] text-[11.5px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)] whitespace-nowrap tabular-nums">
+                            {language === 'en'
+                              ? `Open · Closes in ${formatCountdownMs(windowEval.remainingToCloseMs)}`
+                              : `Buka · Tutup ${formatCountdownMs(windowEval.remainingToCloseMs)}`}
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-[8px] text-[11.5px] font-semibold border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] whitespace-nowrap">
-                            {language === 'en' ? 'Status: Not Filled' : 'Belum Diisi'}
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[8px] text-[11.5px] font-semibold border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] whitespace-nowrap">
+                            <Lock className="w-3 h-3 shrink-0" />
+                            <span>
+                              {language === 'en'
+                                ? `Closed · Ended at ${windowEval.closesAtLabel}`
+                                : `Ditutup · Selesai ${windowEval.closesAtLabel}`}
+                            </span>
                           </span>
                         )}
                       </div>
@@ -4671,38 +4915,72 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         <span>{oppositeLabel}</span>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isEditing) {
-                            setEditingSessionId(null);
-                          } else {
-                            setEditingSessionId(session.sessionId);
-                            if (override?.note && !sessionNotes[session.sessionId]) {
-                              setSessionNotes((prev) => ({
-                                ...prev,
-                                [session.sessionId]: override.note || '',
-                              }));
+                      {/* STRICT GATING: Check-In / Fill button rendered ONLY when window is active, OR Manual Override when closed in Manual Mode */}
+                      {isWindowOpen && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isEditing) {
+                              setEditingSessionId(null);
+                            } else {
+                              setEditingSessionId(session.sessionId);
+                              if (override?.note && !sessionNotes[session.sessionId]) {
+                                setSessionNotes((prev) => ({
+                                  ...prev,
+                                  [session.sessionId]: override.note || '',
+                                }));
+                              }
                             }
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-[10px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[12.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        <span>
-                          {isEditing
-                            ? language === 'en'
-                              ? 'Close'
-                              : 'Tutup'
-                            : effectiveLabel
+                          }}
+                          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-[10px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[12.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            {isEditing
                               ? language === 'en'
-                                ? 'Edit / Fill in Web'
-                                : 'Edit / Isi di Web'
+                                ? 'Close'
+                                : 'Tutup'
+                              : effectiveLabel
+                                ? language === 'en'
+                                  ? 'Update Check In'
+                                  : 'Perbarui Absen'
+                                : language === 'en'
+                                  ? 'Check In / Fill in Web'
+                                  : 'Check In / Isi di Web'}
+                          </span>
+                        </button>
+                      )}
+
+                      {!isWindowOpen && canEditAfterClose && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isEditing) {
+                              setEditingSessionId(null);
+                            } else {
+                              setEditingSessionId(session.sessionId);
+                              if (override?.note && !sessionNotes[session.sessionId]) {
+                                setSessionNotes((prev) => ({
+                                  ...prev,
+                                  [session.sessionId]: override.note || '',
+                                }));
+                              }
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[var(--ink)] text-[12.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-[var(--yellow)]" />
+                          <span>
+                            {isEditing
+                              ? language === 'en'
+                                ? 'Close'
+                                : 'Tutup'
                               : language === 'en'
-                                ? 'Fill in Web'
-                                : 'Isi di Web'}
-                        </span>
-                      </button>
+                                ? 'Manual Override'
+                                : 'Override Manual'}
+                          </span>
+                        </button>
+                      )}
 
                       <a
                         href={session.url}
@@ -6870,8 +7148,105 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 </div>
               </div>
 
-              {/* Clean Header Actions: 1 Sync CTA + Overflow Menu */}
+              {/* Clean Header Actions: Notifications Bell + Sync CTA + Overflow Menu */}
               <div className="flex items-center gap-2 shrink-0">
+                <div className="relative" data-lms-menu>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifOpen((v) => !v);
+                      if (!notifOpen) void fetchNotifications();
+                    }}
+                    aria-label={language === 'en' ? 'SPeCTRUM Notifications' : 'Notifikasi SPeCTRUM'}
+                    className="relative inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--green)] hover:text-[var(--ink)] transition-colors cursor-pointer"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {unreadNotifCount > 0 && (
+                      <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--pink)] text-white text-[10.5px] font-bold tabular-nums flex items-center justify-center">
+                        {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {notifOpen && (
+                    <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] shadow-xl p-3 space-y-2.5 z-40">
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--line)]">
+                        <span className="font-display text-[14px] font-semibold text-[var(--ink)]">
+                          {language === 'en' ? 'SPeCTRUM Notifications' : 'Notifikasi SPeCTRUM'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void fetchNotifications()}
+                          className="text-[12px] font-semibold text-[var(--green-dark)] hover:underline cursor-pointer"
+                        >
+                          {t.reloadBtn}
+                        </button>
+                      </div>
+
+                      {loadingNotifications && notifications.length === 0 ? (
+                        <div className="py-6 flex items-center justify-center gap-2 text-[12.5px] text-[var(--muted)]">
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>{t.loading}</span>
+                        </div>
+                      ) : notifications.length === 0 ? (
+                        <p className="text-[12.5px] text-[var(--muted)] py-4 text-center">
+                          {language === 'en' ? 'No SPeCTRUM notifications yet.' : 'Belum ada notifikasi SPeCTRUM.'}
+                        </p>
+                      ) : (
+                        <div className="max-h-72 overflow-y-auto divide-y divide-[var(--line)] pr-1">
+                          {notifications.slice(0, 15).map((notif) => (
+                            <div
+                              key={notif.id}
+                              className={`py-2.5 first:pt-1 last:pb-1 space-y-1 ${
+                                notif.isRead ? 'opacity-70' : ''
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="text-[13px] font-semibold text-[var(--ink)] leading-snug">
+                                  {notif.subject}
+                                </p>
+                                {!notif.isRead && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMarkNotificationRead(notif.id)}
+                                    className="text-[11px] font-semibold text-[var(--green-dark)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                                  >
+                                    {language === 'en' ? 'Mark read' : 'Tandai dibaca'}
+                                  </button>
+                                )}
+                              </div>
+                              <p className="text-[12px] text-[var(--muted)] line-clamp-2">
+                                {notif.shortMessage}
+                              </p>
+                              <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-[var(--muted)]">
+                                <span>
+                                  {new Date(notif.createdAt).toLocaleString(t.locale, {
+                                    day: 'numeric',
+                                    month: 'short',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </span>
+                                {notif.contextUrl && (
+                                  <a
+                                    href={notif.contextUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[var(--blue)] hover:underline inline-flex items-center gap-0.5"
+                                  >
+                                    <span>{language === 'en' ? 'Open' : 'Buka'}</span>
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   onClick={handleSyncNow}
@@ -7076,8 +7451,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   { key: 'grades', label: t.tabGrades, icon: Award },
                   { key: 'announcements', label: t.tabAnnouncements, icon: Megaphone, count: state.announcements.length },
                   { key: 'courses', label: t.tabCourses, icon: BookOpen, count: state.courses.length },
+                  { key: 'calendar', label: language === 'en' ? 'Calendar' : 'Kalender', icon: CalendarDays },
+                  { key: 'groups', label: language === 'en' ? 'Groups & Occ' : 'Grup & Occ', icon: Users },
                 ] as Array<{
-                  key: 'deadlines' | 'attendance' | 'grades' | 'announcements' | 'courses';
+                  key: ActiveTab;
                   label: string;
                   icon: React.ComponentType<{ className?: string }>;
                   count?: number;
@@ -7565,6 +7942,25 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   </button>
                 </div>
               </div>
+
+              {/* Schedule-Gated SPeCTRUM Class Check-In & Recurring Timetable Builder */}
+              <ScheduleGatedAttendance
+                courses={visibleCourses}
+                attendanceCourses={attendanceCourses}
+                attendanceRecords={attendanceRecords}
+                courseOccMap={courseOccMap}
+                language={language}
+                lmsFetch={lmsFetch}
+                selectedSpace={attendanceSpace}
+                clockTick={clockTick}
+                onSchedulesChange={(nextScheds) => {
+                  setAttendanceSchedules(nextScheds);
+                  if (state?.connected) {
+                    syncCalendarCache(state, { schedules: nextScheds });
+                  }
+                }}
+                onCheckInComplete={() => fetchAttendance()}
+              />
 
               {/* Persistent Course & UM 80% Threshold Attendance Tracker (SPeCTRUM Sync + Manual CRUD) */}
               <ManualAttendanceTracker
@@ -8108,37 +8504,125 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         {t.emptyGrades}
                       </p>
                     ) : (
-                      <div className="divide-y divide-[var(--line)]">
-                        {filteredGrades.slice(0, 35).map((g, idx) => (
-                          <div
-                            key={`${g.courseId}-${g.id}-${idx}`}
-                            className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3"
-                          >
-                            <div className="min-w-0">
-                              <span className="text-[12px] font-semibold text-[var(--blue)]">
-                                {g.courseShortname}
-                              </span>
-                              <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
-                                {g.itemName}
-                              </p>
-                              {g.feedback && (
-                                <p className="text-[12px] text-[var(--muted)] truncate">
-                                  {g.feedback}
-                                </p>
-                              )}
+                      <div className="space-y-4">
+                        {/* Continuous Assessment Course Progress Bars */}
+                        {(() => {
+                          const byCourse = new Map<
+                            number,
+                            { shortname: string; pcts: number[]; totalPct: number | null }
+                          >();
+                          for (const g of filteredGrades) {
+                            const entry = byCourse.get(g.courseId) || {
+                              shortname: g.courseShortname,
+                              pcts: [],
+                              totalPct: null,
+                            };
+                            const m = /([\d.,]+)\s*%/.exec(g.percentageFormatted || '');
+                            const pctVal = m ? Number(m[1].replace(',', '.')) : NaN;
+                            if (Number.isFinite(pctVal)) {
+                              if (g.itemModule === 'course') {
+                                entry.totalPct = pctVal;
+                              } else {
+                                entry.pcts.push(pctVal);
+                              }
+                            }
+                            byCourse.set(g.courseId, entry);
+                          }
+                          const summaries = Array.from(byCourse.entries())
+                            .map(([courseId, v]) => {
+                              const pct =
+                                v.totalPct !== null
+                                  ? v.totalPct
+                                  : v.pcts.length > 0
+                                    ? v.pcts.reduce((a, b) => a + b, 0) / v.pcts.length
+                                    : null;
+                              return { courseId, shortname: v.shortname, pct };
+                            })
+                            .filter((x) => x.pct !== null);
+                          if (summaries.length === 0) return null;
+                          return (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pb-3 border-b border-[var(--line)]">
+                              {summaries.map((s) => {
+                                const clamped = Math.max(0, Math.min(100, Number(s.pct || 0)));
+                                return (
+                                  <div
+                                    key={s.courseId}
+                                    className="rounded-[12px] border border-[var(--line)] bg-[var(--soft)]/40 p-3 space-y-1.5"
+                                  >
+                                    <div className="flex items-center justify-between text-[12.5px]">
+                                      <span className="font-bold text-[var(--blue)] truncate">
+                                        {s.shortname}
+                                      </span>
+                                      <span className="font-bold tabular-nums text-[var(--green-dark)]">
+                                        {clamped.toFixed(1)}%
+                                      </span>
+                                    </div>
+                                    <div className="h-2 rounded-full bg-[var(--line)]/60 overflow-hidden">
+                                      <div
+                                        className="h-full rounded-full bg-[var(--green)] transition-all"
+                                        style={{ width: `${clamped}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                );
+                              })}
                             </div>
-                            <div className="text-right shrink-0 tabular-nums">
-                              <p className="text-[15px] font-bold text-[var(--ink)]">
-                                {g.gradeFormatted}
-                              </p>
-                              {g.percentageFormatted !== '-' && (
-                                <p className="text-[12px] font-semibold text-[var(--green-dark)]">
-                                  {g.percentageFormatted}
+                          );
+                        })()}
+
+                        <div className="divide-y divide-[var(--line)]">
+                          {filteredGrades.slice(0, 60).map((g, idx) => (
+                            <div
+                              key={`${g.courseId}-${g.id}-${idx}`}
+                              className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-x-2 text-[12px]">
+                                  <span className="font-semibold text-[var(--blue)]">
+                                    {g.courseShortname}
+                                  </span>
+                                  {g.categoryName && (
+                                    <>
+                                      <span className="text-[var(--muted)]">·</span>
+                                      <span className="text-[var(--muted)]">{g.categoryName}</span>
+                                    </>
+                                  )}
+                                  {g.weightFormatted && (
+                                    <>
+                                      <span className="text-[var(--muted)]">·</span>
+                                      <span className="tabular-nums text-[var(--muted)]">
+                                        {language === 'en' ? 'Weight' : 'Bobot'}: {g.weightFormatted}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                                <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
+                                  {g.itemName}
                                 </p>
-                              )}
+                                {g.rangeFormatted && (
+                                  <p className="text-[11.5px] tabular-nums text-[var(--muted)]">
+                                    {language === 'en' ? 'Range' : 'Rentang'}: {g.rangeFormatted}
+                                  </p>
+                                )}
+                                {g.feedback && (
+                                  <p className="text-[12px] text-[var(--muted)] truncate">
+                                    {g.feedback}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="text-right shrink-0 tabular-nums">
+                                <p className="text-[15px] font-bold text-[var(--ink)]">
+                                  {g.gradeFormatted}
+                                </p>
+                                {g.percentageFormatted !== '-' && (
+                                  <p className="text-[12px] font-semibold text-[var(--green-dark)]">
+                                    {g.percentageFormatted}
+                                  </p>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -8171,9 +8655,31 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             <p className="text-[14px] font-bold text-[var(--ink)]">
                               {q.name}
                             </p>
-                            {q.timeClose && (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] tabular-nums text-[var(--muted)]">
+                              {q.attemptsCount !== undefined && (
+                                <span>
+                                  {language === 'en' ? 'Attempts' : 'Percobaan'}:{' '}
+                                  <strong className="text-[var(--ink)]">
+                                    {q.attemptsCount}
+                                    {q.attemptsAllowed > 0 ? `/${q.attemptsAllowed}` : ''}
+                                  </strong>
+                                </span>
+                              )}
+                              {q.bestGrade !== undefined && q.bestGrade !== null && (
+                                <>
+                                  <span>·</span>
+                                  <span className="font-semibold text-[var(--green-dark)]">
+                                    {language === 'en' ? 'Score' : 'Skor'}: {q.bestGrade}
+                                    {q.gradeMax ? ` / ${q.gradeMax}` : ''}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            {(q.timeOpen || q.timeClose) && (
                               <p className="text-[12px] tabular-nums text-[var(--muted)]">
-                                {t.dueLabel} {formatDueDate(q.timeClose, t)}
+                                {q.timeOpen ? `${language === 'en' ? 'Opens' : 'Buka'}: ${formatDueDate(q.timeOpen, t)}` : ''}
+                                {q.timeOpen && q.timeClose ? ' · ' : ''}
+                                {q.timeClose ? `${t.dueLabel} ${formatDueDate(q.timeClose, t)}` : ''}
                               </p>
                             )}
                             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -8190,13 +8696,17 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 type="button"
                                 onClick={() =>
                                   navigate(
-                                    `/arena?topic=${encodeURIComponent(`${q.courseShortname}: ${q.name}`)}`
+                                    `/arena?mode=hunter&topic=${encodeURIComponent(`${q.courseShortname}: ${q.name}`)}`
                                   )
                                 }
-                                className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--yellow)] hover:underline whitespace-nowrap cursor-pointer"
+                                className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--pink)] hover:underline whitespace-nowrap cursor-pointer"
                               >
                                 <Sparkles className="w-3.5 h-3.5" />
-                                <span>{t.practiceQuizBtn}</span>
+                                <span>
+                                  {language === 'en'
+                                    ? 'Practice in Hunter Mode'
+                                    : 'Latih di Hunter Mode'}
+                                </span>
                               </button>
                             </div>
                           </div>
@@ -8212,14 +8722,27 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
           {/* TAB 4: ANNOUNCEMENTS & INTERACTIVE FORUMS */}
           {activeTab === 'announcements' && (
             <section className="space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px] font-medium text-[var(--muted)] tabular-nums">
-                  {t.kpiAnnouncements}: {filteredAnnouncements.length}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <span className="text-[13px] font-medium text-[var(--muted)] tabular-nums">
+                    {t.kpiAnnouncements}: {filteredAnnouncements.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setUnreadAnnouncementsOnly((v) => !v)}
+                    className={`min-h-[34px] px-3 py-1 rounded-[10px] border text-[12px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                      unreadAnnouncementsOnly
+                        ? 'border-[var(--green)] bg-[var(--green-light)] text-[var(--green-dark)]'
+                        : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {language === 'en' ? 'Unread only' : 'Belum dibaca saja'}
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => setNewTopicOpen((o) => !o)}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-[10px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-[10px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 >
                   <MessageSquare className="w-4 h-4" />
                   <span>{t.newDiscussionBtn}</span>
@@ -8325,6 +8848,23 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             <span className="font-bold text-[var(--blue)]">
                               {item.courseShortname}
                             </span>
+                            {item.pinned && (
+                              <>
+                                <span className="text-[var(--muted)]">·</span>
+                                <span className="inline-flex items-center gap-1 font-semibold text-[var(--yellow)]">
+                                  <Pin className="w-3 h-3" />
+                                  <span>{language === 'en' ? 'Pinned' : 'Disematkan'}</span>
+                                </span>
+                              </>
+                            )}
+                            {item.isUnread && (
+                              <>
+                                <span className="text-[var(--muted)]">·</span>
+                                <span className="font-semibold text-[var(--pink)]">
+                                  {language === 'en' ? 'Unread' : 'Baru'}
+                                </span>
+                              </>
+                            )}
                             <span className="text-[var(--muted)]">·</span>
                             <span className="font-medium text-[var(--muted)]">
                               {t.byAuthor}{' '}
@@ -8626,23 +9166,78 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                       {section.modules.map((mod) => (
                                         <div key={mod.id} className="py-2.5 first:pt-1 last:pb-1 space-y-2">
                                           <div className="flex flex-wrap items-center justify-between gap-2">
-                                            <div className="flex items-center gap-2 min-w-0">
+                                            <div className="flex items-center gap-2.5 min-w-0">
+                                              <button
+                                                type="button"
+                                                disabled={togglingCmid === mod.id}
+                                                onClick={() => handleToggleModuleCompletion(course, mod)}
+                                                aria-label={
+                                                  language === 'en'
+                                                    ? `Mark ${mod.name} as completed`
+                                                    : `Tandai ${mod.name} selesai`
+                                                }
+                                                className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                                                  mod.completed
+                                                    ? 'bg-[var(--green)] border-[var(--green)] text-white'
+                                                    : 'border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)]'
+                                                }`}
+                                              >
+                                                {togglingCmid === mod.id ? (
+                                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                                ) : mod.completed ? (
+                                                  <Check className="w-3 h-3 stroke-[2.5]" />
+                                                ) : null}
+                                              </button>
                                               <FileText className="w-4 h-4 text-[var(--blue)] shrink-0" />
-                                              <span className="text-[14px] font-semibold text-[var(--ink)] truncate">
+                                              <span
+                                                className={`text-[14px] font-semibold truncate ${
+                                                  mod.completed
+                                                    ? 'text-[var(--muted)] line-through'
+                                                    : 'text-[var(--ink)]'
+                                                }`}
+                                              >
                                                 {mod.name}
                                               </span>
                                             </div>
-                                            {mod.url && (
-                                              <a
-                                                href={mod.url}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--green-dark)] hover:underline shrink-0"
-                                              >
-                                                <span>{t.openModule}</span>
-                                                <ExternalLink className="w-3.5 h-3.5" />
-                                              </a>
-                                            )}
+                                            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                                              {mod.modname === 'page' && mod.pageContentHtml && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setPreviewPageModule({
+                                                      courseName: `${course.shortname} — ${course.fullname}`,
+                                                      mod,
+                                                    })
+                                                  }
+                                                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--blue)] hover:underline whitespace-nowrap cursor-pointer"
+                                                >
+                                                  <BookOpen className="w-3.5 h-3.5" />
+                                                  <span>{language === 'en' ? 'Read Page' : 'Baca Halaman'}</span>
+                                                </button>
+                                              )}
+                                              {mod.externalUrl && (
+                                                <a
+                                                  href={mod.externalUrl}
+                                                  target="_blank"
+                                                  rel="noopener noreferrer"
+                                                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--blue)] hover:underline whitespace-nowrap"
+                                                >
+                                                  <Link2 className="w-3.5 h-3.5" />
+                                                  <span>{language === 'en' ? 'Open Link' : 'Buka Tautan'}</span>
+                                                </a>
+                                              )}
+                                              {mod.url && (
+                                                <a
+                                                  href={mod.url}
+                                                  target="_blank"
+                                                  rel="noopener noreferrer"
+                                                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--green-dark)] hover:underline whitespace-nowrap"
+                                                >
+                                                  <span>{t.openModule}</span>
+                                                  <ExternalLink className="w-3.5 h-3.5" />
+                                                </a>
+                                              )}
+                                            </div>
                                           </div>
 
                                           {mod.files.length > 0 && (
@@ -8722,6 +9317,302 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   })}
                 </div>
               )}
+            </section>
+          )}
+
+          {/* TAB 6: UNIFIED ACADEMIC CALENDAR */}
+          {activeTab === 'calendar' && (
+            <section className="space-y-4">
+              <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="font-display text-[17px] font-semibold text-[var(--ink)] flex items-center gap-2">
+                    <CalendarDays className="w-4 h-4 text-[var(--green-dark)]" />
+                    <span>
+                      {language === 'en'
+                        ? 'Unified SPeCTRUM Academic Calendar'
+                        : 'Kalender Akademik Terpadu SPeCTRUM'}
+                    </span>
+                  </h4>
+                  <p className="text-[12.5px] text-[var(--muted)] mt-0.5">
+                    {language === 'en'
+                      ? 'Combines official Moodle calendar events, assignment deadlines, quizzes, and your weekly class schedules.'
+                      : 'Menggabungkan event kalender Moodle, deadline tugas, kuis, dan jadwal kelas mingguanmu.'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={loadingCalendar}
+                    onClick={() => void fetchCalendarData()}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] whitespace-nowrap cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingCalendar ? 'animate-spin' : ''}`} />
+                    <span>{t.reloadBtn}</span>
+                  </button>
+                  <Link
+                    to="/calendar"
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-[10px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-semibold whitespace-nowrap"
+                  >
+                    <span>{APP_COPY[language].nav.calendarFull}</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+              </div>
+
+              {loadingCalendar && !calendarLoaded ? (
+                <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-8 flex items-center justify-center gap-2 text-[14px] text-[var(--muted)]">
+                  <Loader2 className="w-5 h-5 animate-spin text-[var(--green)]" />
+                  <span>{t.loading}</span>
+                </div>
+              ) : calendarError ? (
+                <div className="rounded-[20px] border border-rose-500/35 bg-rose-500/10 p-4 text-[13px] text-rose-700 dark:text-rose-300">
+                  {calendarError}
+                </div>
+              ) : (() => {
+                const combinedItems: Array<{
+                  id: string;
+                  courseShortname: string;
+                  title: string;
+                  startAt: string;
+                  kind: string;
+                  url: string | null;
+                }> = [
+                  ...calendarEvents.map((ev) => ({
+                    id: `ev_${ev.id}`,
+                    courseShortname: ev.courseShortname || 'SPeCTRUM',
+                    title: ev.title,
+                    startAt: ev.startAt,
+                    kind: ev.moduleName || ev.eventType || 'event',
+                    url: ev.url || null,
+                  })),
+                  ...state.assignments
+                    .filter((a) => a.dueDate)
+                    .map((a) => ({
+                      id: `as_${a.id}`,
+                      courseShortname: a.courseShortname,
+                      title: a.title,
+                      startAt: a.dueDate!,
+                      kind: language === 'en' ? 'Assignment Due' : 'Deadline Tugas',
+                      url: a.courseUrl || null,
+                    })),
+                  ...(academicOverview?.quizzes || [])
+                    .filter((q) => q.timeClose)
+                    .map((q) => ({
+                      id: `qz_${q.id}`,
+                      courseShortname: q.courseShortname,
+                      title: q.name,
+                      startAt: q.timeClose!,
+                      kind: language === 'en' ? 'Quiz Close' : 'Batas Kuis',
+                      url: q.url || null,
+                    })),
+                ]
+                  .filter((item) => {
+                    if (selectedCourseObj && item.courseShortname !== selectedCourseObj.shortname) {
+                      return false;
+                    }
+                    const q = searchQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      item.title.toLowerCase().includes(q) ||
+                      item.courseShortname.toLowerCase().includes(q)
+                    );
+                  })
+                  .sort((a, b) => a.startAt.localeCompare(b.startAt));
+
+                return combinedItems.length === 0 ? (
+                  <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-8 text-center space-y-2">
+                    <CalendarDays className="w-8 h-8 text-[var(--blue)] mx-auto" />
+                    <p className="text-[15px] font-bold text-[var(--ink)]">
+                      {language === 'en' ? 'No upcoming calendar events' : 'Belum ada agenda kalender mendatang'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] divide-y divide-[var(--line)]">
+                    {combinedItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 text-[12px]">
+                            <span className="font-bold text-[var(--blue)]">
+                              {item.courseShortname}
+                            </span>
+                            <span className="text-[var(--muted)]">·</span>
+                            <span className="font-semibold text-[var(--green-dark)] capitalize">
+                              {item.kind}
+                            </span>
+                            <span className="text-[var(--muted)]">·</span>
+                            <span className="tabular-nums text-[var(--muted)]">
+                              {formatDueDate(item.startAt, t)}
+                            </span>
+                          </div>
+                          <p className="text-[14.5px] font-bold text-[var(--ink)] mt-0.5 truncate">
+                            {item.title}
+                          </p>
+                        </div>
+                        {item.url && (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--green-dark)] hover:underline whitespace-nowrap shrink-0"
+                          >
+                            <span>{t.openInLms}</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </section>
+          )}
+
+          {/* TAB 7: GROUPS, OCC & COURSE ROSTERS */}
+          {activeTab === 'groups' && (
+            <section className="space-y-4">
+              <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="font-display text-[17px] font-semibold text-[var(--ink)] flex items-center gap-2">
+                    <Users className="w-4 h-4 text-[var(--blue)]" />
+                    <span>
+                      {language === 'en'
+                        ? 'Enrolled Occurrences & Study Groups'
+                        : 'Grup Kuliah, Tutorial Occ & Peserta'}
+                    </span>
+                  </h4>
+                  <p className="text-[12.5px] text-[var(--muted)] mt-0.5">
+                    {language === 'en'
+                      ? 'Synced directly from SPeCTRUM course group memberships.'
+                      : 'Disinkronkan langsung dari daftar grup & Occ SPeCTRUM mata kuliahmu.'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={loadingGroups}
+                  onClick={() => void fetchCourseGroups()}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] text-[13px] font-semibold text-[var(--ink)] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingGroups ? 'animate-spin' : ''}`} />
+                  <span>{t.reloadBtn}</span>
+                </button>
+              </div>
+
+              {loadingGroups && !groupsLoaded ? (
+                <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-8 flex items-center justify-center gap-2 text-[14px] text-[var(--muted)]">
+                  <Loader2 className="w-5 h-5 animate-spin text-[var(--green)]" />
+                  <span>{t.loading}</span>
+                </div>
+              ) : groupsError ? (
+                <div className="rounded-[20px] border border-rose-500/35 bg-rose-500/10 p-4 text-[13px] text-rose-700 dark:text-rose-300">
+                  {groupsError}
+                </div>
+              ) : (() => {
+                const filteredGrp = courseGroups.filter((g) => {
+                  if (selectedCourseObj && g.courseId !== selectedCourseObj.moodleCourseId) {
+                    return false;
+                  }
+                  const q = searchQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    g.name.toLowerCase().includes(q) ||
+                    g.courseShortname.toLowerCase().includes(q) ||
+                    g.courseFullname.toLowerCase().includes(q)
+                  );
+                });
+
+                if (filteredGrp.length === 0) {
+                  return (
+                    <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-8 text-center space-y-2">
+                      <Users className="w-8 h-8 text-[var(--blue)] mx-auto" />
+                      <p className="text-[15px] font-bold text-[var(--ink)]">
+                        {language === 'en'
+                          ? 'No course groups or Occ assigned in SPeCTRUM yet'
+                          : 'Belum ada grup atau Occ yang tercatat di SPeCTRUM'}
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {filteredGrp.map((grp) => (
+                      <div
+                        key={`${grp.courseId}-${grp.groupId}`}
+                        className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[12px] font-bold text-[var(--blue)]">
+                              {grp.courseShortname}
+                            </span>
+                            <h5 className="font-display text-[16px] font-semibold text-[var(--ink)] truncate">
+                              {grp.name}
+                            </h5>
+                            <p className="text-[12px] text-[var(--muted)] truncate">
+                              {grp.courseFullname}
+                            </p>
+                          </div>
+                          <span className="px-2.5 py-0.5 rounded-[8px] bg-[var(--green-light)] text-[var(--green-dark)] text-[11.5px] font-semibold tabular-nums whitespace-nowrap shrink-0">
+                            {grp.members.length} {language === 'en' ? 'members' : 'anggota'}
+                          </span>
+                        </div>
+
+                        {grp.description && (
+                          <p className="text-[12.5px] text-[var(--muted)]">
+                            {grp.description}
+                          </p>
+                        )}
+
+                        {grp.membersRestricted ? (
+                          <p className="text-[12px] text-[var(--muted)] rounded-[10px] border border-[var(--line)] bg-[var(--soft)]/40 p-2.5">
+                            {language === 'en'
+                              ? 'Member list visibility is restricted by SPeCTRUM permissions for this course.'
+                              : 'Daftar anggota grup dibatasi oleh izin SPeCTRUM untuk mata kuliah ini.'}
+                          </p>
+                        ) : grp.members.length > 0 ? (
+                          <div className="max-h-48 overflow-y-auto divide-y divide-[var(--line)]/60 pr-1">
+                            {grp.members.map((m) => {
+                              const anyMember = m as any;
+                              const avatarUrl = anyMember.profileImageUrl || m.profileimageurl;
+                              const roleText = anyMember.role || m.roles?.[0] || '';
+                              return (
+                                <div key={m.id} className="py-1.5 flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    {avatarUrl ? (
+                                      <img
+                                        src={avatarUrl}
+                                        alt={m.fullname}
+                                        className="w-6 h-6 rounded-full object-cover shrink-0"
+                                      />
+                                    ) : (
+                                      <div className="w-6 h-6 rounded-full bg-[var(--soft)] text-[var(--muted)] text-[11px] font-bold flex items-center justify-center shrink-0">
+                                        {m.fullname.slice(0, 1).toUpperCase()}
+                                      </div>
+                                    )}
+                                    <span className="text-[13px] font-medium text-[var(--ink)] truncate">
+                                      {m.fullname}
+                                    </span>
+                                  </div>
+                                  {roleText && (
+                                    <span className="text-[11px] text-[var(--muted)] capitalize whitespace-nowrap shrink-0">
+                                      {roleText}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
             </section>
           )}
         </div>
@@ -8817,6 +9708,52 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                               <FileText className="w-3.5 h-3.5" />
                               <span>{sf.filename}</span>
                             </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {submissionInfo.rubricCriteria && submissionInfo.rubricCriteria.length > 0 && (
+                      <div className="pt-2 border-t border-[var(--line)] space-y-2">
+                        <p className="font-semibold text-[var(--ink)] flex items-center gap-1.5">
+                          <ClipboardList className="w-3.5 h-3.5 text-[var(--blue)]" />
+                          <span>
+                            {language === 'en' ? 'Grading Rubric' : 'Rubrik Penilaian'}
+                          </span>
+                        </p>
+                        <div className="space-y-1.5">
+                          {submissionInfo.rubricCriteria.map((rc) => (
+                            <div
+                              key={rc.id}
+                              className="rounded-[10px] border border-[var(--line)] bg-[var(--surface)] p-2.5 text-[12px] space-y-1"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="font-semibold text-[var(--ink)]">
+                                  {rc.description}
+                                </span>
+                                {rc.score !== null && (
+                                  <span className="font-bold tabular-nums text-[var(--green-dark)] whitespace-nowrap shrink-0">
+                                    {rc.score}
+                                    {rc.maxScore !== null ? ` / ${rc.maxScore}` : ''}
+                                  </span>
+                                )}
+                              </div>
+                              {rc.remark && (
+                                <p className="text-[var(--muted)]">{rc.remark}</p>
+                              )}
+                              {rc.levels && rc.levels.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px] text-[var(--muted)]">
+                                  {rc.levels.map((lv, lIdx) => (
+                                    <span
+                                      key={lIdx}
+                                      className="px-1.5 py-0.5 rounded bg-[var(--soft)] tabular-nums"
+                                    >
+                                      {lv.score}pt: {lv.definition}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           ))}
                         </div>
                       </div>
@@ -9019,6 +9956,56 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
             )}
           </div>
         </div>,
+          document.body
+        )}
+
+      {/* INLINE MOD_PAGE READER MODAL */}
+      {previewPageModule &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="lms-page-reader-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPreviewPageModule(null);
+            }}
+            className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-2xl rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6 shadow-xl max-h-[85vh] overflow-y-auto space-y-4">
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--line)]">
+                <div className="min-w-0">
+                  <p className="text-[12px] font-semibold text-[var(--blue)] truncate">
+                    {previewPageModule.courseName}
+                  </p>
+                  <h3
+                    id="lms-page-reader-title"
+                    className="font-display text-[18px] font-semibold text-[var(--ink)] mt-0.5"
+                  >
+                    {previewPageModule.mod.name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewPageModule(null)}
+                  aria-label="Close"
+                  className="p-2 rounded-[10px] text-[var(--muted)] hover:bg-[var(--soft)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div
+                className="text-[14px] text-[var(--ink)] leading-relaxed space-y-2 [&_a]:text-[var(--green-dark)] [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-2"
+                dangerouslySetInnerHTML={{
+                  __html: DOMPurify.sanitize(previewPageModule.mod.pageContentHtml || '', {
+                    USE_PROFILES: { html: true },
+                    FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
+                    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
+                  }),
+                }}
+              />
+            </div>
+          </div>,
           document.body
         )}
     </div>

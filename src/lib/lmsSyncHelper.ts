@@ -1,3 +1,4 @@
+import type { AttendanceScheduleItem, LmsCalendarEventItem } from '../types';
 import { decryptJsonFromStorage, readEncryptedStorage, writeEncryptedStorage } from './clientCrypto';
 
 export interface LmsCachedCourse {
@@ -30,6 +31,8 @@ export interface LmsCachedSnapshot {
   lastSyncedAt?: string;
   courses: LmsCachedCourse[];
   assignments: LmsCachedDeadline[];
+  calendarEvents?: LmsCalendarEventItem[];
+  schedules?: AttendanceScheduleItem[];
 }
 
 const STATELESS_STORAGE_PREFIX = 'frogystudy_lms_stateless_v1_';
@@ -61,6 +64,13 @@ export async function readCachedLmsSnapshot(uid: string): Promise<LmsCachedSnaps
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
 
+    const parsedSnap = await readEncryptedStorage<LmsCachedSnapshot>(
+      window.localStorage,
+      `${SNAPSHOT_STORAGE_PREFIX}${uid}`,
+      'lms_calendar_snapshot',
+      uid
+    );
+
     const rawStateless = window.localStorage.getItem(`${STATELESS_STORAGE_PREFIX}${uid}`);
     if (rawStateless) {
       const { data: parsed, wasLegacyPlaintext } = await decryptJsonFromStorage<{
@@ -91,16 +101,12 @@ export async function readCachedLmsSnapshot(uid: string): Promise<LmsCachedSnaps
             ...a,
             source: 'lms' as const,
           })),
+          calendarEvents: parsedSnap?.calendarEvents || [],
+          schedules: parsedSnap?.schedules || [],
         };
       }
     }
 
-    const parsedSnap = await readEncryptedStorage<LmsCachedSnapshot>(
-      window.localStorage,
-      `${SNAPSHOT_STORAGE_PREFIX}${uid}`,
-      'lms_calendar_snapshot',
-      uid
-    );
     if (parsedSnap && Array.isArray(parsedSnap.assignments)) {
       return parsedSnap;
     }

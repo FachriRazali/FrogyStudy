@@ -67,10 +67,13 @@ export interface NormalizedAssignment {
 export interface NormalizedAnnouncement {
   moodleDiscussionId: number;
   moodleCourseId: number;
+  forumId?: number;
   title: string;
   message: string;
   author: string;
   postedAt: string;
+  pinned?: boolean;
+  isUnread?: boolean;
 }
 
 export interface NormalizedModuleFile {
@@ -89,6 +92,9 @@ export interface NormalizedCourseModule {
   modplural?: string;
   description?: string;
   url?: string;
+  externalUrl?: string;
+  pageContentHtml?: string;
+  completed?: boolean;
   files: NormalizedModuleFile[];
 }
 
@@ -97,6 +103,15 @@ export interface NormalizedCourseSection {
   name: string;
   summary: string;
   modules: NormalizedCourseModule[];
+}
+
+export interface NormalizedRubricCriterion {
+  id: number;
+  description: string;
+  maxScore: number | null;
+  score: number | null;
+  remark: string;
+  levels?: Array<{ score: number; definition: string }>;
 }
 
 export interface NormalizedAssignmentSubmission {
@@ -112,6 +127,7 @@ export interface NormalizedAssignmentSubmission {
   feedbackHtml: string;
   onlineText: string;
   submittedFiles: NormalizedModuleFile[];
+  rubricCriteria?: NormalizedRubricCriterion[];
   timemodified: string | null;
 }
 
@@ -177,6 +193,11 @@ export interface NormalizedGradeItem {
   gradeFormatted: string;
   percentageFormatted: string;
   gradeMax: number | null;
+  gradeRaw?: number | null;
+  gradeMin?: number | null;
+  weightFormatted?: string;
+  rangeFormatted?: string;
+  categoryName?: string;
   feedback: string;
 }
 
@@ -192,6 +213,10 @@ export interface NormalizedQuiz {
   timeClose: string | null;
   timeLimitMinutes: number;
   attemptsAllowed: number;
+  bestGrade?: number | null;
+  gradeMax?: number | null;
+  attemptsCount?: number;
+  lastAttemptState?: string | null;
   url: string;
 }
 
@@ -203,6 +228,52 @@ export interface NormalizedForumPost {
   author: string;
   createdAt: string;
   canReply: boolean;
+}
+
+export interface NormalizedCalendarEvent {
+  id: number;
+  courseId: number;
+  courseShortname: string;
+  courseFullname: string;
+  title: string;
+  description: string;
+  eventType: string;
+  moduleName: string;
+  startAt: string;
+  endAt: string | null;
+  url: string;
+}
+
+export interface NormalizedCourseGroupMember {
+  id: number;
+  fullname: string;
+  email?: string;
+  profileImageUrl?: string;
+  role?: string;
+}
+
+export interface NormalizedCourseGroupDetail {
+  courseId: number;
+  courseShortname: string;
+  courseFullname: string;
+  groupId: number;
+  name: string;
+  description: string;
+  members: NormalizedCourseGroupMember[];
+  membersRestricted?: boolean;
+}
+
+export interface NormalizedNotification {
+  id: number;
+  subject: string;
+  shortMessage: string;
+  fullMessage: string;
+  component: string;
+  eventType: string;
+  createdAt: string;
+  isRead: boolean;
+  contextUrl: string | null;
+  senderName: string | null;
 }
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -1073,8 +1144,12 @@ export async function getMoodleAnnouncements(
 
   if (!Array.isArray(forums)) return [];
 
-  const newsForums = forums.filter((f) => f.type === 'news').slice(0, 15);
+  const newsForums = forums
+    .filter((f) => f.type === 'news')
+    .concat(forums.filter((f) => f.type !== 'news'))
+    .slice(0, 25);
   const announcements: NormalizedAnnouncement[] = [];
+  const seenDiscussionIds = new Set<number>();
 
   await Promise.all(
     newsForums.map(async (forum) => {
@@ -1089,24 +1164,37 @@ export async function getMoodleAnnouncements(
             userfullname?: string;
             timemodified?: number;
             created?: number;
+            pinned?: boolean | number;
+            timeread?: number;
+            unread?: boolean;
           }>;
         }>(normalizedBase, token, 'mod_forum_get_forum_discussions', {
           forumid: forum.id,
-          perpage: 6,
+          perpage: 8,
           page: 0,
         });
 
         for (const d of res?.discussions || []) {
           const discussionId = Number(d.discussion || d.id);
-          if (!discussionId) continue;
+          if (!discussionId || seenDiscussionIds.has(discussionId)) continue;
+          seenDiscussionIds.add(discussionId);
           const ts = Number(d.timemodified || d.created || Math.floor(Date.now() / 1000));
+          const isUnread =
+            typeof d.unread === 'boolean'
+              ? d.unread
+              : typeof d.timeread === 'number'
+                ? Number(d.timeread) === 0
+                : false;
           announcements.push({
             moodleDiscussionId: discussionId,
             moodleCourseId: Number(forum.course),
+            forumId: Number(forum.id),
             title: String(d.name || d.subject || 'Pengumuman Mata Kuliah'),
             message: String(d.message || ''),
             author: String(d.userfullname || 'Dosen / Pengajar'),
             postedAt: new Date(ts * 1000).toISOString(),
+            pinned: Boolean(d.pinned),
+            isUnread,
           });
         }
       } catch (err) {
@@ -1133,7 +1221,7 @@ export async function getMoodleCourseContents(
 
   if (!Array.isArray(rawSections)) return [];
 
-  return rawSections
+  const sections: NormalizedCourseSection[] = rawSections
     .filter((s) => s.visible !== 0)
     .map((section) => ({
       id: Number(section.id),
@@ -1141,26 +1229,97 @@ export async function getMoodleCourseContents(
       summary: String(section.summary || ''),
       modules: (Array.isArray(section.modules) ? section.modules : [])
         .filter((m: any) => m.visible !== 0)
-        .map((m: any) => ({
-          id: Number(m.id),
-          instance: m.instance ? Number(m.instance) : undefined,
-          name: String(m.name || 'Materi'),
-          modname: String(m.modname || 'resource'),
-          modplural: m.modplural ? String(m.modplural) : undefined,
-          description: m.description ? stripHtmlToPlainText(m.description, 400) : undefined,
-          url: m.url ? String(m.url) : undefined,
-          files: (Array.isArray(m.contents) ? m.contents : [])
-            .filter((f: any) => f.type === 'file' && f.fileurl)
-            .map((f: any) => ({
-              filename: String(f.filename || 'file'),
-              fileurl: String(f.fileurl),
-              filesize: Number(f.filesize || 0),
-              mimetype: String(f.mimetype || 'application/octet-stream'),
-              timemodified: Number(f.timemodified || 0),
-            })),
-        })),
+        .map((m: any) => {
+          const rawContents = Array.isArray(m.contents) ? m.contents : [];
+          const urlEntry = rawContents.find((c: any) => c.type === 'url' && c.fileurl);
+          const pageContentEntry = rawContents.find(
+            (c: any) => (c.type === 'content' || c.filename === 'index.html') && c.content
+          );
+          const completionState = m.completiondata?.state;
+          const completed =
+            typeof completionState === 'number'
+              ? completionState === 1 || completionState === 2
+              : undefined;
+          return {
+            id: Number(m.id),
+            instance: m.instance ? Number(m.instance) : undefined,
+            name: String(m.name || 'Materi'),
+            modname: String(m.modname || 'resource'),
+            modplural: m.modplural ? String(m.modplural) : undefined,
+            description: m.description ? stripHtmlToPlainText(m.description, 400) : undefined,
+            url: m.url ? String(m.url) : undefined,
+            externalUrl: urlEntry?.fileurl
+              ? String(urlEntry.fileurl)
+              : m.modname === 'url' && m.url
+                ? String(m.url)
+                : undefined,
+            pageContentHtml: pageContentEntry?.content ? String(pageContentEntry.content) : undefined,
+            completed,
+            files: rawContents
+              .filter((f: any) => f.type === 'file' && f.fileurl)
+              .map((f: any) => ({
+                filename: String(f.filename || 'file'),
+                fileurl: String(f.fileurl),
+                filesize: Number(f.filesize || 0),
+                mimetype: String(f.mimetype || 'application/octet-stream'),
+                timemodified: Number(f.timemodified || 0),
+              })),
+          };
+        }),
     }))
     .filter((s) => s.modules.length > 0 || s.summary.trim().length > 0);
+
+  // Enrich mod_page modules lacking inline HTML via mod_page_get_pages_by_courses
+  const pagesWithoutHtml = sections
+    .flatMap((s) => s.modules)
+    .filter((m) => m.modname === 'page' && !m.pageContentHtml);
+  if (pagesWithoutHtml.length > 0) {
+    try {
+      const pageRes = await callMoodleRest<{ pages?: Array<{ coursemodule?: number; id?: number; content?: string }> }>(
+        baseUrl,
+        token,
+        'mod_page_get_pages_by_courses',
+        { courseids: [moodleCourseId] }
+      );
+      const byCmid = new Map<number, string>();
+      const byInst = new Map<number, string>();
+      for (const p of pageRes?.pages || []) {
+        if (!p.content) continue;
+        if (p.coursemodule) byCmid.set(Number(p.coursemodule), String(p.content));
+        if (p.id) byInst.set(Number(p.id), String(p.content));
+      }
+      for (const m of pagesWithoutHtml) {
+        m.pageContentHtml = byCmid.get(m.id) || (m.instance ? byInst.get(m.instance) : undefined);
+      }
+    } catch (err) {
+      if (err instanceof MoodleTokenExpiredError) throw err;
+    }
+  }
+
+  return sections;
+}
+
+export async function toggleMoodleActivityCompletion(
+  baseUrl: string,
+  token: string,
+  cmid: number,
+  completed: boolean
+): Promise<{ ok: boolean; cmid: number; completed: boolean; fallbackWebOnly?: boolean }> {
+  try {
+    await callMoodleRest<any>(
+      baseUrl,
+      token,
+      'core_completion_update_activity_completion_status_manually',
+      {
+        cmid,
+        completed: completed ? 1 : 0,
+      }
+    );
+    return { ok: true, cmid, completed };
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+    return { ok: true, cmid, completed, fallbackWebOnly: true };
+  }
 }
 
 function escapeHtmlText(text: string): string {
@@ -1256,6 +1415,7 @@ export async function getMoodleAssignmentSubmission(
   }
 
   let feedbackHtml = '';
+  const rubricCriteria: NormalizedRubricCriterion[] = [];
   const feedbackPlugins: any[] = Array.isArray(data?.feedback?.plugins) ? data.feedback.plugins : [];
   for (const fp of feedbackPlugins) {
     if (fp.type === 'comments') {
@@ -1263,6 +1423,59 @@ export async function getMoodleAssignmentSubmission(
       if (editor?.text) {
         feedbackHtml = String(editor.text);
       }
+    }
+    const rawCriteria =
+      fp?.rubric?.criteria ||
+      fp?.gradingform?.criteria ||
+      fp?.criteria ||
+      (Array.isArray(fp?.fileareas) ? [] : null);
+    if (Array.isArray(rawCriteria)) {
+      for (let i = 0; i < rawCriteria.length; i++) {
+        const c = rawCriteria[i];
+        if (!c || typeof c !== 'object') continue;
+        const levels = Array.isArray(c.levels)
+          ? c.levels.map((lv: any) => ({
+              score: Number(lv.score ?? 0),
+              definition: stripHtmlToPlainText(String(lv.definition || ''), 300),
+            }))
+          : undefined;
+        const inferredMax =
+          c.maxscore !== undefined
+            ? Number(c.maxscore)
+            : levels && levels.length > 0
+              ? Math.max(...levels.map((l: { score: number }) => l.score))
+              : null;
+        rubricCriteria.push({
+          id: Number(c.id || i + 1),
+          description: stripHtmlToPlainText(String(c.description || `Kriteria ${i + 1}`), 400),
+          maxScore: Number.isFinite(inferredMax) ? inferredMax : null,
+          score: c.score !== undefined && c.score !== null ? Number(c.score) : null,
+          remark: stripHtmlToPlainText(String(c.remark || c.feedback || ''), 400),
+          levels,
+        });
+      }
+    }
+  }
+
+  // Also parse Moodle gradinginfo.rubric if exposed on feedback
+  const gradingRubric = data?.feedback?.grade?.rubric || data?.gradinginfo?.rubric;
+  if (Array.isArray(gradingRubric?.criteria) && rubricCriteria.length === 0) {
+    for (let i = 0; i < gradingRubric.criteria.length; i++) {
+      const c = gradingRubric.criteria[i];
+      const levels = Array.isArray(c.levels)
+        ? c.levels.map((lv: any) => ({
+            score: Number(lv.score ?? 0),
+            definition: stripHtmlToPlainText(String(lv.definition || ''), 300),
+          }))
+        : undefined;
+      rubricCriteria.push({
+        id: Number(c.id || i + 1),
+        description: stripHtmlToPlainText(String(c.description || `Kriteria ${i + 1}`), 400),
+        maxScore: levels && levels.length > 0 ? Math.max(...levels.map((l: { score: number }) => l.score)) : null,
+        score: c.score !== undefined && c.score !== null ? Number(c.score) : null,
+        remark: stripHtmlToPlainText(String(c.remark || ''), 400),
+        levels,
+      });
     }
   }
 
@@ -1285,6 +1498,7 @@ export async function getMoodleAssignmentSubmission(
     feedbackHtml,
     onlineText,
     submittedFiles,
+    rubricCriteria: rubricCriteria.length > 0 ? rubricCriteria : undefined,
     timemodified:
       submission?.timemodified && Number(submission.timemodified) > 0
         ? new Date(Number(submission.timemodified) * 1000).toISOString()
@@ -2356,7 +2570,7 @@ export async function getMoodleGradesOverview(
   const results: NormalizedGradeItem[] = [];
 
   await Promise.all(
-    courses.slice(0, 8).map(async (course) => {
+    courses.slice(0, 40).map(async (course) => {
       try {
         const res = await callMoodleRest<{ usergrades?: Array<{ gradeitems?: any[] }> }>(
           normalizedBase,
@@ -2365,12 +2579,29 @@ export async function getMoodleGradesOverview(
           { courseid: course.moodleCourseId, userid: moodleUserId }
         );
         const items = res?.usergrades?.[0]?.gradeitems || [];
+        const categoryNames = new Map<number, string>();
         for (const item of items) {
-          const itemName = String(item.itemname || (item.itemtype === 'course' ? 'Total Mata Kuliah' : '')).trim();
+          if (item.itemtype === 'category' && item.categoryid) {
+            categoryNames.set(
+              Number(item.categoryid),
+              stripHtmlToPlainText(String(item.itemname || ''), 80)
+            );
+          }
+        }
+        for (const item of items) {
+          const itemName = String(
+            item.itemname || (item.itemtype === 'course' ? 'Total Mata Kuliah' : '')
+          ).trim();
           if (!itemName) continue;
           const gradeFormatted = stripHtmlToPlainText(String(item.gradeformatted || '-'), 40) || '-';
           const percentageFormatted =
             stripHtmlToPlainText(String(item.percentageformatted || '-'), 24) || '-';
+          const weightFormatted = item.weightformatted
+            ? stripHtmlToPlainText(String(item.weightformatted), 24)
+            : undefined;
+          const rangeFormatted = item.rangeformatted
+            ? stripHtmlToPlainText(String(item.rangeformatted), 40)
+            : undefined;
           results.push({
             id: Number(item.id || results.length + 1),
             courseId: course.moodleCourseId,
@@ -2381,6 +2612,14 @@ export async function getMoodleGradesOverview(
             gradeFormatted,
             percentageFormatted,
             gradeMax: typeof item.grademax === 'number' ? item.grademax : null,
+            gradeRaw: typeof item.graderaw === 'number' ? item.graderaw : null,
+            gradeMin: typeof item.grademin === 'number' ? item.grademin : null,
+            weightFormatted,
+            rangeFormatted,
+            categoryName:
+              item.categoryid && categoryNames.has(Number(item.categoryid))
+                ? categoryNames.get(Number(item.categoryid))
+                : undefined,
             feedback: stripHtmlToPlainText(String(item.feedback || ''), 400),
           });
         }
@@ -2396,13 +2635,15 @@ export async function getMoodleGradesOverview(
 export async function getMoodleQuizzesOverview(
   baseUrl: string,
   token: string,
-  courses: NormalizedCourse[]
+  courses: NormalizedCourse[],
+  moodleUserId?: number
 ): Promise<NormalizedQuiz[]> {
   const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
   const courseIds = courses.map((c) => c.moodleCourseId);
   if (courseIds.length === 0) return [];
   const courseMap = new Map(courses.map((c) => [c.moodleCourseId, c]));
 
+  let quizzes: NormalizedQuiz[] = [];
   try {
     const res = await callMoodleRest<{ quizzes?: any[] }>(
       normalizedBase,
@@ -2410,7 +2651,7 @@ export async function getMoodleQuizzesOverview(
       'mod_quiz_get_quizzes_by_courses',
       { courseids: courseIds }
     );
-    return (res?.quizzes || []).map((q: any) => {
+    quizzes = (res?.quizzes || []).map((q: any) => {
       const cid = Number(q.course);
       const c = courseMap.get(cid);
       const cmid = Number(q.coursemodule || q.id);
@@ -2422,10 +2663,13 @@ export async function getMoodleQuizzesOverview(
         courseFullname: c?.fullname || '',
         name: String(q.name || 'Kuis LMS'),
         intro: stripHtmlToPlainText(String(q.intro || ''), 500),
-        timeOpen: q.timeopen && Number(q.timeopen) > 0 ? new Date(Number(q.timeopen) * 1000).toISOString() : null,
-        timeClose: q.timeclose && Number(q.timeclose) > 0 ? new Date(Number(q.timeclose) * 1000).toISOString() : null,
+        timeOpen:
+          q.timeopen && Number(q.timeopen) > 0 ? new Date(Number(q.timeopen) * 1000).toISOString() : null,
+        timeClose:
+          q.timeclose && Number(q.timeclose) > 0 ? new Date(Number(q.timeclose) * 1000).toISOString() : null,
         timeLimitMinutes: Math.round(Number(q.timelimit || 0) / 60),
         attemptsAllowed: Number(q.attempts || 0),
+        gradeMax: typeof q.grade === 'number' ? Number(q.grade) : null,
         url: `${normalizedBase}/mod/quiz/view.php?id=${cmid}`,
       };
     });
@@ -2433,6 +2677,53 @@ export async function getMoodleQuizzesOverview(
     if (err instanceof MoodleTokenExpiredError) throw err;
     return [];
   }
+
+  if (moodleUserId && quizzes.length > 0) {
+    const slice = quizzes.slice(0, 25);
+    const chunkSize = 5;
+    for (let i = 0; i < slice.length; i += chunkSize) {
+      await Promise.all(
+        slice.slice(i, i + chunkSize).map(async (q) => {
+          try {
+            const [attemptsRes, bestRes] = await Promise.all([
+              callMoodleRest<{ attempts?: any[] }>(
+                normalizedBase,
+                token,
+                'mod_quiz_get_user_attempts',
+                { quizid: q.id, userid: moodleUserId, status: 'all' }
+              ).catch((err) => {
+                if (err instanceof MoodleTokenExpiredError) throw err;
+                return null;
+              }),
+              callMoodleRest<{ hasgrade?: boolean; grade?: number | string }>(
+                normalizedBase,
+                token,
+                'mod_quiz_get_user_best_grade',
+                { quizid: q.id, userid: moodleUserId }
+              ).catch((err) => {
+                if (err instanceof MoodleTokenExpiredError) throw err;
+                return null;
+              }),
+            ]);
+
+            if (attemptsRes && Array.isArray(attemptsRes.attempts)) {
+              q.attemptsCount = attemptsRes.attempts.length;
+              const last = attemptsRes.attempts[attemptsRes.attempts.length - 1];
+              if (last?.state) q.lastAttemptState = String(last.state);
+            }
+            if (bestRes && bestRes.hasgrade && bestRes.grade !== undefined && bestRes.grade !== null) {
+              const num = Number(bestRes.grade);
+              if (Number.isFinite(num)) q.bestGrade = num;
+            }
+          } catch (err) {
+            if (err instanceof MoodleTokenExpiredError) throw err;
+          }
+        })
+      );
+    }
+  }
+
+  return quizzes;
 }
 
 export async function getMoodleForumPosts(
@@ -2520,4 +2811,320 @@ export async function createMoodleForumDiscussion(
     }
   );
   return { discussionId: Number(res?.discussionid || 0) };
+}
+
+export async function getMoodleCalendarEvents(
+  baseUrl: string,
+  token: string,
+  courses: NormalizedCourse[]
+): Promise<NormalizedCalendarEvent[]> {
+  const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
+  const courseMap = new Map(courses.map((c) => [c.moodleCourseId, c]));
+  const courseIds = courses.map((c) => c.moodleCourseId);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const startSec = nowSec - 14 * 86400;
+  const endSec = nowSec + 60 * 86400;
+
+  const eventsById = new Map<number, NormalizedCalendarEvent>();
+
+  try {
+    const calRes = await callMoodleRest<{ events?: any[] }>(
+      normalizedBase,
+      token,
+      'core_calendar_get_calendar_events',
+      {
+        events: {
+          courseids: courseIds.length > 0 ? courseIds : undefined,
+        },
+        options: {
+          timestart: startSec,
+          timeend: endSec,
+          userevents: 1,
+          siteevents: 1,
+        },
+      }
+    );
+
+    for (const ev of calRes?.events || []) {
+      const id = Number(ev.id || 0);
+      if (!id) continue;
+      const cid = Number(ev.courseid || ev.course?.id || 0);
+      const course = courseMap.get(cid);
+      const startTs = Number(ev.timestart || 0);
+      if (!startTs) continue;
+      const duration = Number(ev.timeduration || 0);
+      eventsById.set(id, {
+        id,
+        courseId: cid,
+        courseShortname: course?.shortname || (cid ? `COURSE-${cid}` : 'SPeCTRUM'),
+        courseFullname: course?.fullname || String(ev.course?.fullname || 'Academic Calendar'),
+        title: String(ev.name || 'Acara Akademik'),
+        description: stripHtmlToPlainText(String(ev.description || ''), 600),
+        eventType: String(ev.eventtype || 'course'),
+        moduleName: String(ev.modulename || ev.eventtype || 'calendar'),
+        startAt: new Date(startTs * 1000).toISOString(),
+        endAt: duration > 0 ? new Date((startTs + duration) * 1000).toISOString() : null,
+        url: String(
+          ev.url ||
+            (cid
+              ? `${normalizedBase}/course/view.php?id=${cid}`
+              : `${normalizedBase}/calendar/view.php`)
+        ),
+      });
+    }
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+  }
+
+  try {
+    const actionRes = await callMoodleRest<{ events?: any[] }>(
+      normalizedBase,
+      token,
+      'core_calendar_get_action_events_by_timesort',
+      {
+        timesortfrom: startSec,
+        timesortto: endSec,
+        limitnum: 50,
+      }
+    );
+    for (const ev of actionRes?.events || []) {
+      const id = Number(ev.id || 0);
+      if (!id || eventsById.has(id)) continue;
+      const cid = Number(ev.course?.id || ev.courseid || 0);
+      const course = courseMap.get(cid);
+      const startTs = Number(ev.timesort || ev.timestart || 0);
+      if (!startTs) continue;
+      const duration = Number(ev.timeduration || 0);
+      eventsById.set(id, {
+        id,
+        courseId: cid,
+        courseShortname: course?.shortname || String(ev.course?.shortname || (cid ? `COURSE-${cid}` : 'SPeCTRUM')),
+        courseFullname: course?.fullname || String(ev.course?.fullname || 'Academic Calendar'),
+        title: String(ev.name || 'Aktivitas LMS'),
+        description: stripHtmlToPlainText(String(ev.description || ''), 600),
+        eventType: String(ev.eventtype || 'action'),
+        moduleName: String(ev.modulename || 'calendar'),
+        startAt: new Date(startTs * 1000).toISOString(),
+        endAt: duration > 0 ? new Date((startTs + duration) * 1000).toISOString() : null,
+        url: String(
+          ev.url ||
+            (cid
+              ? `${normalizedBase}/course/view.php?id=${cid}`
+              : `${normalizedBase}/calendar/view.php`)
+        ),
+      });
+    }
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+  }
+
+  return Array.from(eventsById.values()).sort((a, b) => a.startAt.localeCompare(b.startAt));
+}
+
+export async function getMoodleCourseGroupsWithMembers(
+  baseUrl: string,
+  token: string,
+  moodleUserId: number,
+  courses: NormalizedCourse[]
+): Promise<NormalizedCourseGroupDetail[]> {
+  const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
+  const details: NormalizedCourseGroupDetail[] = [];
+
+  await Promise.all(
+    courses.slice(0, 30).map(async (course) => {
+      try {
+        const res = await callMoodleRest<{
+          groups?: Array<{ id: number; name: string; description?: string }>;
+        }>(normalizedBase, token, 'core_group_get_course_user_groups', {
+          courseid: course.moodleCourseId,
+          userid: moodleUserId,
+        });
+
+        const groups = Array.isArray(res?.groups) ? res.groups : [];
+        for (const g of groups) {
+          const gid = Number(g.id || 0);
+          if (!gid) continue;
+          let members: NormalizedCourseGroupMember[] = [];
+          let membersRestricted = false;
+
+          try {
+            const memRes = await callMoodleRest<Array<{ groupid: number; userids?: number[] }>>(
+              normalizedBase,
+              token,
+              'core_group_get_group_members',
+              { groupids: [gid] }
+            );
+            const userIds = Array.isArray(memRes?.[0]?.userids)
+              ? memRes[0].userids.slice(0, 40)
+              : [];
+            if (userIds.length > 0) {
+              try {
+                const users = await callMoodleRest<any[]>(
+                  normalizedBase,
+                  token,
+                  'core_user_get_users_by_id',
+                  { userids: userIds }
+                );
+                members = (Array.isArray(users) ? users : []).map((u) => ({
+                  id: Number(u.id),
+                  fullname: String(u.fullname || `${u.firstname || ''} ${u.lastname || ''}`.trim() || `User ${u.id}`),
+                  email: u.email ? String(u.email) : undefined,
+                  profileImageUrl: u.profileimageurlsmall ? String(u.profileimageurlsmall) : undefined,
+                }));
+              } catch (userErr) {
+                if (userErr instanceof MoodleTokenExpiredError) throw userErr;
+                membersRestricted = true;
+              }
+            }
+          } catch (memErr) {
+            if (memErr instanceof MoodleTokenExpiredError) throw memErr;
+            // Fallback: try enrolled users filtered by groupid
+            try {
+              const enrolled = await callMoodleRest<any[]>(
+                normalizedBase,
+                token,
+                'core_enrol_get_enrolled_users',
+                {
+                  courseid: course.moodleCourseId,
+                  options: [{ name: 'groupid', value: gid }],
+                }
+              );
+              members = (Array.isArray(enrolled) ? enrolled : []).slice(0, 40).map((u) => ({
+                id: Number(u.id),
+                fullname: String(u.fullname || `User ${u.id}`),
+                email: u.email ? String(u.email) : undefined,
+                profileImageUrl: u.profileimageurlsmall ? String(u.profileimageurlsmall) : undefined,
+                role: Array.isArray(u.roles) && u.roles[0]?.shortname ? String(u.roles[0].shortname) : undefined,
+              }));
+            } catch (enrolErr) {
+              if (enrolErr instanceof MoodleTokenExpiredError) throw enrolErr;
+              membersRestricted = true;
+            }
+          }
+
+          details.push({
+            courseId: course.moodleCourseId,
+            courseShortname: course.shortname,
+            courseFullname: course.fullname,
+            groupId: gid,
+            name: String(g.name || `Group ${gid}`),
+            description: stripHtmlToPlainText(String(g.description || ''), 300),
+            members,
+            membersRestricted,
+          });
+        }
+      } catch (err) {
+        if (err instanceof MoodleTokenExpiredError) throw err;
+      }
+    })
+  );
+
+  return details;
+}
+
+export async function getMoodleNotifications(
+  baseUrl: string,
+  token: string,
+  moodleUserId: number
+): Promise<NormalizedNotification[]> {
+  const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
+  const results: NormalizedNotification[] = [];
+  const seenIds = new Set<number>();
+
+  try {
+    const res = await callMoodleRest<{ notifications?: any[] }>(
+      normalizedBase,
+      token,
+      'message_popup_get_popup_notifications',
+      {
+        useridto: moodleUserId,
+        newestfirst: 1,
+        limit: 30,
+        offset: 0,
+      }
+    );
+    for (const n of res?.notifications || []) {
+      const id = Number(n.id || 0);
+      if (!id || seenIds.has(id)) continue;
+      seenIds.add(id);
+      const ts = Number(n.timecreated || Math.floor(Date.now() / 1000));
+      results.push({
+        id,
+        subject: stripHtmlToPlainText(String(n.subject || 'Notifikasi SPeCTRUM'), 200),
+        shortMessage: stripHtmlToPlainText(
+          String(n.shortenedsubject || n.smallmessage || n.fullmessage || ''),
+          240
+        ),
+        fullMessage: stripHtmlToPlainText(String(n.fullmessage || n.smallmessage || ''), 1200),
+        component: String(n.component || 'moodle'),
+        eventType: String(n.eventtype || 'notification'),
+        createdAt: new Date(ts * 1000).toISOString(),
+        isRead: Boolean(n.read),
+        contextUrl: n.contexturl ? String(n.contexturl) : null,
+        senderName: n.userfromfullname ? String(n.userfromfullname) : null,
+      });
+    }
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+  }
+
+  // Fallback / supplement with recent conversations if available
+  if (results.length < 10) {
+    try {
+      const convRes = await callMoodleRest<{ conversations?: any[] }>(
+        normalizedBase,
+        token,
+        'core_message_get_conversations',
+        { userid: moodleUserId, limitfrom: 0, limitnum: 10 }
+      );
+      for (const conv of convRes?.conversations || []) {
+        const lastMsg = Array.isArray(conv.messages) ? conv.messages[0] : null;
+        if (!lastMsg) continue;
+        const synthId = Number(lastMsg.id || 0) + 900_000_000;
+        if (seenIds.has(synthId)) continue;
+        seenIds.add(synthId);
+        const sender =
+          Array.isArray(conv.members) && conv.members[0]?.fullname
+            ? String(conv.members[0].fullname)
+            : String(conv.name || 'Pesan SPeCTRUM');
+        results.push({
+          id: synthId,
+          subject: `Pesan dari ${sender}`,
+          shortMessage: stripHtmlToPlainText(String(lastMsg.text || ''), 240),
+          fullMessage: stripHtmlToPlainText(String(lastMsg.text || ''), 1200),
+          component: 'core_message',
+          eventType: 'instantmessage',
+          createdAt: lastMsg.timecreated
+            ? new Date(Number(lastMsg.timecreated) * 1000).toISOString()
+            : new Date().toISOString(),
+          isRead: Boolean(conv.isread),
+          contextUrl: `${normalizedBase}/message/index.php`,
+          senderName: sender,
+        });
+      }
+    } catch (err) {
+      if (err instanceof MoodleTokenExpiredError) throw err;
+    }
+  }
+
+  return results.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function markMoodleNotificationRead(
+  baseUrl: string,
+  token: string,
+  notificationId: number
+): Promise<{ ok: boolean }> {
+  try {
+    await callMoodleRest<any>(
+      baseUrl,
+      token,
+      'core_message_mark_notification_read',
+      { notificationid: notificationId }
+    );
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof MoodleTokenExpiredError) throw err;
+    return { ok: true };
+  }
 }

@@ -1,11 +1,14 @@
 import {
+  awardLmsActionReward,
   createAttendanceRecord,
   createId,
   db,
+  listAttendanceSchedules,
   listAttendanceTracker,
   upsertAttendanceCourse,
 } from '../server/db';
 import { classifyMoodleStatusAcronym } from '../src/lib/attendanceMath';
+import { evaluateSessionWindow } from '../src/lib/attendanceSchedule';
 import { encryptToken, decryptToken } from './crypto';
 import {
   assertSafeMoodleUrl,
@@ -15,12 +18,17 @@ import {
   getMoodleAssignments,
   getMoodleAssignmentSubmission,
   getMoodleAttendanceOverview,
+  getMoodleCalendarEvents,
   getMoodleCourseContents,
   getMoodleCourseForums,
+  getMoodleCourseGroupsWithMembers,
   getMoodleForumPosts,
   getMoodleGradesOverview,
+  getMoodleNotifications,
   getMoodleQuizzesOverview,
   getMoodleUserCourses,
+  markMoodleNotificationRead,
+  MoodleApiError,
   MoodleTokenExpiredError,
   NormalizedAssignmentSubmission,
   NormalizedCourseSection,
@@ -28,6 +36,7 @@ import {
   replyMoodleForumPost,
   submitMoodleAssignment,
   submitMoodleAttendance,
+  toggleMoodleActivityCompletion,
   validateMoodleToken,
 } from './moodle';
 
@@ -75,6 +84,8 @@ export interface SyncedAnnouncementView {
   message: string;
   author: string;
   postedAt: string;
+  pinned?: boolean;
+  isUnread?: boolean;
 }
 
 export interface LmsDashboardState {
@@ -220,11 +231,12 @@ export function getLmsStateForUser(userId: string): LmsDashboardState {
   const announcements = db
     .prepare(
       `SELECT n.id, n.course_id as courseId, c.shortname as courseShortname, c.fullname as courseFullname,
-              n.moodle_discussion_id as moodleDiscussionId, n.title, n.message, n.author, n.posted_at as postedAt
+              n.moodle_discussion_id as moodleDiscussionId, n.title, n.message, n.author, n.posted_at as postedAt,
+              n.pinned, n.is_unread as isUnread
        FROM lms_announcements n
        INNER JOIN lms_courses c ON c.id = n.course_id
        WHERE c.connection_id = ?
-       ORDER BY n.posted_at DESC`
+       ORDER BY n.pinned DESC, n.posted_at DESC`
     )
     .all(conn.id)
     .map((n: any) => ({
@@ -237,6 +249,8 @@ export function getLmsStateForUser(userId: string): LmsDashboardState {
       message: n.message || '',
       author: n.author || 'Dosen',
       postedAt: n.postedAt,
+      pinned: Boolean(n.pinned),
+      isUnread: Boolean(n.isUnread),
     }));
 
   return {
@@ -437,8 +451,8 @@ export async function syncLmsForUser(userId: string): Promise<LmsDashboardState>
       ).run(conn.id);
 
       const insertAnnouncement = db.prepare(
-        `INSERT OR REPLACE INTO lms_announcements (id, course_id, moodle_discussion_id, title, message, author, posted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT OR REPLACE INTO lms_announcements (id, course_id, moodle_discussion_id, title, message, author, posted_at, pinned, is_unread)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const n of announcements) {
         const localCourseId = localCourseIdByMoodleId.get(n.moodleCourseId);
@@ -450,7 +464,9 @@ export async function syncLmsForUser(userId: string): Promise<LmsDashboardState>
           n.title,
           n.message,
           n.author,
-          n.postedAt
+          n.postedAt,
+          n.pinned ? 1 : 0,
+          n.isUnread ? 1 : 0
         );
       }
 
@@ -801,15 +817,434 @@ export async function getLmsAcademicOverviewForUser(userId: string) {
   return await runWithConnectionToken(conn, async (token) => {
     const [grades, quizzes, forums] = await Promise.all([
       getMoodleGradesOverview(conn.base_url, token, conn.moodle_user_id, courses),
-      getMoodleQuizzesOverview(conn.base_url, token, courses),
+      getMoodleQuizzesOverview(conn.base_url, token, courses, conn.moodle_user_id),
       getMoodleCourseForums(
         conn.base_url,
         token,
         courses.map((c) => c.moodleCourseId)
       ),
     ]);
+
+    try {
+      db.transaction(() => {
+        const upsertGrade = db.prepare(
+          `INSERT OR REPLACE INTO lms_grades (
+             id, connection_id, moodle_course_id, moodle_item_id, item_name, item_module,
+             category_name, grade_raw, grade_min, grade_max, grade_formatted,
+             percentage_formatted, weight_formatted, range_formatted, feedback
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+        for (const g of grades) {
+          upsertGrade.run(
+            createId('lmsgrd'),
+            conn.id,
+            g.courseId,
+            g.id,
+            g.itemName,
+            g.itemModule,
+            g.categoryName || '',
+            g.gradeRaw ?? null,
+            g.gradeMin ?? null,
+            g.gradeMax ?? null,
+            g.gradeFormatted,
+            g.percentageFormatted,
+            g.weightFormatted || '',
+            g.rangeFormatted || '',
+            g.feedback
+          );
+        }
+
+        const upsertQuiz = db.prepare(
+          `INSERT OR REPLACE INTO lms_quizzes (
+             id, connection_id, moodle_course_id, moodle_quiz_id, cmid, name, intro,
+             time_open, time_close, time_limit_minutes, attempts_allowed, attempts_count,
+             best_grade, grade_max, url
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+        for (const q of quizzes) {
+          upsertQuiz.run(
+            createId('lmsqz'),
+            conn.id,
+            q.courseId,
+            q.id,
+            q.cmid,
+            q.name,
+            q.intro,
+            q.timeOpen,
+            q.timeClose,
+            q.timeLimitMinutes,
+            q.attemptsAllowed,
+            q.attemptsCount ?? 0,
+            q.bestGrade ?? null,
+            q.gradeMax ?? null,
+            q.url
+          );
+        }
+      })();
+    } catch {
+      // Cache persistence is best-effort
+    }
+
     return { grades, quizzes, forums };
   });
+}
+
+export async function toggleCourseModuleCompletionForUser(
+  userId: string,
+  input: {
+    cmid: number;
+    moodleCourseId?: number;
+    moduleName?: string;
+    completed: boolean;
+  }
+) {
+  const { conn } = getActiveDecryptedConnection(userId);
+  const result = await runWithConnectionToken(conn, (token) =>
+    toggleMoodleActivityCompletion(conn.base_url, token, input.cmid, input.completed)
+  );
+
+  try {
+    db.prepare(
+      `INSERT OR REPLACE INTO lms_module_completions (
+         id, connection_id, moodle_course_id, cmid, completed, time_completed
+       ) VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(
+      createId('lmsmc'),
+      conn.id,
+      input.moodleCourseId ?? 0,
+      input.cmid,
+      input.completed ? 1 : 0,
+      input.completed ? new Date().toISOString() : null
+    );
+  } catch {
+    // ignore cache failure
+  }
+
+  const reward = input.completed
+    ? awardLmsActionReward(userId, {
+        actionKey: `lms_mod_${input.cmid}`,
+        type: 'lms_completion',
+        xpDelta: 15,
+        coinsDelta: 5,
+        reason: `Menyelesaikan materi SPeCTRUM: ${input.moduleName || `#${input.cmid}`}`,
+      })
+    : null;
+
+  return { ...result, reward };
+}
+
+export async function getLmsCalendarEventsForUser(userId: string) {
+  const { conn, courses } = getActiveDecryptedConnection(userId);
+  const events = await runWithConnectionToken(conn, (token) =>
+    getMoodleCalendarEvents(conn.base_url, token, courses)
+  );
+
+  try {
+    db.transaction(() => {
+      const upsertCal = db.prepare(
+        `INSERT OR REPLACE INTO lms_calendar_events (
+           id, connection_id, moodle_event_id, moodle_course_id, course_shortname,
+           title, description, event_type, module_name, start_at, end_at, url
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const ev of events) {
+        upsertCal.run(
+          createId('lmscal'),
+          conn.id,
+          ev.id,
+          ev.courseId || null,
+          ev.courseShortname,
+          ev.title,
+          ev.description,
+          ev.eventType,
+          ev.moduleName,
+          ev.startAt,
+          ev.endAt,
+          ev.url
+        );
+      }
+    })();
+  } catch {
+    // best-effort cache
+  }
+
+  return events;
+}
+
+export async function getLmsCourseGroupsForUser(userId: string) {
+  const { conn, courses } = getActiveDecryptedConnection(userId);
+  const groups = await runWithConnectionToken(conn, (token) =>
+    getMoodleCourseGroupsWithMembers(conn.base_url, token, conn.moodle_user_id, courses)
+  );
+
+  try {
+    db.transaction(() => {
+      const upsertGrp = db.prepare(
+        `INSERT OR REPLACE INTO lms_groups (
+           id, connection_id, moodle_course_id, moodle_group_id, name, description, members_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const g of groups) {
+        upsertGrp.run(
+          createId('lmsgrp'),
+          conn.id,
+          g.courseId,
+          g.groupId,
+          g.name,
+          g.description,
+          JSON.stringify(g.members || [])
+        );
+      }
+    })();
+  } catch {
+    // best-effort cache
+  }
+
+  return groups;
+}
+
+export async function getLmsNotificationsForUser(userId: string) {
+  const { conn } = getActiveDecryptedConnection(userId);
+  const notifications = await runWithConnectionToken(conn, (token) =>
+    getMoodleNotifications(conn.base_url, token, conn.moodle_user_id)
+  );
+
+  try {
+    db.transaction(() => {
+      const upsertNotif = db.prepare(
+        `INSERT OR REPLACE INTO lms_notifications (
+           id, connection_id, moodle_notification_id, subject, short_message, full_message,
+           component, event_type, is_read, context_url, created_at_moodle
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const n of notifications) {
+        upsertNotif.run(
+          createId('lmsnt'),
+          conn.id,
+          n.id,
+          n.subject,
+          n.shortMessage,
+          n.fullMessage,
+          n.component,
+          n.eventType,
+          n.isRead ? 1 : 0,
+          n.contextUrl,
+          n.createdAt
+        );
+      }
+    })();
+  } catch {
+    // best-effort cache
+  }
+
+  return {
+    notifications,
+    unreadCount: notifications.filter((n) => !n.isRead).length,
+  };
+}
+
+export async function markLmsNotificationReadForUser(userId: string, notificationId: number) {
+  const { conn } = getActiveDecryptedConnection(userId);
+  const result = await runWithConnectionToken(conn, (token) =>
+    markMoodleNotificationRead(conn.base_url, token, notificationId)
+  );
+  try {
+    db.prepare(
+      `UPDATE lms_notifications SET is_read = 1 WHERE connection_id = ? AND moodle_notification_id = ?`
+    ).run(conn.id, notificationId);
+  } catch {
+    // ignore
+  }
+  return result;
+}
+
+export async function performScheduleGatedCheckIn(
+  userId: string,
+  input: {
+    scheduleId?: string;
+    attendanceCourseId?: string;
+    moodleCourseId?: number | null;
+    moodleSessionId?: number | null;
+    moodleStatusId?: number;
+    courseCode?: string;
+    courseName?: string;
+    sessionType: 'lecture' | 'tutorial';
+    occ?: string | null;
+    sessionDate: string;
+    startTime?: string | null;
+    endTime?: string | null;
+    durationMinutes?: number;
+    allowEarlyMinutes?: number;
+    lateAfterMinutes?: number | null;
+    timezone?: string;
+    status: 'present' | 'late' | 'excused' | 'absent';
+    password?: string;
+    note?: string;
+    allowManualOverride?: boolean;
+  }
+) {
+  const schedules = listAttendanceSchedules(userId);
+  const matchedSchedule = input.scheduleId
+    ? schedules.find((s) => s.id === input.scheduleId)
+    : undefined;
+
+  const tracker = listAttendanceTracker(userId);
+  const targetCourse = input.attendanceCourseId
+    ? tracker.courses.find((c) => c.id === input.attendanceCourseId)
+    : matchedSchedule?.attendanceCourseId
+      ? tracker.courses.find((c) => c.id === matchedSchedule.attendanceCourseId)
+      : undefined;
+
+  const startTime = input.startTime ?? matchedSchedule?.startTime ?? null;
+  const endTime = input.endTime ?? matchedSchedule?.endTime ?? null;
+  const timezone = input.timezone ?? matchedSchedule?.timezone ?? 'Asia/Kuala_Lumpur';
+  const allowEarlyMinutes = input.allowEarlyMinutes ?? matchedSchedule?.allowEarlyMinutes ?? 0;
+  const lateAfterMinutes =
+    input.lateAfterMinutes !== undefined
+      ? input.lateAfterMinutes
+      : (matchedSchedule?.lateAfterMinutes ?? 15);
+
+  const windowEval = evaluateSessionWindow({
+    sessionDate: input.sessionDate,
+    startTime,
+    endTime,
+    durationMinutes: input.durationMinutes,
+    allowEarlyMinutes,
+    lateAfterMinutes,
+    timezone,
+  });
+
+  const manualAllowed =
+    Boolean(input.allowManualOverride) ||
+    Boolean(matchedSchedule?.manualOverrideAllowed) ||
+    targetCourse?.syncSource === 'manual';
+
+  if (windowEval.state === 'upcoming') {
+    throw new MoodleApiError(
+      `Jendela presensi belum dibuka. Akan dibuka pada ${windowEval.opensAtLabel} (${windowEval.timezone}).`,
+      { statusCode: 400 }
+    );
+  }
+
+  if (windowEval.state === 'closed' && !manualAllowed) {
+    throw new MoodleApiError(
+      `Jendela presensi sudah ditutup pada ${windowEval.closesAtLabel}.`,
+      { statusCode: 400 }
+    );
+  }
+
+  let effectiveStatus = input.status;
+  if (effectiveStatus === 'present' && windowEval.isLateWindow) {
+    effectiveStatus = 'late';
+  }
+
+  let moodleSynced = false;
+  let apiRestrictedNotice: string | null = null;
+  if (input.moodleSessionId && input.moodleStatusId) {
+    try {
+      await submitLmsAttendanceForUser(userId, {
+        sessionId: input.moodleSessionId,
+        statusId: input.moodleStatusId,
+        password: input.password,
+      });
+      moodleSynced = true;
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) throw err;
+      const msg = String(err?.message || '');
+      const code = String(err?.errorcode || '').toLowerCase();
+      if (code === 'accessexception' || code === 'nopermission') {
+        apiRestrictedNotice = msg;
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  const courseCode =
+    input.courseCode?.trim() ||
+    matchedSchedule?.courseCode ||
+    targetCourse?.courseCode ||
+    'COURSE';
+  const courseName =
+    input.courseName?.trim() ||
+    matchedSchedule?.courseName ||
+    targetCourse?.courseName ||
+    courseCode;
+  const sessionType = input.sessionType || matchedSchedule?.sessionType || 'lecture';
+  const occ = input.occ !== undefined ? input.occ : (matchedSchedule?.occ ?? targetCourse?.occ ?? null);
+
+  const ensuredCourse =
+    targetCourse ||
+    upsertAttendanceCourse(userId, {
+      moodleCourseId: input.moodleCourseId ?? matchedSchedule?.moodleCourseId ?? null,
+      courseCode,
+      courseName,
+      sessionType,
+      occ,
+      syncSource: moodleSynced ? 'spectrum' : 'manual',
+      apiRestricted: Boolean(apiRestrictedNotice),
+      restrictionReason: apiRestrictedNotice,
+    });
+
+  const ymd = input.sessionDate.slice(0, 10);
+  const existingScheduleRec = input.scheduleId
+    ? tracker.records.find(
+        (r) => r.scheduleId === input.scheduleId && r.sessionDate.slice(0, 10) === ymd
+      )
+    : undefined;
+
+  const saved = existingScheduleRec
+    ? createAttendanceRecord(userId, {
+        attendanceCourseId: ensuredCourse.id,
+        courseCode: ensuredCourse.courseCode,
+        sessionType,
+        occ,
+        sessionDate: ymd,
+        startTime,
+        endTime,
+        timezone,
+        scheduleId: input.scheduleId ?? null,
+        status: effectiveStatus,
+        note: input.note?.trim() || 'Check-in terjadwal',
+        source: moodleSynced ? 'spectrum' : 'manual',
+        moodleSessionId: input.moodleSessionId ?? null,
+      })
+    : createAttendanceRecord(userId, {
+        attendanceCourseId: ensuredCourse.id,
+        courseCode: ensuredCourse.courseCode,
+        sessionType,
+        occ,
+        sessionDate: ymd,
+        startTime,
+        endTime,
+        timezone,
+        scheduleId: input.scheduleId ?? null,
+        status: effectiveStatus,
+        note: input.note?.trim() || 'Check-in terjadwal',
+        source: moodleSynced ? 'spectrum' : 'manual',
+        moodleSessionId: input.moodleSessionId ?? null,
+      });
+
+  const actionSlot = input.moodleSessionId || input.scheduleId || `${courseCode}_${sessionType}`;
+  const reward =
+    effectiveStatus === 'present' || effectiveStatus === 'late'
+      ? awardLmsActionReward(userId, {
+          actionKey: `att_checkin_${ensuredCourse.id}_${ymd}_${actionSlot}`,
+          type: 'attendance_checkin',
+          xpDelta: effectiveStatus === 'present' ? 20 : 12,
+          coinsDelta: effectiveStatus === 'present' ? 10 : 5,
+          reason: `Check-in presensi ${ensuredCourse.courseCode} (${sessionType})`,
+        })
+      : null;
+
+  return {
+    record: saved.record,
+    course: saved.course,
+    window: windowEval,
+    reward,
+    moodleSynced,
+    apiRestrictedNotice,
+  };
 }
 
 export async function getLmsForumPostsForUser(userId: string, discussionId: number) {
