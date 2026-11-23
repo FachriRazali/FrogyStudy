@@ -1241,6 +1241,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   const [sessionNotes, setSessionNotes] = useState<Record<number, string>>({});
   const [sessionErrors, setSessionErrors] = useState<Record<number, { message: string; blockedByCampus: boolean }>>({});
   const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
+  const [confirmDuplicateFillKey, setConfirmDuplicateFillKey] = useState<string | null>(null);
   const [activityDraftStatus, setActivityDraftStatus] = useState<AttendanceStatusKey>('present');
   const [activityDraftOcc, setActivityDraftOcc] = useState<string>('');
   const [activityDraftDate, setActivityDraftDate] = useState<string>(() => toLocalDateTimeInput());
@@ -2701,6 +2702,113 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     }
   };
 
+  const getCourseAttendanceFillState = useCallback(
+    (
+      spaceType: AttendanceSessionType,
+      courseMatch: {
+        id?: string;
+        moodleCourseId?: number;
+        shortname: string;
+      },
+      targetDateTime?: string,
+      targetOcc?: string
+    ) => {
+      const shortLower = courseMatch.shortname.toLowerCase();
+      const todayYmd = toLocalDateTimeInput().slice(0, 10);
+      const targetYmd = (targetDateTime || toLocalDateTimeInput()).slice(0, 10);
+      const cleanTargetOcc = (targetOcc || '').trim();
+
+      const matchingEntries = attendanceEntries.filter(
+        (e) =>
+          resolveEntrySessionType(e) === spaceType &&
+          ((courseMatch.id && e.courseId === courseMatch.id) ||
+            e.courseShortname.toLowerCase() === shortLower)
+      );
+
+      const matchedSessionIds = new Set<number>();
+      for (const e of matchingEntries) {
+        if (e.moodleSessionId) matchedSessionIds.add(e.moodleSessionId);
+      }
+
+      type RecordItem = {
+        statusKey: AttendanceStatusKey;
+        statusLabel: string;
+        source: 'moodle' | 'web';
+        ymd: string;
+        occ?: string;
+        note?: string;
+        sortTime: string;
+      };
+
+      const recordedSessions: RecordItem[] = [];
+      for (const s of attendanceData?.sessions || []) {
+        if (matchedSessionIds.has(s.sessionId)) continue;
+        if (getEffectiveSessionType(s) !== spaceType) continue;
+        const sameCourse =
+          (courseMatch.moodleCourseId && s.courseId === courseMatch.moodleCourseId) ||
+          s.courseShortname.toLowerCase() === shortLower;
+        if (!sameCourse) continue;
+        const ov = webSessionOverrides[String(s.sessionId)];
+        const statusLabel = ov?.statusLabel || s.statusLabel;
+        if (!statusLabel) continue;
+        const statusKey: AttendanceStatusKey =
+          ov?.statusKey ||
+          mapAcronymOrLabelToStatusKey(s.statusAcronym, s.statusLabel);
+        recordedSessions.push({
+          statusKey,
+          statusLabel,
+          source: ov?.source || 'moodle',
+          ymd: toLocalDateTimeInput(s.sessionDate).slice(0, 10),
+          occ: ov?.occ || s.groupName || undefined,
+          note: ov?.note || s.description || undefined,
+          sortTime: ov?.updatedAt || s.sessionDate,
+        });
+      }
+
+      const allRecords: RecordItem[] = [
+        ...matchingEntries.map((e) => {
+          const meta = getWebStatusMeta(e.status, language === 'en');
+          return {
+            statusKey: e.status,
+            statusLabel: meta.label,
+            source: e.source,
+            ymd: (e.date || '').slice(0, 10),
+            occ: e.occ,
+            note: e.note,
+            sortTime: e.updatedAt || e.date || '',
+          };
+        }),
+        ...recordedSessions,
+      ].sort((a, b) => b.sortTime.localeCompare(a.sortTime));
+
+      const matchesOccIfApplicable = (r: RecordItem) => {
+        if (spaceType !== 'tutorial' || !cleanTargetOcc || !r.occ) return true;
+        return doesOccMatchTarget(r.occ, cleanTargetOcc);
+      };
+
+      const todayMatches = allRecords.filter(
+        (r) => r.ymd === todayYmd && matchesOccIfApplicable(r)
+      );
+      const dateMatches = allRecords.filter(
+        (r) => r.ymd === targetYmd && matchesOccIfApplicable(r)
+      );
+
+      return {
+        latest: allRecords[0] || null,
+        totalCount: allRecords.length,
+        todayMatches,
+        dateMatches,
+      };
+    },
+    [
+      attendanceData?.sessions,
+      attendanceEntries,
+      getEffectiveSessionType,
+      language,
+      webSessionOverrides,
+    ]
+  );
+
   const handleAdjustTypedAttendance = (
     spaceType: AttendanceSessionType,
     courseKey: string,
@@ -2712,13 +2820,30 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
   const handleQuickLogTypedWithOcc = (spaceType: AttendanceSessionType, course: SyncedCourse) => {
     const occVal = spaceType === 'tutorial' ? courseOccMap[course.id]?.trim() || undefined : undefined;
+    const todayDateTime = toLocalDateTimeInput();
+    const fillState = getCourseAttendanceFillState(spaceType, course, todayDateTime, occVal);
+    const quickDupKey = `quick::${spaceType}::${course.id}::${todayDateTime.slice(0, 10)}::${occVal || ''}`;
+    if (fillState.todayMatches.length > 0 && confirmDuplicateFillKey !== quickDupKey) {
+      setConfirmDuplicateFillKey(quickDupKey);
+      showToast(
+        language === 'en'
+          ? `Warning: ${course.shortname} attendance already filled today (${fillState.todayMatches[0].statusLabel})`
+          : `Peringatan: Presensi ${course.shortname} hari ini sudah diisi (${fillState.todayMatches[0].statusLabel})`,
+        language === 'en'
+          ? 'Click "+1" again if you want to record another entry.'
+          : 'Klik "+1" sekali lagi jika tetap ingin menambah presensi.',
+        'pink'
+      );
+      return;
+    }
+    setConfirmDuplicateFillKey(null);
     const entry: AttendanceEntryRecord = {
       id: `att_quick_${spaceType}_${course.id}_${Date.now()}`,
       courseId: course.id,
       courseShortname: course.shortname,
       sessionType: spaceType,
       occ: occVal,
-      date: toLocalDateTimeInput(),
+      date: todayDateTime,
       status: 'present',
       note:
         spaceType === 'lecture'
@@ -2774,13 +2899,35 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       resolvedType === 'tutorial'
         ? activityDraftOcc.trim() || act.groupName?.trim() || courseOccMap[courseId]?.trim() || undefined
         : activityDraftOcc.trim() || act.groupName?.trim() || undefined;
+    const effectiveDate = activityDraftDate || toLocalDateTimeInput();
+    const fillState = getCourseAttendanceFillState(
+      resolvedType,
+      { id: courseId, moodleCourseId: act.courseId, shortname: act.courseShortname },
+      effectiveDate,
+      resolvedOcc
+    );
+    const dupKey = `act::${resolvedType}::${act.instanceId}::${effectiveDate.slice(0, 10)}::${resolvedOcc || ''}`;
+    if (fillState.dateMatches.length > 0 && confirmDuplicateFillKey !== dupKey) {
+      setConfirmDuplicateFillKey(dupKey);
+      showToast(
+        language === 'en'
+          ? `Warning: Attendance already filled (${fillState.dateMatches[0].statusLabel})`
+          : `Peringatan: Presensi sudah diisi (${fillState.dateMatches[0].statusLabel})`,
+        language === 'en'
+          ? 'Click "Save Anyway" to record another entry.'
+          : 'Klik "Tetap Simpan" untuk mencatat lagi.',
+        'pink'
+      );
+      return;
+    }
+    setConfirmDuplicateFillKey(null);
     const entry: AttendanceEntryRecord = {
       id: `att_act_${act.instanceId}_${Date.now()}`,
       courseId,
       courseShortname: act.courseShortname,
       sessionType: resolvedType,
       occ: resolvedOcc,
-      date: activityDraftDate || toLocalDateTimeInput(),
+      date: effectiveDate,
       status: activityDraftStatus,
       note: activityDraftNote.trim() || act.name,
       source: 'web',
@@ -2810,13 +2957,30 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       spaceType === 'tutorial'
         ? activityDraftOcc.trim() || courseOccMap[course.id]?.trim() || undefined
         : activityDraftOcc.trim() || undefined;
+    const effectiveDate = activityDraftDate || toLocalDateTimeInput();
+    const fillState = getCourseAttendanceFillState(spaceType, course, effectiveDate, resolvedOcc);
+    const dupKey = `course::${editingActivityId || course.id}::${effectiveDate.slice(0, 10)}::${resolvedOcc || ''}`;
+    if (fillState.dateMatches.length > 0 && confirmDuplicateFillKey !== dupKey) {
+      setConfirmDuplicateFillKey(dupKey);
+      showToast(
+        language === 'en'
+          ? `Warning: ${course.shortname} attendance already filled (${fillState.dateMatches[0].statusLabel})`
+          : `Peringatan: Presensi ${course.shortname} sudah diisi (${fillState.dateMatches[0].statusLabel})`,
+        language === 'en'
+          ? 'Click "Save Anyway" to record another entry.'
+          : 'Klik "Tetap Simpan" untuk mencatat lagi.',
+        'pink'
+      );
+      return;
+    }
+    setConfirmDuplicateFillKey(null);
     const entry: AttendanceEntryRecord = {
       id: `att_course_${spaceType}_${course.id}_${Date.now()}`,
       courseId: course.id,
       courseShortname: course.shortname,
       sessionType: spaceType,
       occ: resolvedOcc,
-      date: activityDraftDate || toLocalDateTimeInput(),
+      date: effectiveDate,
       status: activityDraftStatus,
       note:
         activityDraftNote.trim() ||
@@ -2985,13 +3149,39 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       if (!targetId) return;
       const course = (state?.courses || []).find((c) => c.id === targetId);
       const resolvedOcc = lectureManualDraft.occ.trim() || undefined;
+      const effectiveDate = lectureManualDraft.date || toLocalDateTimeInput();
+      const fillState = getCourseAttendanceFillState(
+        'lecture',
+        {
+          id: targetId,
+          moodleCourseId: course?.moodleCourseId,
+          shortname: course?.shortname || targetId,
+        },
+        effectiveDate,
+        resolvedOcc
+      );
+      const manualLecKey = `manual::lecture::${targetId}::${effectiveDate.slice(0, 10)}::${resolvedOcc || ''}`;
+      if (fillState.dateMatches.length > 0 && confirmDuplicateFillKey !== manualLecKey) {
+        setConfirmDuplicateFillKey(manualLecKey);
+        showToast(
+          language === 'en'
+            ? `Warning: ${course?.shortname || targetId} attendance already filled (${fillState.dateMatches[0].statusLabel})`
+            : `Peringatan: Presensi ${course?.shortname || targetId} sudah diisi (${fillState.dateMatches[0].statusLabel})`,
+          language === 'en'
+            ? 'Click "Save Anyway" to record another entry.'
+            : 'Klik "Tetap Simpan" untuk mencatat lagi.',
+          'pink'
+        );
+        return;
+      }
+      setConfirmDuplicateFillKey(null);
       const entry: AttendanceEntryRecord = {
         id: `att_lec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         courseId: targetId,
         courseShortname: course?.shortname || targetId,
         sessionType: 'lecture',
         occ: resolvedOcc,
-        date: lectureManualDraft.date || toLocalDateTimeInput(),
+        date: effectiveDate,
         status: lectureManualDraft.status,
         note:
           lectureManualDraft.note.trim() ||
@@ -3024,13 +3214,39 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     const resolvedOcc =
       (manualLogOccEdited ? manualLogOcc : manualLogOcc || courseOccMap[targetId] || '').trim() ||
       undefined;
+    const effectiveDate = manualLogDate || toLocalDateTimeInput();
+    const fillState = getCourseAttendanceFillState(
+      'tutorial',
+      {
+        id: targetId,
+        moodleCourseId: course?.moodleCourseId,
+        shortname: course?.shortname || targetId,
+      },
+      effectiveDate,
+      resolvedOcc
+    );
+    const manualTutKey = `manual::tutorial::${targetId}::${effectiveDate.slice(0, 10)}::${resolvedOcc || ''}`;
+    if (fillState.dateMatches.length > 0 && confirmDuplicateFillKey !== manualTutKey) {
+      setConfirmDuplicateFillKey(manualTutKey);
+      showToast(
+        language === 'en'
+          ? `Warning: ${course?.shortname || targetId} attendance already filled (${fillState.dateMatches[0].statusLabel})`
+          : `Peringatan: Presensi ${course?.shortname || targetId} sudah diisi (${fillState.dateMatches[0].statusLabel})`,
+        language === 'en'
+          ? 'Click "Save Anyway" to record another entry.'
+          : 'Klik "Tetap Simpan" untuk mencatat lagi.',
+        'pink'
+      );
+      return;
+    }
+    setConfirmDuplicateFillKey(null);
     const entry: AttendanceEntryRecord = {
       id: `att_tut_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       courseId: targetId,
       courseShortname: course?.shortname || targetId,
       sessionType: 'tutorial',
       occ: resolvedOcc,
-      date: manualLogDate || toLocalDateTimeInput(),
+      date: effectiveDate,
       status: manualLogStatus,
       note: manualLogNote.trim() || (resolvedOcc ? `Tutorial ${resolvedOcc}` : 'Tutorial'),
       source: 'web',
@@ -4123,15 +4339,32 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             </span>
                           )}
                         {effectiveLabel ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
-                            {t.attendanceRecordedBadge}
-                            {effectiveSource === 'web' ? ' (Web)' : ' (Moodle)'}: {effectiveLabel}
-                          </span>
+                          (() => {
+                            const recKey =
+                              override?.statusKey ||
+                              mapAcronymOrLabelToStatusKey(session.statusAcronym, effectiveLabel);
+                            const recMeta = getWebStatusMeta(recKey, language === 'en');
+                            return (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[12px] font-semibold border ${recMeta.badgeCls}`}
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>
+                                  {language === 'en' ? 'Status:' : 'Status:'} {effectiveLabel} (
+                                  {effectiveSource === 'web' ? 'Web' : 'Moodle'})
+                                </span>
+                              </span>
+                            );
+                          })()
                         ) : session.canTakeAttendance ? (
                           <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--pink-light)] text-[var(--pink)]">
-                            {t.attendanceOpenBadge}
+                            {language === 'en' ? 'Status: Open · Not Filled' : 'Status: Buka · Belum Diisi'}
                           </span>
-                        ) : null}
+                        ) : (
+                          <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]">
+                            {language === 'en' ? 'Status: Not Filled' : 'Status: Belum Diisi'}
+                          </span>
+                        )}
                       </div>
                       <p className="text-[15px] font-bold text-[var(--ink)]">
                         {session.description || session.courseFullname}
@@ -4215,6 +4448,16 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     const preferWebPrimary = !session.canTakeAttendance;
                     return (
                     <div className="space-y-2.5 pt-3 border-t border-[var(--line)]">
+                      {effectiveLabel && (
+                        <div className="rounded-[12px] border border-amber-500/40 bg-amber-500/12 px-3 py-2 text-[12px] font-semibold text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
+                          <span>
+                            {language === 'en'
+                              ? `Warning: Attendance for this session is already filled (${effectiveLabel} · ${effectiveSource === 'web' ? 'Web' : 'Moodle'}). Saving again will overwrite the existing status.`
+                              : `Peringatan: Presensi sesi ini sudah diisi (${effectiveLabel} · ${effectiveSource === 'web' ? 'Web' : 'Moodle'}). Menyimpan lagi akan memperbarui status yang sudah ada.`}
+                          </span>
+                        </div>
+                      )}
                       {!canSubmitToMoodle && (
                         <p className="text-[12px] text-[var(--muted)]">
                           {language === 'en'
@@ -4424,15 +4667,24 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   const defaultActOcc = !isLecture
                     ? act.groupName || courseOccMap[actCourseKey] || ''
                     : act.groupName || '';
-                  const recordedForActivity = spaceEntries.filter(
-                    (e) =>
-                      e.courseId === actCourseKey ||
-                      e.courseShortname.toLowerCase() === act.courseShortname.toLowerCase()
+                  const recordedForActivityState = getCourseAttendanceFillState(
+                    spaceType,
+                    {
+                      id: actCourseKey,
+                      moodleCourseId: act.courseId,
+                      shortname: act.courseShortname,
+                    },
+                    isFillingActivity ? activityDraftDate : undefined,
+                    isFillingActivity ? activityDraftOcc : defaultActOcc
                   );
-                  const latestRecorded = recordedForActivity[0];
-                  const latestMeta = latestRecorded
-                    ? getWebStatusMeta(latestRecorded.status, language === 'en')
+                  const latestRecord = recordedForActivityState.latest;
+                  const latestMeta = latestRecord
+                    ? getWebStatusMeta(latestRecord.statusKey, language === 'en')
                     : null;
+                  const filledToday = recordedForActivityState.todayMatches.length > 0;
+                  const actDupKey = `act::${spaceType}::${act.instanceId}::${(activityDraftDate || toLocalDateTimeInput()).slice(0, 10)}::${(activityDraftOcc.trim() || defaultActOcc || '').trim()}`;
+                  const actAlreadyFilledOnDate = recordedForActivityState.dateMatches.length > 0;
+                  const isActConfirmingDup = confirmDuplicateFillKey === actDupKey;
                   const actOccListId = `act-occ-datalist-${spaceType}-${act.instanceId}`;
                   const actOccOptions = Array.from(
                     new Set([
@@ -4459,20 +4711,36 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 {defaultActOcc}
                               </span>
                             )}
-                            {recordedForActivity.length > 0 && latestMeta && (
-                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
-                                {`Web (${recordedForActivity.length}) · ${latestMeta.label}`}
+                            {latestRecord && latestMeta ? (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${latestMeta.badgeCls}`}
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>
+                                  {filledToday
+                                    ? language === 'en'
+                                      ? `Filled Today · ${latestRecord.statusLabel}`
+                                      : `Sudah Diisi Hari Ini · ${latestRecord.statusLabel}`
+                                    : language === 'en'
+                                      ? `Filled (${recordedForActivityState.totalCount}) · ${latestRecord.statusLabel}`
+                                      : `Sudah Diisi (${recordedForActivityState.totalCount}) · ${latestRecord.statusLabel}`}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]">
+                                {language === 'en' ? 'Status: Not Filled' : 'Status: Belum Diisi'}
                               </span>
                             )}
                           </div>
                           <p className="text-[14px] font-bold text-[var(--ink)] truncate mt-0.5">
                             {act.name}
                           </p>
-                          {latestRecorded && (
+                          {latestRecord && (
                             <p className="text-[12px] text-[var(--muted)] truncate mt-0.5">
                               {language === 'en' ? 'Last saved:' : 'Terakhir disimpan:'}{' '}
-                              {latestRecorded.occ ? `${latestRecorded.occ} · ` : ''}
-                              {latestRecorded.note || latestRecorded.date}
+                              {latestRecord.occ ? `${latestRecord.occ} · ` : ''}
+                              {latestRecord.ymd ? `${latestRecord.ymd} · ` : ''}
+                              {latestRecord.note || latestRecord.statusLabel}
                             </p>
                           )}
                         </div>
@@ -4495,6 +4763,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         <button
                           type="button"
                           onClick={() => {
+                            setConfirmDuplicateFillKey(null);
                             if (isFillingActivity) {
                               setEditingActivityId(null);
                             } else {
@@ -4531,6 +4800,16 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
                       {isFillingActivity && (
                         <div className="pt-3 border-t border-[var(--line)] space-y-2.5">
+                          {actAlreadyFilledOnDate && (
+                            <div className="rounded-[12px] border border-amber-500/40 bg-amber-500/12 px-3 py-2 text-[12px] font-semibold text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
+                              <span>
+                                {language === 'en'
+                                  ? `Warning: Attendance for ${act.courseShortname}${activityDraftOcc.trim() ? ` (${activityDraftOcc.trim()})` : ''} on ${(activityDraftDate || toLocalDateTimeInput()).slice(0, 10)} is already filled (${recordedForActivityState.dateMatches[0].statusLabel}${recordedForActivityState.dateMatches[0].note ? ` · "${recordedForActivityState.dateMatches[0].note}"` : ''}).`
+                                  : `Peringatan: Presensi ${act.courseShortname}${activityDraftOcc.trim() ? ` (${activityDraftOcc.trim()})` : ''} tanggal ${(activityDraftDate || toLocalDateTimeInput()).slice(0, 10)} sudah diisi (${recordedForActivityState.dateMatches[0].statusLabel}${recordedForActivityState.dateMatches[0].note ? ` · "${recordedForActivityState.dateMatches[0].note}"` : ''}).`}
+                              </span>
+                            </div>
+                          )}
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                             <select
                               value={activityDraftStatus}
@@ -4549,7 +4828,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 type="text"
                                 list={!isLecture ? actOccListId : undefined}
                                 value={activityDraftOcc}
-                                onChange={(e) => setActivityDraftOcc(e.target.value)}
+                                onChange={(e) => {
+                                  setConfirmDuplicateFillKey(null);
+                                  setActivityDraftOcc(e.target.value);
+                                }}
                                 placeholder={
                                   isLecture
                                     ? language === 'en'
@@ -4572,7 +4854,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             <input
                               type="datetime-local"
                               value={activityDraftDate}
-                              onChange={(e) => setActivityDraftDate(e.target.value)}
+                              onChange={(e) => {
+                                setConfirmDuplicateFillKey(null);
+                                setActivityDraftDate(e.target.value);
+                              }}
                               className="min-h-[40px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] text-[var(--ink)]"
                             />
                           </div>
@@ -4591,16 +4876,33 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             <button
                               type="button"
                               onClick={() => handleSaveActivityWebAttendance(act, spaceType)}
-                              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap cursor-pointer"
+                              className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-[12px] text-white text-[13px] font-bold whitespace-nowrap cursor-pointer ${
+                                isActConfirmingDup
+                                  ? 'bg-amber-600 hover:bg-amber-700'
+                                  : 'bg-[var(--green)] hover:bg-[var(--green-dark)]'
+                              }`}
                             >
-                              <Check className="w-4 h-4" />
+                              {isActConfirmingDup ? (
+                                <AlertTriangle className="w-4 h-4" />
+                              ) : (
+                                <Check className="w-4 h-4" />
+                              )}
                               <span>
-                                {language === 'en' ? 'Save Attendance' : 'Simpan Presensi'}
+                                {isActConfirmingDup
+                                  ? language === 'en'
+                                    ? 'Save Anyway'
+                                    : 'Tetap Simpan'
+                                  : language === 'en'
+                                    ? 'Save Attendance'
+                                    : 'Simpan Presensi'}
                               </span>
                             </button>
                             <button
                               type="button"
-                              onClick={() => setEditingActivityId(null)}
+                              onClick={() => {
+                                setConfirmDuplicateFillKey(null);
+                                setEditingActivityId(null);
+                              }}
                               className="min-h-[40px] px-3 py-1.5 rounded-[12px] text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
                             >
                               {language === 'en' ? 'Cancel' : 'Batal'}
@@ -4616,15 +4918,20 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   const courseCardKey = `${spaceType}::course::${course.id}`;
                   const isFillingCourse = editingActivityId === courseCardKey;
                   const defaultCourseOcc = !isLecture ? courseOccMap[course.id] || '' : '';
-                  const recordedForCourse = spaceEntries.filter(
-                    (e) =>
-                      e.courseId === course.id ||
-                      e.courseShortname.toLowerCase() === course.shortname.toLowerCase()
+                  const courseFillState = getCourseAttendanceFillState(
+                    spaceType,
+                    course,
+                    isFillingCourse ? activityDraftDate : undefined,
+                    isFillingCourse ? activityDraftOcc : defaultCourseOcc
                   );
-                  const latestRecorded = recordedForCourse[0];
-                  const latestMeta = latestRecorded
-                    ? getWebStatusMeta(latestRecorded.status, language === 'en')
+                  const latestRecord = courseFillState.latest;
+                  const latestMeta = latestRecord
+                    ? getWebStatusMeta(latestRecord.statusKey, language === 'en')
                     : null;
+                  const filledToday = courseFillState.todayMatches.length > 0;
+                  const courseDupKey = `course::${courseCardKey}::${(activityDraftDate || toLocalDateTimeInput()).slice(0, 10)}::${(activityDraftOcc.trim() || defaultCourseOcc || '').trim()}`;
+                  const courseAlreadyFilledOnDate = courseFillState.dateMatches.length > 0;
+                  const isCourseConfirmingDup = confirmDuplicateFillKey === courseDupKey;
                   const courseOccListId = `course-occ-datalist-${spaceType}-${course.id}`;
                   const courseOccOptions = Array.from(
                     new Set([
@@ -4651,20 +4958,36 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 {defaultCourseOcc}
                               </span>
                             )}
-                            {recordedForCourse.length > 0 && latestMeta && (
-                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--green-light)] text-[var(--green-dark)]">
-                                {`Web (${recordedForCourse.length}) · ${latestMeta.label}`}
+                            {latestRecord && latestMeta ? (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${latestMeta.badgeCls}`}
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>
+                                  {filledToday
+                                    ? language === 'en'
+                                      ? `Filled Today · ${latestRecord.statusLabel}`
+                                      : `Sudah Diisi Hari Ini · ${latestRecord.statusLabel}`
+                                    : language === 'en'
+                                      ? `Filled (${courseFillState.totalCount}) · ${latestRecord.statusLabel}`
+                                      : `Sudah Diisi (${courseFillState.totalCount}) · ${latestRecord.statusLabel}`}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]">
+                                {language === 'en' ? 'Status: Not Filled' : 'Status: Belum Diisi'}
                               </span>
                             )}
                           </div>
                           <p className="text-[14px] font-bold text-[var(--ink)] truncate mt-0.5">
                             {course.fullname}
                           </p>
-                          {latestRecorded && (
+                          {latestRecord && (
                             <p className="text-[12px] text-[var(--muted)] truncate mt-0.5">
                               {language === 'en' ? 'Last saved:' : 'Terakhir disimpan:'}{' '}
-                              {latestRecorded.occ ? `${latestRecorded.occ} · ` : ''}
-                              {latestRecorded.note || latestRecorded.date}
+                              {latestRecord.occ ? `${latestRecord.occ} · ` : ''}
+                              {latestRecord.ymd ? `${latestRecord.ymd} · ` : ''}
+                              {latestRecord.note || latestRecord.statusLabel}
                             </p>
                           )}
                         </div>
@@ -4674,6 +4997,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                         <button
                           type="button"
                           onClick={() => {
+                            setConfirmDuplicateFillKey(null);
                             if (isFillingCourse) {
                               setEditingActivityId(null);
                             } else {
@@ -4712,6 +5036,16 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
 
                       {isFillingCourse && (
                         <div className="pt-3 border-t border-[var(--line)] space-y-2.5">
+                          {courseAlreadyFilledOnDate && (
+                            <div className="rounded-[12px] border border-amber-500/40 bg-amber-500/12 px-3 py-2 text-[12px] font-semibold text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
+                              <span>
+                                {language === 'en'
+                                  ? `Warning: Attendance for ${course.shortname}${activityDraftOcc.trim() ? ` (${activityDraftOcc.trim()})` : ''} on ${(activityDraftDate || toLocalDateTimeInput()).slice(0, 10)} is already filled (${courseFillState.dateMatches[0].statusLabel}${courseFillState.dateMatches[0].note ? ` · "${courseFillState.dateMatches[0].note}"` : ''}).`
+                                  : `Peringatan: Presensi ${course.shortname}${activityDraftOcc.trim() ? ` (${activityDraftOcc.trim()})` : ''} tanggal ${(activityDraftDate || toLocalDateTimeInput()).slice(0, 10)} sudah diisi (${courseFillState.dateMatches[0].statusLabel}${courseFillState.dateMatches[0].note ? ` · "${courseFillState.dateMatches[0].note}"` : ''}).`}
+                              </span>
+                            </div>
+                          )}
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                             <select
                               value={activityDraftStatus}
@@ -4730,7 +5064,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                                 type="text"
                                 list={!isLecture ? courseOccListId : undefined}
                                 value={activityDraftOcc}
-                                onChange={(e) => setActivityDraftOcc(e.target.value)}
+                                onChange={(e) => {
+                                  setConfirmDuplicateFillKey(null);
+                                  setActivityDraftOcc(e.target.value);
+                                }}
                                 placeholder={
                                   isLecture
                                     ? language === 'en'
@@ -4753,7 +5090,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             <input
                               type="datetime-local"
                               value={activityDraftDate}
-                              onChange={(e) => setActivityDraftDate(e.target.value)}
+                              onChange={(e) => {
+                                setConfirmDuplicateFillKey(null);
+                                setActivityDraftDate(e.target.value);
+                              }}
                               className="min-h-[40px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] text-[var(--ink)]"
                             />
                           </div>
@@ -4772,16 +5112,33 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                             <button
                               type="button"
                               onClick={() => handleSaveCourseWebAttendance(course, spaceType)}
-                              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap cursor-pointer"
+                              className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-[12px] text-white text-[13px] font-bold whitespace-nowrap cursor-pointer ${
+                                isCourseConfirmingDup
+                                  ? 'bg-amber-600 hover:bg-amber-700'
+                                  : 'bg-[var(--green)] hover:bg-[var(--green-dark)]'
+                              }`}
                             >
-                              <Check className="w-4 h-4" />
+                              {isCourseConfirmingDup ? (
+                                <AlertTriangle className="w-4 h-4" />
+                              ) : (
+                                <Check className="w-4 h-4" />
+                              )}
                               <span>
-                                {language === 'en' ? 'Save Attendance' : 'Simpan Presensi'}
+                                {isCourseConfirmingDup
+                                  ? language === 'en'
+                                    ? 'Save Anyway'
+                                    : 'Tetap Simpan'
+                                  : language === 'en'
+                                    ? 'Save Attendance'
+                                    : 'Simpan Presensi'}
                               </span>
                             </button>
                             <button
                               type="button"
-                              onClick={() => setEditingActivityId(null)}
+                              onClick={() => {
+                                setConfirmDuplicateFillKey(null);
+                                setEditingActivityId(null);
+                              }}
                               className="min-h-[40px] px-3 py-1.5 rounded-[12px] text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
                             >
                               {language === 'en' ? 'Cancel' : 'Batal'}
@@ -4799,7 +5156,36 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
         })()}
 
         {/* Quick Manual Entry Form for this Space */}
-        {visibleCourses.length > 0 && (
+        {visibleCourses.length > 0 && (() => {
+          const quickTargetCourseId = isLecture
+            ? lectureManualDraft.courseId || filteredCourses[0]?.id || visibleCourses[0]?.id || ''
+            : manualLogCourseId && filteredCourses.some((c) => c.id === manualLogCourseId)
+              ? manualLogCourseId
+              : filteredCourses[0]?.id || visibleCourses[0]?.id || '';
+          const quickTargetCourse =
+            (state?.courses || []).find((c) => c.id === quickTargetCourseId) ||
+            visibleCourses[0];
+          const quickTargetOcc = isLecture
+            ? lectureManualDraft.occ
+            : manualLogOccEdited
+              ? manualLogOcc
+              : manualLogOcc || courseOccMap[quickTargetCourseId] || '';
+          const quickTargetDate = isLecture ? lectureManualDraft.date : manualLogDate;
+          const quickFormFillState = quickTargetCourse
+            ? getCourseAttendanceFillState(
+                spaceType,
+                quickTargetCourse,
+                quickTargetDate,
+                quickTargetOcc
+              )
+            : null;
+          const quickManualDupKey = `manual::${spaceType}::${quickTargetCourseId}::${(quickTargetDate || toLocalDateTimeInput()).slice(0, 10)}::${quickTargetOcc.trim()}`;
+          const isQuickManualConfirmingDup = confirmDuplicateFillKey === quickManualDupKey;
+          const isQuickAlreadyFilled = Boolean(
+            quickFormFillState && quickFormFillState.dateMatches.length > 0
+          );
+
+          return (
           <form
             onSubmit={(e) => handleManualTypedAttendanceLog(e, spaceType)}
             className="pt-3.5 border-t border-[var(--line)] space-y-2.5"
@@ -4816,15 +5202,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       : 'Catat Absen Tutorial · Mata Kuliah'}
                 </label>
                 <select
-                  value={
-                    isLecture
-                      ? lectureManualDraft.courseId || filteredCourses[0]?.id || visibleCourses[0]?.id || ''
-                      : manualLogCourseId && filteredCourses.some((c) => c.id === manualLogCourseId)
-                        ? manualLogCourseId
-                        : filteredCourses[0]?.id || visibleCourses[0]?.id || ''
-                  }
+                  value={quickTargetCourseId}
                   onChange={(e) => {
                     const nextId = e.target.value;
+                    setConfirmDuplicateFillKey(null);
                     if (isLecture) {
                       setLectureManualDraft((prev) => ({ ...prev, courseId: nextId }));
                     } else {
@@ -4853,22 +5234,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 </label>
                 <input
                   type="text"
-                  value={
-                    isLecture
-                      ? lectureManualDraft.occ
-                      : manualLogOccEdited
-                        ? manualLogOcc
-                        : manualLogOcc ||
-                          courseOccMap[
-                            manualLogCourseId &&
-                            filteredCourses.some((c) => c.id === manualLogCourseId)
-                              ? manualLogCourseId
-                              : filteredCourses[0]?.id || visibleCourses[0]?.id || ''
-                          ] ||
-                          ''
-                  }
+                  value={quickTargetOcc}
                   onChange={(e) => {
                     const val = e.target.value;
+                    setConfirmDuplicateFillKey(null);
                     if (isLecture) {
                       setLectureManualDraft((prev) => ({ ...prev, occ: val }));
                     } else {
@@ -4918,9 +5287,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 </label>
                 <input
                   type="datetime-local"
-                  value={isLecture ? lectureManualDraft.date : manualLogDate}
+                  value={quickTargetDate}
                   onChange={(e) => {
                     const val = e.target.value;
+                    setConfirmDuplicateFillKey(null);
                     if (isLecture) {
                       setLectureManualDraft((prev) => ({ ...prev, date: val }));
                     } else {
@@ -4931,6 +5301,17 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 />
               </div>
             </div>
+
+            {isQuickAlreadyFilled && quickFormFillState && quickTargetCourse && (
+              <div className="rounded-[12px] border border-amber-500/40 bg-amber-500/12 px-3 py-2 text-[12px] font-semibold text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
+                <span>
+                  {language === 'en'
+                    ? `Warning: Attendance for ${quickTargetCourse.shortname}${quickTargetOcc.trim() ? ` (${quickTargetOcc.trim()})` : ''} on ${(quickTargetDate || toLocalDateTimeInput()).slice(0, 10)} is already filled (${quickFormFillState.dateMatches[0].statusLabel}${quickFormFillState.dateMatches[0].note ? ` · "${quickFormFillState.dateMatches[0].note}"` : ''}).`
+                    : `Peringatan: Presensi ${quickTargetCourse.shortname}${quickTargetOcc.trim() ? ` (${quickTargetOcc.trim()})` : ''} tanggal ${(quickTargetDate || toLocalDateTimeInput()).slice(0, 10)} sudah diisi (${quickFormFillState.dateMatches[0].statusLabel}${quickFormFillState.dateMatches[0].note ? ` · "${quickFormFillState.dateMatches[0].note}"` : ''}).`}
+                </span>
+              </div>
+            )}
 
             <div className="flex flex-col sm:flex-row gap-2.5">
               <input
@@ -4958,25 +5339,36 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               <button
                 type="submit"
                 className={`inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 rounded-[14px] text-white text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  isLecture
-                    ? 'bg-[var(--blue)] hover:opacity-90'
-                    : 'bg-[var(--green)] hover:bg-[var(--green-dark)]'
+                  isQuickManualConfirmingDup
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : isLecture
+                      ? 'bg-[var(--blue)] hover:opacity-90'
+                      : 'bg-[var(--green)] hover:bg-[var(--green-dark)]'
                 }`}
               >
-                <Plus className="w-4 h-4" />
+                {isQuickManualConfirmingDup ? (
+                  <AlertTriangle className="w-4 h-4" />
+                ) : (
+                  <Plus className="w-4 h-4" />
+                )}
                 <span>
-                  {isLecture
+                  {isQuickManualConfirmingDup
                     ? language === 'en'
-                      ? 'Save Lecture'
-                      : 'Simpan Lecture'
-                    : language === 'en'
-                      ? 'Save Tutorial'
-                      : 'Simpan Tutorial'}
+                      ? 'Save Anyway'
+                      : 'Tetap Simpan'
+                    : isLecture
+                      ? language === 'en'
+                        ? 'Save Lecture'
+                        : 'Simpan Lecture'
+                      : language === 'en'
+                        ? 'Save Tutorial'
+                        : 'Simpan Tutorial'}
                 </span>
               </button>
             </div>
           </form>
-        )}
+          );
+        })()}
 
         {/* Per-Course Counters for this Space */}
         <div className="divide-y divide-[var(--line)] pt-2 border-t border-[var(--line)]">
@@ -5001,6 +5393,23 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 ...COMMON_TUTORIAL_OCC_PRESETS,
               ])
             );
+            const rowFillState = getCourseAttendanceFillState(
+              spaceType,
+              course,
+              isFillingCourseRow ? activityDraftDate : undefined,
+              isFillingCourseRow ? activityDraftOcc : activeOcc
+            );
+            const rowLatest = rowFillState.latest;
+            const rowLatestMeta = rowLatest
+              ? getWebStatusMeta(rowLatest.statusKey, language === 'en')
+              : null;
+            const rowFilledToday = rowFillState.todayMatches.length > 0;
+            const todayYmd = toLocalDateTimeInput().slice(0, 10);
+            const quickRowDupKey = `quick::${spaceType}::${course.id}::${todayYmd}::${activeOcc || ''}`;
+            const isQuickRowConfirmingDup = confirmDuplicateFillKey === quickRowDupKey;
+            const rowFormDupKey = `course::${courseRowFillKey}::${(activityDraftDate || toLocalDateTimeInput()).slice(0, 10)}::${(activityDraftOcc.trim() || activeOcc || '').trim()}`;
+            const isRowFormConfirmingDup = confirmDuplicateFillKey === rowFormDupKey;
+            const rowAlreadyFilledOnDate = rowFillState.dateMatches.length > 0;
 
             return (
               <div key={editCourseKey} className="py-3.5 first:pt-1 last:pb-1 space-y-2.5">
@@ -5022,10 +5431,39 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           {activeOcc}
                         </span>
                       )}
+                      {rowLatest && rowLatestMeta ? (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${rowLatestMeta.badgeCls}`}
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>
+                            {rowFilledToday
+                              ? language === 'en'
+                                ? `Filled Today · ${rowLatest.statusLabel}`
+                                : `Sudah Diisi Hari Ini · ${rowLatest.statusLabel}`
+                              : language === 'en'
+                                ? `Status: ${rowLatest.statusLabel} (${rowFillState.totalCount}x)`
+                                : `Status: ${rowLatest.statusLabel} (${rowFillState.totalCount}x)`}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]">
+                          {language === 'en' ? 'Status: Not Filled' : 'Status: Belum Diisi'}
+                        </span>
+                      )}
                     </div>
                     <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
                       {course.fullname}
                     </p>
+                    {rowLatest && (
+                      <p className="text-[12px] text-[var(--muted)] truncate">
+                        {language === 'en' ? 'Last attendance:' : 'Presensi terakhir:'}{' '}
+                        {rowLatest.statusLabel}
+                        {rowLatest.occ ? ` · ${rowLatest.occ}` : ''}
+                        {rowLatest.ymd ? ` · ${rowLatest.ymd}` : ''}
+                        {rowLatest.note ? ` · ${rowLatest.note}` : ''}
+                      </p>
+                    )}
                     {occEntries.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {occEntries.map(([occName, counts]) => {
@@ -5058,6 +5496,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     <button
                       type="button"
                       onClick={() => {
+                        setConfirmDuplicateFillKey(null);
                         if (isFillingCourseRow) {
                           setEditingActivityId(null);
                         } else {
@@ -5084,9 +5523,19 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                     <button
                       type="button"
                       onClick={() => handleQuickLogTypedWithOcc(spaceType, course)}
-                      className={`inline-flex items-center gap-1 rounded-[10px] px-3 py-1.5 text-[13px] font-semibold hover:opacity-90 whitespace-nowrap cursor-pointer ${badgeAccent}`}
+                      className={`inline-flex items-center gap-1 rounded-[10px] px-3 py-1.5 text-[13px] font-semibold hover:opacity-90 whitespace-nowrap cursor-pointer ${
+                        isQuickRowConfirmingDup
+                          ? 'bg-amber-600 text-white'
+                          : badgeAccent
+                      }`}
                     >
-                      {activeOcc ? `${t.quickLogPresentBtn} (${activeOcc})` : t.quickLogPresentBtn}
+                      {isQuickRowConfirmingDup
+                        ? language === 'en'
+                          ? 'Confirm +1 Anyway'
+                          : 'Konfirmasi +1 Lagi'
+                        : activeOcc
+                          ? `${t.quickLogPresentBtn} (${activeOcc})`
+                          : t.quickLogPresentBtn}
                     </button>
                     {(
                       [
@@ -5149,8 +5598,38 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   </div>
                 </div>
 
+                {isQuickRowConfirmingDup && (
+                  <div className="rounded-[12px] border border-amber-500/40 bg-amber-500/12 px-3 py-2 text-[12px] font-semibold text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-300" />
+                      <span>
+                        {language === 'en'
+                          ? `Warning: ${course.shortname} attendance is already filled today (${rowFillState.todayMatches[0]?.statusLabel || rowLatest?.statusLabel || 'Present'}). Click "Confirm +1 Anyway" if you want to record another entry.`
+                          : `Peringatan: Presensi ${course.shortname} hari ini sudah diisi (${rowFillState.todayMatches[0]?.statusLabel || rowLatest?.statusLabel || 'Hadir'}). Klik "Konfirmasi +1 Lagi" jika tetap ingin menambah.`}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDuplicateFillKey(null)}
+                      className="text-[12px] font-bold underline cursor-pointer"
+                    >
+                      {language === 'en' ? 'Dismiss' : 'Tutup'}
+                    </button>
+                  </div>
+                )}
+
                 {isFillingCourseRow && (
                   <div className="rounded-[14px] border border-[var(--line)] bg-[var(--soft)] p-3 space-y-2.5">
+                    {rowAlreadyFilledOnDate && (
+                      <div className="rounded-[12px] border border-amber-500/40 bg-amber-500/12 px-3 py-2 text-[12px] font-semibold text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
+                        <span>
+                          {language === 'en'
+                            ? `Warning: Attendance for ${course.shortname}${activityDraftOcc.trim() ? ` (${activityDraftOcc.trim()})` : ''} on ${(activityDraftDate || toLocalDateTimeInput()).slice(0, 10)} is already filled (${rowFillState.dateMatches[0].statusLabel}${rowFillState.dateMatches[0].note ? ` · "${rowFillState.dateMatches[0].note}"` : ''}).`
+                            : `Peringatan: Presensi ${course.shortname}${activityDraftOcc.trim() ? ` (${activityDraftOcc.trim()})` : ''} tanggal ${(activityDraftDate || toLocalDateTimeInput()).slice(0, 10)} sudah diisi (${rowFillState.dateMatches[0].statusLabel}${rowFillState.dateMatches[0].note ? ` · "${rowFillState.dateMatches[0].note}"` : ''}).`}
+                        </span>
+                      </div>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <select
                         value={activityDraftStatus}
@@ -5169,7 +5648,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                           type="text"
                           list={!isLecture ? rowOccListId : undefined}
                           value={activityDraftOcc}
-                          onChange={(e) => setActivityDraftOcc(e.target.value)}
+                          onChange={(e) => {
+                            setConfirmDuplicateFillKey(null);
+                            setActivityDraftOcc(e.target.value);
+                          }}
                           placeholder={
                             isLecture
                               ? language === 'en'
@@ -5192,7 +5674,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       <input
                         type="datetime-local"
                         value={activityDraftDate}
-                        onChange={(e) => setActivityDraftDate(e.target.value)}
+                        onChange={(e) => {
+                          setConfirmDuplicateFillKey(null);
+                          setActivityDraftDate(e.target.value);
+                        }}
                         className="min-h-[40px] px-3 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] text-[var(--ink)]"
                       />
                     </div>
@@ -5211,14 +5696,33 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                       <button
                         type="button"
                         onClick={() => handleSaveCourseWebAttendance(course, spaceType)}
-                        className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-[12px] bg-[var(--green)] hover:bg-[var(--green-dark)] text-white text-[13px] font-bold whitespace-nowrap cursor-pointer"
+                        className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-[12px] text-white text-[13px] font-bold whitespace-nowrap cursor-pointer ${
+                          isRowFormConfirmingDup
+                            ? 'bg-amber-600 hover:bg-amber-700'
+                            : 'bg-[var(--green)] hover:bg-[var(--green-dark)]'
+                        }`}
                       >
-                        <Check className="w-4 h-4" />
-                        <span>{language === 'en' ? 'Save Attendance' : 'Simpan Presensi'}</span>
+                        {isRowFormConfirmingDup ? (
+                          <AlertTriangle className="w-4 h-4" />
+                        ) : (
+                          <Check className="w-4 h-4" />
+                        )}
+                        <span>
+                          {isRowFormConfirmingDup
+                            ? language === 'en'
+                              ? 'Save Anyway'
+                              : 'Tetap Simpan'
+                            : language === 'en'
+                              ? 'Save Attendance'
+                              : 'Simpan Presensi'}
+                        </span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => setEditingActivityId(null)}
+                        onClick={() => {
+                          setConfirmDuplicateFillKey(null);
+                          setEditingActivityId(null);
+                        }}
                         className="min-h-[40px] px-3 py-1.5 rounded-[12px] text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
                       >
                         {language === 'en' ? 'Cancel' : 'Batal'}
