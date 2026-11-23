@@ -571,9 +571,10 @@ function computeServerArenaReward(input) {
       coins: Math.min(40, 5 + Math.min(15, safeCorrect))
     };
   }
-  if (input.mode === "boss") {
-    const victoryBonusXp = input.bossDefeated ? 70 : 15;
-    const victoryBonusCoins = input.bossDefeated ? 35 : 8;
+  if (input.mode === "hunter" || input.mode === "boss") {
+    const defeated = Boolean(input.hunterDefeated ?? input.bossDefeated);
+    const victoryBonusXp = defeated ? 70 : 15;
+    const victoryBonusCoins = defeated ? 35 : 8;
     return {
       xp: Math.min(200, victoryBonusXp + safeCorrect * 6),
       coins: Math.min(110, victoryBonusCoins + safeCorrect * 3)
@@ -852,9 +853,10 @@ var FocusCompleteSchema = z.object({
   sessionId: z.string({ error: "ID sesi fokus wajib diisi." }).trim().min(1).max(128)
 }).strict();
 var ArenaRewardSchema = z.object({
-  mode: z.enum(["flashcards", "quiz", "boss"]).default("quiz"),
+  mode: z.enum(["flashcards", "quiz", "hunter", "boss"]).default("quiz"),
   totalItems: z.number().int().min(1).max(40).default(5),
   correctCount: z.number().int().min(0).max(40).default(0),
+  hunterDefeated: z.boolean().optional(),
   bossDefeated: z.boolean().optional()
 }).strict();
 var LobbyPresenceSchema = z.object({
@@ -898,7 +900,7 @@ var FrogyTipSchema = z.object({
   context: FrogyChatSchema.shape.context
 }).strict();
 var ArenaGenerateSchema = z.object({
-  mode: z.enum(["flashcards", "quiz", "boss"]).default("quiz"),
+  mode: z.enum(["flashcards", "quiz", "hunter", "boss"]).default("quiz"),
   quizFormat: z.enum(["mcq", "true_false", "mixed"]).optional(),
   questionCount: z.number().int().min(3).max(20).optional(),
   variationSeed: z.string().max(80).optional(),
@@ -912,6 +914,46 @@ var ArenaGenerateSchema = z.object({
     base64: z.string().max(6e6),
     mimeType: z.enum(["image/png", "image/jpeg", "image/webp"])
   }).strict().nullable().optional()
+}).strict();
+var OnboardingFeatureUpdateSchema = z.object({
+  featureKey: z.enum(["dashboard", "spectrum", "attendance", "hunter", "focus", "wrapped"]),
+  completed: z.boolean().default(true)
+}).strict();
+var AttendanceCourseUpsertSchema = z.object({
+  id: z.string().trim().min(1).max(128).optional(),
+  moodleCourseId: z.number().int().min(0).max(99999999).nullable().optional(),
+  courseCode: z.string().trim().min(1, "Course code is required.").max(40),
+  courseName: z.string().trim().min(1, "Course name is required.").max(180),
+  sessionType: z.enum(["lecture", "tutorial"]).default("lecture"),
+  occ: z.string().trim().max(40).nullable().optional(),
+  totalRequiredClasses: z.number().int().min(1).max(60).default(14),
+  minThresholdPercent: z.number().int().min(50).max(100).default(80),
+  syncSource: z.enum(["spectrum", "manual"]).optional(),
+  apiRestricted: z.boolean().optional(),
+  restrictionReason: z.string().trim().max(240).nullable().optional(),
+  presentCount: z.number().int().min(0).max(200).optional(),
+  lateCount: z.number().int().min(0).max(200).optional(),
+  excusedCount: z.number().int().min(0).max(200).optional(),
+  absentCount: z.number().int().min(0).max(200).optional(),
+  lastSyncedAt: z.string().trim().max(40).nullable().optional()
+}).strict();
+var AttendanceRecordCreateSchema = z.object({
+  id: z.string().trim().min(1).max(128).optional(),
+  attendanceCourseId: z.string().trim().min(1).max(128),
+  courseCode: z.string().trim().max(40).optional(),
+  sessionType: z.enum(["lecture", "tutorial"]).optional(),
+  occ: z.string().trim().max(40).nullable().optional(),
+  sessionDate: z.string().trim().min(8).max(32),
+  status: z.enum(["present", "late", "excused", "absent"]),
+  note: z.string().trim().max(240).default(""),
+  source: z.enum(["spectrum", "manual"]).default("manual"),
+  moodleSessionId: z.number().int().min(0).max(99999999).nullable().optional()
+}).strict();
+var AttendanceRecordUpdateSchema = z.object({
+  status: z.enum(["present", "late", "excused", "absent"]).optional(),
+  sessionDate: z.string().trim().min(8).max(32).optional(),
+  note: z.string().trim().max(240).optional(),
+  occ: z.string().trim().max(40).nullable().optional()
 }).strict();
 
 // api/_lib/security.ts
@@ -1261,6 +1303,7 @@ function ensureUserInState(state, authUser) {
     equippedGlasses: null,
     equippedBackground: "bg-teratai",
     equippedMascot: "frogy",
+    onboardingCompleted: {},
     createdAt: now
   };
   state.users.push(found);
@@ -1309,6 +1352,7 @@ function toPublicUser(u) {
     equippedGlasses: u.equippedGlasses,
     equippedBackground: u.equippedBackground,
     equippedMascot: u.equippedMascot || "frogy",
+    onboardingCompleted: u.onboardingCompleted || {},
     level: lvl.level,
     xpInCurrentLevel: lvl.xpInCurrentLevel,
     xpForNextLevel: lvl.xpForNextLevel
@@ -1560,6 +1604,23 @@ async function handler(req, res) {
     const userId = user.id;
     if (clean === "auth/me" && method === "GET") {
       return sendJson(res, 200, { user: toPublicUser(user), serverless: true });
+    }
+    if (clean === "user/onboarding") {
+      if (method === "GET") {
+        return sendJson(res, 200, { onboardingCompleted: user.onboardingCompleted || {} });
+      }
+      if (method === "PATCH") {
+        const parsed = parseWithSchema(OnboardingFeatureUpdateSchema, await readJsonBody(req));
+        const nextMap = { ...user.onboardingCompleted || {} };
+        if (parsed.completed) {
+          nextMap[parsed.featureKey] = true;
+        } else {
+          delete nextMap[parsed.featureKey];
+        }
+        user.onboardingCompleted = nextMap;
+        saveState(state);
+        return sendJson(res, 200, { onboardingCompleted: nextMap });
+      }
     }
     if (clean === "account/export" && method === "GET") {
       logSecurityEvent("account_exported", { requestId, uid: userId });

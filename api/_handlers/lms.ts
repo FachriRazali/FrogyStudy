@@ -1,6 +1,15 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { requireUser } from '../_lib/auth.js';
 import { enforceRateLimit } from '../_lib/rateLimit.js';
 import { applyApiSecurityHeaders, logSecurityEvent, sendSafeError } from '../_lib/security.js';
+import {
+  AttendanceCourseUpsertSchema,
+  AttendanceRecordCreateSchema,
+  AttendanceRecordUpdateSchema,
+  parseWithSchema,
+} from '../_lib/validate.js';
 import { decryptEnvelopeObject, encryptEnvelopeObject, EncryptedEnvelope } from '../../lib/crypto.js';
 import {
   assertSafeMoodleUrl,
@@ -26,9 +35,221 @@ import {
   submitMoodleAttendance,
   validateMoodleToken,
 } from '../../lib/moodle.js';
+import { classifyMoodleStatusAcronym } from '../../src/lib/attendanceMath.js';
 
 const LMS_COOKIE_NAME = 'frogy_lms_session';
 const MAX_PROXY_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
+const TRACKER_PERSIST_FILE = path.join('/tmp', 'animalstudy-attendance-v1.json');
+
+interface ServerlessAttCourse {
+  id: string;
+  userId: string;
+  moodleCourseId: number | null;
+  courseCode: string;
+  courseName: string;
+  sessionType: 'lecture' | 'tutorial';
+  occ: string | null;
+  totalRequiredClasses: number;
+  minThresholdPercent: number;
+  syncSource: 'spectrum' | 'manual';
+  apiRestricted: boolean;
+  restrictionReason: string | null;
+  presentCount: number;
+  lateCount: number;
+  excusedCount: number;
+  absentCount: number;
+  lastSyncedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface ServerlessAttRecord {
+  id: string;
+  userId: string;
+  attendanceCourseId: string;
+  courseCode: string;
+  sessionType: 'lecture' | 'tutorial';
+  occ: string | null;
+  sessionDate: string;
+  status: 'present' | 'late' | 'excused' | 'absent';
+  note: string;
+  source: 'spectrum' | 'manual';
+  moodleSessionId: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface TrackerState {
+  courses: ServerlessAttCourse[];
+  records: ServerlessAttRecord[];
+}
+
+function loadTrackerState(): TrackerState {
+  try {
+    if (fs.existsSync(TRACKER_PERSIST_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(TRACKER_PERSIST_FILE, 'utf8'));
+      return {
+        courses: Array.isArray(raw?.courses) ? raw.courses : [],
+        records: Array.isArray(raw?.records) ? raw.records : [],
+      };
+    }
+  } catch {
+    // ignore corrupt tmp
+  }
+  return { courses: [], records: [] };
+}
+
+function saveTrackerState(state: TrackerState) {
+  try {
+    fs.writeFileSync(TRACKER_PERSIST_FILE, JSON.stringify(state), 'utf8');
+  } catch {
+    // ignore readonly tmp
+  }
+}
+
+function makeTrackerId(prefix: string) {
+  return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+}
+
+function recalcCourse(state: TrackerState, courseId: string): ServerlessAttCourse | null {
+  const course = state.courses.find((c) => c.id === courseId);
+  if (!course) return null;
+  const recs = state.records.filter((r) => r.attendanceCourseId === courseId);
+  if (recs.length > 0) {
+    course.presentCount = recs.filter((r) => r.status === 'present').length;
+    course.lateCount = recs.filter((r) => r.status === 'late').length;
+    course.excusedCount = recs.filter((r) => r.status === 'excused').length;
+    course.absentCount = recs.filter((r) => r.status === 'absent').length;
+    course.updatedAt = new Date().toISOString();
+  }
+  return course;
+}
+
+function upsertTrackerCourse(
+  state: TrackerState,
+  userId: string,
+  input: Record<string, any>
+): ServerlessAttCourse {
+  const now = new Date().toISOString();
+  const sessionType = input.sessionType === 'tutorial' ? 'tutorial' : 'lecture';
+  const moodleCourseId = input.moodleCourseId ?? null;
+  let existing = input.id
+    ? state.courses.find((c) => c.id === input.id && c.userId === userId)
+    : moodleCourseId != null
+      ? state.courses.find(
+          (c) =>
+            c.userId === userId &&
+            c.moodleCourseId === moodleCourseId &&
+            c.sessionType === sessionType
+        )
+      : state.courses.find(
+          (c) =>
+            c.userId === userId &&
+            c.courseCode.toLowerCase() === String(input.courseCode).trim().toLowerCase() &&
+            c.sessionType === sessionType
+        );
+
+  if (existing) {
+    existing.moodleCourseId = moodleCourseId ?? existing.moodleCourseId;
+    existing.courseCode = String(input.courseCode).trim().slice(0, 40);
+    existing.courseName = String(input.courseName).trim().slice(0, 180);
+    existing.sessionType = sessionType;
+    existing.occ = input.occ !== undefined ? input.occ : existing.occ;
+    existing.totalRequiredClasses = input.totalRequiredClasses ?? existing.totalRequiredClasses;
+    existing.minThresholdPercent = input.minThresholdPercent ?? existing.minThresholdPercent;
+    existing.syncSource = input.syncSource ?? existing.syncSource;
+    existing.apiRestricted = input.apiRestricted ?? existing.apiRestricted;
+    existing.restrictionReason =
+      input.restrictionReason !== undefined ? input.restrictionReason : existing.restrictionReason;
+    if (input.presentCount !== undefined) existing.presentCount = input.presentCount;
+    if (input.lateCount !== undefined) existing.lateCount = input.lateCount;
+    if (input.excusedCount !== undefined) existing.excusedCount = input.excusedCount;
+    if (input.absentCount !== undefined) existing.absentCount = input.absentCount;
+    if (input.lastSyncedAt !== undefined) existing.lastSyncedAt = input.lastSyncedAt;
+    existing.updatedAt = now;
+    return existing;
+  }
+
+  const created: ServerlessAttCourse = {
+    id:
+      input.id && /^[a-zA-Z0-9_-]{3,80}$/.test(String(input.id))
+        ? String(input.id)
+        : makeTrackerId('attc'),
+    userId,
+    moodleCourseId,
+    courseCode: String(input.courseCode).trim().slice(0, 40),
+    courseName: String(input.courseName).trim().slice(0, 180),
+    sessionType,
+    occ: input.occ ? String(input.occ).slice(0, 40) : null,
+    totalRequiredClasses: Number(input.totalRequiredClasses ?? 14),
+    minThresholdPercent: Number(input.minThresholdPercent ?? 80),
+    syncSource: input.syncSource === 'spectrum' ? 'spectrum' : 'manual',
+    apiRestricted: Boolean(input.apiRestricted),
+    restrictionReason: input.restrictionReason ? String(input.restrictionReason).slice(0, 240) : null,
+    presentCount: Number(input.presentCount ?? 0),
+    lateCount: Number(input.lateCount ?? 0),
+    excusedCount: Number(input.excusedCount ?? 0),
+    absentCount: Number(input.absentCount ?? 0),
+    lastSyncedAt: input.lastSyncedAt ?? null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  state.courses.unshift(created);
+  return created;
+}
+
+function upsertTrackerRecord(
+  state: TrackerState,
+  userId: string,
+  input: Record<string, any>
+): { record: ServerlessAttRecord; course: ServerlessAttCourse } {
+  const course = state.courses.find(
+    (c) => c.id === input.attendanceCourseId && c.userId === userId
+  );
+  if (!course) {
+    throw new Error('Attendance course not found');
+  }
+  const now = new Date().toISOString();
+  if (input.moodleSessionId != null) {
+    const synced = state.records.find(
+      (r) =>
+        r.userId === userId &&
+        r.attendanceCourseId === course.id &&
+        r.moodleSessionId === input.moodleSessionId
+    );
+    if (synced) {
+      synced.status = input.status;
+      synced.sessionDate = String(input.sessionDate).slice(0, 32);
+      synced.note = String(input.note ?? '').slice(0, 240);
+      synced.occ = input.occ !== undefined ? input.occ : synced.occ;
+      synced.updatedAt = now;
+      recalcCourse(state, course.id);
+      return { record: synced, course };
+    }
+  }
+  const created: ServerlessAttRecord = {
+    id:
+      input.id && /^[a-zA-Z0-9_-]{3,80}$/.test(String(input.id))
+        ? String(input.id)
+        : makeTrackerId('attr'),
+    userId,
+    attendanceCourseId: course.id,
+    courseCode: (input.courseCode || course.courseCode).slice(0, 40),
+    sessionType:
+      input.sessionType === 'tutorial' || course.sessionType === 'tutorial' ? 'tutorial' : 'lecture',
+    occ: input.occ !== undefined ? input.occ : course.occ,
+    sessionDate: String(input.sessionDate).slice(0, 32),
+    status: input.status,
+    note: String(input.note ?? '').slice(0, 240),
+    source: input.source === 'spectrum' ? 'spectrum' : 'manual',
+    moodleSessionId: input.moodleSessionId ?? null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  state.records.unshift(created);
+  recalcCourse(state, course.id);
+  return { record: created, course };
+}
 
 interface EncryptedCookiePayload {
   v: 2;
@@ -748,6 +969,186 @@ export default async function handler(req: any, res: any) {
           : undefined,
       });
       return sendJson(res, 200, result);
+    }
+
+    // 12c. POST /api/lms/attendance/sync
+    if (method === 'POST' && subRoute === 'attendance/sync') {
+      const session = readLmsSessionFromCookie(req, user.uid);
+      const coursesRaw = await getMoodleUserCourses(
+        session.baseUrl,
+        session.token,
+        session.moodleUserId
+      );
+      const overview = await getMoodleAttendanceOverview(
+        session.baseUrl,
+        session.token,
+        session.moodleUserId,
+        coursesRaw
+      );
+      const trackerState = loadTrackerState();
+      const nowIso = new Date().toISOString();
+      for (const summary of overview.courseSummaries) {
+        const courseSessions = overview.sessions.filter(
+          (s) => s.courseId === summary.moodleCourseId && (s.statusAcronym || s.statusLabel)
+        );
+        const lectureSessions = courseSessions.filter((s) => s.sessionType === 'lecture');
+        const tutorialSessions = courseSessions.filter((s) => s.sessionType === 'tutorial');
+        const upsertedLecture = upsertTrackerCourse(trackerState, user.uid, {
+          moodleCourseId: summary.moodleCourseId,
+          courseCode: summary.shortname,
+          courseName: summary.fullname || summary.shortname,
+          sessionType: 'lecture',
+          syncSource: summary.syncSource,
+          apiRestricted: summary.apiRestricted,
+          restrictionReason: summary.restrictionReason,
+          presentCount: lectureSessions.length > 0 ? undefined : summary.present,
+          lateCount: lectureSessions.length > 0 ? undefined : summary.late,
+          excusedCount: lectureSessions.length > 0 ? undefined : summary.excused,
+          absentCount: lectureSessions.length > 0 ? undefined : summary.absent,
+          lastSyncedAt: nowIso,
+        });
+        for (const s of lectureSessions) {
+          upsertTrackerRecord(trackerState, user.uid, {
+            attendanceCourseId: upsertedLecture.id,
+            courseCode: summary.shortname,
+            sessionType: 'lecture',
+            occ: s.groupName ?? null,
+            sessionDate: s.sessionDate.slice(0, 10),
+            status: classifyMoodleStatusAcronym(s.statusAcronym, s.statusLabel),
+            note: s.description || s.activityName || 'Synced from SPeCTRUM',
+            source: 'spectrum',
+            moodleSessionId: s.sessionId,
+          });
+        }
+        if (
+          tutorialSessions.length > 0 ||
+          overview.activities.some(
+            (a) => a.courseId === summary.moodleCourseId && a.sessionType === 'tutorial'
+          )
+        ) {
+          const firstTutOcc =
+            tutorialSessions.find((s) => s.groupName)?.groupName ||
+            overview.activities.find(
+              (a) => a.courseId === summary.moodleCourseId && a.sessionType === 'tutorial'
+            )?.groupName ||
+            null;
+          const upsertedTutorial = upsertTrackerCourse(trackerState, user.uid, {
+            moodleCourseId: summary.moodleCourseId,
+            courseCode: summary.shortname,
+            courseName: summary.fullname || summary.shortname,
+            sessionType: 'tutorial',
+            occ: firstTutOcc,
+            syncSource: summary.syncSource,
+            apiRestricted: summary.apiRestricted,
+            restrictionReason: summary.restrictionReason,
+            lastSyncedAt: nowIso,
+          });
+          for (const s of tutorialSessions) {
+            upsertTrackerRecord(trackerState, user.uid, {
+              attendanceCourseId: upsertedTutorial.id,
+              courseCode: summary.shortname,
+              sessionType: 'tutorial',
+              occ: s.groupName ?? firstTutOcc ?? null,
+              sessionDate: s.sessionDate.slice(0, 10),
+              status: classifyMoodleStatusAcronym(s.statusAcronym, s.statusLabel),
+              note: s.description || s.activityName || 'Synced from SPeCTRUM',
+              source: 'spectrum',
+              moodleSessionId: s.sessionId,
+            });
+          }
+        }
+      }
+      saveTrackerState(trackerState);
+      return sendJson(res, 200, {
+        ...overview,
+        tracker: {
+          courses: trackerState.courses.filter((c) => c.userId === user.uid),
+          records: trackerState.records.filter((r) => r.userId === user.uid),
+        },
+        syncedAt: nowIso,
+      });
+    }
+
+    // 12d. Attendance Tracker Manual CRUD
+    if (method === 'GET' && subRoute === 'attendance/tracker') {
+      const trackerState = loadTrackerState();
+      return sendJson(res, 200, {
+        courses: trackerState.courses.filter((c) => c.userId === user.uid),
+        records: trackerState.records.filter((r) => r.userId === user.uid),
+      });
+    }
+
+    if (method === 'POST' && subRoute === 'attendance/courses') {
+      const parsed = parseWithSchema(AttendanceCourseUpsertSchema, await readJsonBody(req));
+      const trackerState = loadTrackerState();
+      const course = upsertTrackerCourse(trackerState, user.uid, parsed);
+      saveTrackerState(trackerState);
+      return sendJson(res, 201, { course });
+    }
+
+    const attCourseMatch = /^attendance\/courses\/([^/]+)$/.exec(subRoute);
+    if (attCourseMatch) {
+      const courseId = attCourseMatch[1];
+      const trackerState = loadTrackerState();
+      if (method === 'PATCH') {
+        const parsed = parseWithSchema(AttendanceCourseUpsertSchema, await readJsonBody(req));
+        const course = upsertTrackerCourse(trackerState, user.uid, { ...parsed, id: courseId });
+        saveTrackerState(trackerState);
+        return sendJson(res, 200, { course });
+      }
+      if (method === 'DELETE') {
+        const idx = trackerState.courses.findIndex((c) => c.id === courseId && c.userId === user.uid);
+        if (idx === -1) return sendJson(res, 404, { error: 'Kursus absensi tidak ditemukan.' });
+        trackerState.courses.splice(idx, 1);
+        trackerState.records = trackerState.records.filter((r) => r.attendanceCourseId !== courseId);
+        saveTrackerState(trackerState);
+        return sendJson(res, 200, { deleted: true });
+      }
+    }
+
+    if (method === 'POST' && subRoute === 'attendance/records') {
+      const parsed = parseWithSchema(AttendanceRecordCreateSchema, await readJsonBody(req));
+      const trackerState = loadTrackerState();
+      const result = upsertTrackerRecord(trackerState, user.uid, parsed);
+      saveTrackerState(trackerState);
+      return sendJson(res, 201, result);
+    }
+
+    const recordMatch = /^attendance\/records\/([^/]+)$/.exec(subRoute);
+    if (recordMatch) {
+      const recordId = recordMatch[1];
+      const trackerState = loadTrackerState();
+      const rec = trackerState.records.find((r) => r.id === recordId && r.userId === user.uid);
+      if (!rec) return sendJson(res, 404, { error: 'Log sesi kehadiran tidak ditemukan.' });
+      if (method === 'PATCH') {
+        const parsed = parseWithSchema(AttendanceRecordUpdateSchema, await readJsonBody(req));
+        if (parsed.status) rec.status = parsed.status;
+        if (parsed.sessionDate) rec.sessionDate = parsed.sessionDate;
+        if (parsed.note !== undefined) rec.note = parsed.note;
+        if (parsed.occ !== undefined) rec.occ = parsed.occ;
+        rec.updatedAt = new Date().toISOString();
+        const course = recalcCourse(trackerState, rec.attendanceCourseId);
+        saveTrackerState(trackerState);
+        return sendJson(res, 200, { record: rec, course });
+      }
+      if (method === 'DELETE') {
+        trackerState.records = trackerState.records.filter((r) => r.id !== recordId);
+        const remaining = trackerState.records.filter(
+          (r) => r.attendanceCourseId === rec.attendanceCourseId
+        );
+        const course = trackerState.courses.find((c) => c.id === rec.attendanceCourseId) || null;
+        if (course && remaining.length === 0) {
+          course.presentCount = 0;
+          course.lateCount = 0;
+          course.excusedCount = 0;
+          course.absentCount = 0;
+          course.updatedAt = new Date().toISOString();
+        } else if (course) {
+          recalcCourse(trackerState, course.id);
+        }
+        saveTrackerState(trackerState);
+        return sendJson(res, 200, { deleted: true, course });
+      }
     }
 
     // 13. GET /api/lms/academic-overview

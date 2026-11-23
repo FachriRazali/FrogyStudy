@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import heroStudyImg from '../assets/images/frogy_hero_study_1795115574220.jpg';
-import bossPreviewImg from '../assets/images/frogy_boss_preview_1795115573479.jpg';
+import hunterPreviewImg from '../assets/images/frogy_boss_preview_1795115573479.jpg';
 import { useApp } from '../context/AppContext';
 import { useReducedMotionPref } from '../context/MotionPreferencesContext';
 import { APP_COPY } from '../lib/i18n';
@@ -459,8 +459,12 @@ export function LandingPage() {
                   <div className="rounded-[18px] border border-[var(--line)] overflow-hidden">
                     <div className="aspect-video w-full overflow-hidden">
                       <img
-                        src={bossPreviewImg}
-                        alt="Latihan kuis dan kartu hafalan di AnimalStudy"
+                        src={hunterPreviewImg}
+                        alt={
+                          language === 'id'
+                            ? 'Latihan kuis, kartu hafalan, dan Mode Hunter di AnimalStudy'
+                            : 'Quizzes, flashcards, and Hunter Mode in AnimalStudy'
+                        }
                         className="w-full h-full object-cover"
                       />
                     </div>

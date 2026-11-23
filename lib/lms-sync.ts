@@ -1,4 +1,11 @@
-import { db, createId } from '../server/db';
+import {
+  createAttendanceRecord,
+  createId,
+  db,
+  listAttendanceTracker,
+  upsertAttendanceCourse,
+} from '../server/db';
+import { classifyMoodleStatusAcronym } from '../src/lib/attendanceMath';
 import { encryptToken, decryptToken } from './crypto';
 import {
   assertSafeMoodleUrl,
@@ -650,6 +657,94 @@ export async function getLmsAttendanceForUser(userId: string) {
   return await runWithConnectionToken(conn, (token) =>
     getMoodleAttendanceOverview(conn.base_url, token, conn.moodle_user_id, courses)
   );
+}
+
+export async function syncLmsAttendanceToTracker(userId: string) {
+  // First ensure course list is fresh from SPeCTRUM
+  try {
+    await syncLmsForUser(userId);
+  } catch (err) {
+    // Re-throw token expired; other sync warnings continue with stored connection courses
+    if (err instanceof MoodleTokenExpiredError) throw err;
+  }
+
+  const overview = await getLmsAttendanceForUser(userId);
+  const nowIso = new Date().toISOString();
+
+  for (const summary of overview.courseSummaries) {
+    const courseSessions = overview.sessions.filter(
+      (s) => s.courseId === summary.moodleCourseId && (s.statusAcronym || s.statusLabel)
+    );
+    const lectureSessions = courseSessions.filter((s) => s.sessionType === 'lecture');
+    const tutorialSessions = courseSessions.filter((s) => s.sessionType === 'tutorial');
+
+    // Always upsert primary lecture/course tracker card
+    const upsertedLecture = upsertAttendanceCourse(userId, {
+      moodleCourseId: summary.moodleCourseId,
+      courseCode: summary.shortname,
+      courseName: summary.fullname || summary.shortname,
+      sessionType: 'lecture',
+      syncSource: summary.syncSource,
+      apiRestricted: summary.apiRestricted,
+      restrictionReason: summary.restrictionReason,
+      presentCount: lectureSessions.length > 0 ? undefined : summary.present,
+      lateCount: lectureSessions.length > 0 ? undefined : summary.late,
+      excusedCount: lectureSessions.length > 0 ? undefined : summary.excused,
+      absentCount: lectureSessions.length > 0 ? undefined : summary.absent,
+      lastSyncedAt: nowIso,
+    });
+
+    for (const s of lectureSessions) {
+      createAttendanceRecord(userId, {
+        attendanceCourseId: upsertedLecture.id,
+        courseCode: summary.shortname,
+        sessionType: 'lecture',
+        occ: s.groupName ?? null,
+        sessionDate: s.sessionDate.slice(0, 10),
+        status: classifyMoodleStatusAcronym(s.statusAcronym, s.statusLabel),
+        note: s.description || s.activityName || 'Synced from SPeCTRUM',
+        source: 'spectrum',
+        moodleSessionId: s.sessionId,
+      });
+    }
+
+    if (tutorialSessions.length > 0 || overview.activities.some((a) => a.courseId === summary.moodleCourseId && a.sessionType === 'tutorial')) {
+      const firstTutOcc =
+        tutorialSessions.find((s) => s.groupName)?.groupName ||
+        overview.activities.find((a) => a.courseId === summary.moodleCourseId && a.sessionType === 'tutorial')?.groupName ||
+        null;
+      const upsertedTutorial = upsertAttendanceCourse(userId, {
+        moodleCourseId: summary.moodleCourseId,
+        courseCode: summary.shortname,
+        courseName: summary.fullname || summary.shortname,
+        sessionType: 'tutorial',
+        occ: firstTutOcc,
+        syncSource: summary.syncSource,
+        apiRestricted: summary.apiRestricted,
+        restrictionReason: summary.restrictionReason,
+        lastSyncedAt: nowIso,
+      });
+      for (const s of tutorialSessions) {
+        createAttendanceRecord(userId, {
+          attendanceCourseId: upsertedTutorial.id,
+          courseCode: summary.shortname,
+          sessionType: 'tutorial',
+          occ: s.groupName ?? firstTutOcc ?? null,
+          sessionDate: s.sessionDate.slice(0, 10),
+          status: classifyMoodleStatusAcronym(s.statusAcronym, s.statusLabel),
+          note: s.description || s.activityName || 'Synced from SPeCTRUM',
+          source: 'spectrum',
+          moodleSessionId: s.sessionId,
+        });
+      }
+    }
+  }
+
+  return {
+    ...overview,
+    tracker: listAttendanceTracker(userId),
+    syncedAt: nowIso,
+  };
 }
 
 export async function submitLmsAttendanceForUser(

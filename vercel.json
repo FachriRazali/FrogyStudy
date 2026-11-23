@@ -57,6 +57,10 @@
       "destination": "/api/app/handler.mjs?__route=account/:slug*"
     },
     {
+      "source": "/api/user/:slug*",
+      "destination": "/api/app/handler.mjs?__route=user/:slug*"
+    },
+    {
       "source": "/api/dashboard",
       "destination": "/api/app/handler.mjs?__route=dashboard"
     },

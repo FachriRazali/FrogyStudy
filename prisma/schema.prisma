@@ -33,16 +33,20 @@ model User {
   lastActiveDate     DateTime        @default(now())
   equippedItem       String?
   equippedHat        String?
-  equippedGlasses    String?
-  equippedBackground String?
-  createdAt          DateTime        @default(now())
-  updatedAt          DateTime        @updatedAt
+  equippedGlasses     String?
+  equippedBackground  String?
+  equippedMascot      String?
+  onboardingCompleted Json                 @default("{}")
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
 
-  folders            Folder[]
-  files              FileItem[]
-  dailyQuests        DailyQuest[]
-  inventory          UserInventory[]
-  lmsConnection      LmsConnection?
+  folders             Folder[]
+  files               FileItem[]
+  dailyQuests         DailyQuest[]
+  inventory           UserInventory[]
+  lmsConnection       LmsConnection?
+  attendanceCourses   AttendanceCourse[]
+  attendanceRecords   AttendanceRecord[]
 }
 
 model Folder {
@@ -185,5 +189,55 @@ model SyncedAnnouncement {
   @@unique([courseId, moodleDiscussionId])
   @@index([courseId])
   @@index([postedAt])
+}
+
+model AttendanceCourse {
+  id                   String             @id @default(cuid())
+  userId               String
+  moodleCourseId       Int?
+  courseCode           String
+  courseName           String
+  sessionType          String             @default("lecture") // "lecture" | "tutorial"
+  occ                  String?
+  totalRequiredClasses Int                @default(14)
+  minThresholdPercent  Int                @default(80)
+  syncSource           String             @default("manual") // "spectrum" | "manual"
+  apiRestricted        Boolean            @default(false)
+  restrictionReason    String?
+  presentCount         Int                @default(0)
+  lateCount            Int                @default(0)
+  excusedCount         Int                @default(0)
+  absentCount          Int                @default(0)
+  lastSyncedAt         DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  user                 User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  records              AttendanceRecord[]
+
+  @@index([userId])
+  @@index([userId, moodleCourseId, sessionType])
+}
+
+model AttendanceRecord {
+  id                 String           @id @default(cuid())
+  userId             String
+  attendanceCourseId String
+  courseCode         String
+  sessionType        String           @default("lecture") // "lecture" | "tutorial"
+  occ                String?
+  sessionDate        String
+  status             String           @default("present") // "present" | "late" | "excused" | "absent"
+  note               String           @default("")
+  source             String           @default("manual") // "spectrum" | "manual"
+  moodleSessionId    Int?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  user               User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course             AttendanceCourse @relation(fields: [attendanceCourseId], references: [id], onDelete: Cascade)
+
+  @@index([userId, sessionDate])
+  @@index([attendanceCourseId])
 }
 

@@ -1,4 +1,4 @@
-export type CelebrationSfxKind = 'levelUp' | 'bossDefeat' | 'streakFreeze';
+export type CelebrationSfxKind = 'levelUp' | 'hunterVictory' | 'bossDefeat' | 'streakFreeze';
 
 let sharedAudioCtx: AudioContext | null = null;
 
@@ -49,7 +49,7 @@ export function playCelebrationSfx(kind: CelebrationSfxKind, muted = false): voi
       const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
       notes.forEach((n, idx) => scheduleNote(n, idx * 0.075, 0.28, 'triangle', 0.15));
       scheduleNote(1046.5, 0.42, 0.42, 'sine', 0.12);
-    } else if (kind === 'bossDefeat') {
+    } else if (kind === 'hunterVictory' || kind === 'bossDefeat') {
       // Heroic victory fanfare
       scheduleNote(392.0, 0.0, 0.14, 'square', 0.08);
       scheduleNote(523.25, 0.11, 0.14, 'triangle', 0.14);

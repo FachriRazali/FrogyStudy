@@ -32,6 +32,7 @@ import {
   FolderCreateSchema,
   LobbyPresenceSchema,
   NoteCreateSchema,
+  OnboardingFeatureUpdateSchema,
   parseWithSchema,
   QuestTriggerSchema,
   ShopBuySchema,
@@ -65,6 +66,7 @@ interface StoredUser {
   equippedGlasses: string | null;
   equippedBackground: string | null;
   equippedMascot: string;
+  onboardingCompleted?: Record<string, boolean>;
   createdAt: string;
 }
 
@@ -270,6 +272,7 @@ function ensureUserInState(state: AppState, authUser: VerifiedUser): StoredUser 
     equippedGlasses: null,
     equippedBackground: 'bg-teratai',
     equippedMascot: 'frogy',
+    onboardingCompleted: {},
     createdAt: now,
   };
   state.users.push(found);
@@ -323,6 +326,7 @@ function toPublicUser(u: StoredUser) {
     equippedGlasses: u.equippedGlasses,
     equippedBackground: u.equippedBackground,
     equippedMascot: u.equippedMascot || 'frogy',
+    onboardingCompleted: u.onboardingCompleted || {},
     level: lvl.level,
     xpInCurrentLevel: lvl.xpInCurrentLevel,
     xpForNextLevel: lvl.xpForNextLevel,
@@ -615,9 +619,27 @@ export default async function handler(req: any, res: any) {
     const user = ensureUserInState(state, authUser);
     const userId = user.id;
 
-    // Auth /me
+    // Auth /me & User Onboarding
     if (clean === 'auth/me' && method === 'GET') {
       return sendJson(res, 200, { user: toPublicUser(user), serverless: true });
+    }
+
+    if (clean === 'user/onboarding') {
+      if (method === 'GET') {
+        return sendJson(res, 200, { onboardingCompleted: user.onboardingCompleted || {} });
+      }
+      if (method === 'PATCH') {
+        const parsed = parseWithSchema(OnboardingFeatureUpdateSchema, await readJsonBody(req));
+        const nextMap = { ...(user.onboardingCompleted || {}) };
+        if (parsed.completed) {
+          nextMap[parsed.featureKey] = true;
+        } else {
+          delete nextMap[parsed.featureKey];
+        }
+        user.onboardingCompleted = nextMap;
+        saveState(state);
+        return sendJson(res, 200, { onboardingCompleted: nextMap });
+      }
     }
 
     // Account Export & Delete (Data Sovereignty)

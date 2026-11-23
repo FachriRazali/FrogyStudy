@@ -24,7 +24,10 @@ export function CelebrationOverlay() {
     if (!reducedMotion) {
       try {
         confetti({
-          particleCount: celebrationEvent.kind === 'bossDefeat' ? 120 : 85,
+          particleCount:
+            celebrationEvent.kind === 'hunterVictory' || celebrationEvent.kind === 'bossDefeat'
+              ? 120
+              : 85,
           spread: 80,
           origin: { y: 0.56 },
           colors:
@@ -47,7 +50,8 @@ export function CelebrationOverlay() {
   if (!celebrationEvent) return null;
 
   const isFreeze = celebrationEvent.kind === 'streakFreeze';
-  const isBoss = celebrationEvent.kind === 'bossDefeat';
+  const isBoss =
+    celebrationEvent.kind === 'hunterVictory' || celebrationEvent.kind === 'bossDefeat';
 
   const eyebrow = isFreeze
     ? copy.freezeEyebrow
@@ -58,7 +62,7 @@ export function CelebrationOverlay() {
   const title = isFreeze
     ? copy.freezeTitle(celebrationEvent.newStreak ?? user?.streakCount ?? 1)
     : isBoss
-      ? copy.bossTitle(celebrationEvent.bossName || 'Boss')
+      ? copy.bossTitle(celebrationEvent.bossName || 'Hunter Target')
       : copy.levelUpTitle(celebrationEvent.level ?? user?.level ?? 2);
 
   const desc = isFreeze ? copy.freezeDesc : isBoss ? copy.bossDesc : copy.levelUpDesc;

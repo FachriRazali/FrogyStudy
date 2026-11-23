@@ -306,9 +306,10 @@ var FocusCompleteSchema = z.object({
   sessionId: z.string({ error: "ID sesi fokus wajib diisi." }).trim().min(1).max(128)
 }).strict();
 var ArenaRewardSchema = z.object({
-  mode: z.enum(["flashcards", "quiz", "boss"]).default("quiz"),
+  mode: z.enum(["flashcards", "quiz", "hunter", "boss"]).default("quiz"),
   totalItems: z.number().int().min(1).max(40).default(5),
   correctCount: z.number().int().min(0).max(40).default(0),
+  hunterDefeated: z.boolean().optional(),
   bossDefeated: z.boolean().optional()
 }).strict();
 var LobbyPresenceSchema = z.object({
@@ -352,7 +353,7 @@ var FrogyTipSchema = z.object({
   context: FrogyChatSchema.shape.context
 }).strict();
 var ArenaGenerateSchema = z.object({
-  mode: z.enum(["flashcards", "quiz", "boss"]).default("quiz"),
+  mode: z.enum(["flashcards", "quiz", "hunter", "boss"]).default("quiz"),
   quizFormat: z.enum(["mcq", "true_false", "mixed"]).optional(),
   questionCount: z.number().int().min(3).max(20).optional(),
   variationSeed: z.string().max(80).optional(),
@@ -366,6 +367,46 @@ var ArenaGenerateSchema = z.object({
     base64: z.string().max(6e6),
     mimeType: z.enum(["image/png", "image/jpeg", "image/webp"])
   }).strict().nullable().optional()
+}).strict();
+var OnboardingFeatureUpdateSchema = z.object({
+  featureKey: z.enum(["dashboard", "spectrum", "attendance", "hunter", "focus", "wrapped"]),
+  completed: z.boolean().default(true)
+}).strict();
+var AttendanceCourseUpsertSchema = z.object({
+  id: z.string().trim().min(1).max(128).optional(),
+  moodleCourseId: z.number().int().min(0).max(99999999).nullable().optional(),
+  courseCode: z.string().trim().min(1, "Course code is required.").max(40),
+  courseName: z.string().trim().min(1, "Course name is required.").max(180),
+  sessionType: z.enum(["lecture", "tutorial"]).default("lecture"),
+  occ: z.string().trim().max(40).nullable().optional(),
+  totalRequiredClasses: z.number().int().min(1).max(60).default(14),
+  minThresholdPercent: z.number().int().min(50).max(100).default(80),
+  syncSource: z.enum(["spectrum", "manual"]).optional(),
+  apiRestricted: z.boolean().optional(),
+  restrictionReason: z.string().trim().max(240).nullable().optional(),
+  presentCount: z.number().int().min(0).max(200).optional(),
+  lateCount: z.number().int().min(0).max(200).optional(),
+  excusedCount: z.number().int().min(0).max(200).optional(),
+  absentCount: z.number().int().min(0).max(200).optional(),
+  lastSyncedAt: z.string().trim().max(40).nullable().optional()
+}).strict();
+var AttendanceRecordCreateSchema = z.object({
+  id: z.string().trim().min(1).max(128).optional(),
+  attendanceCourseId: z.string().trim().min(1).max(128),
+  courseCode: z.string().trim().max(40).optional(),
+  sessionType: z.enum(["lecture", "tutorial"]).optional(),
+  occ: z.string().trim().max(40).nullable().optional(),
+  sessionDate: z.string().trim().min(8).max(32),
+  status: z.enum(["present", "late", "excused", "absent"]),
+  note: z.string().trim().max(240).default(""),
+  source: z.enum(["spectrum", "manual"]).default("manual"),
+  moodleSessionId: z.number().int().min(0).max(99999999).nullable().optional()
+}).strict();
+var AttendanceRecordUpdateSchema = z.object({
+  status: z.enum(["present", "late", "excused", "absent"]).optional(),
+  sessionDate: z.string().trim().min(8).max(32).optional(),
+  note: z.string().trim().max(240).optional(),
+  occ: z.string().trim().max(40).nullable().optional()
 }).strict();
 
 // api/_lib/security.ts
@@ -763,9 +804,9 @@ ${avoidList.map((q) => `- ${q}`).join("\n")}` : "",
       }
       return;
     }
-    const isBoss = mode === "boss";
-    const targetCount = isBoss ? typeof requestedCount === "number" ? Math.max(8, Math.min(20, Math.round(requestedCount))) : 10 : typeof requestedCount === "number" ? Math.max(3, Math.min(20, Math.round(requestedCount))) : 10;
-    const effectiveFormat = isBoss ? "mcq" : quizFormat;
+    const isHunter = mode === "hunter" || mode === "boss";
+    const targetCount = isHunter ? typeof requestedCount === "number" ? Math.max(8, Math.min(20, Math.round(requestedCount))) : 10 : typeof requestedCount === "number" ? Math.max(3, Math.min(20, Math.round(requestedCount))) : 10;
+    const effectiveFormat = isHunter ? "mcq" : quizFormat;
     const mixedMcqCount = Math.ceil(targetCount * 0.6);
     const mixedTfCount = targetCount - mixedMcqCount;
     const formatRule = effectiveFormat === "mcq" ? `All ${targetCount} questions MUST have type "mcq" with 4 distinct options and correctIndex 0..3.` : effectiveFormat === "true_false" ? `All ${targetCount} questions MUST have type "true_false" with 2 options matching the material language (["True", "False"] for English, ["Benar", "Salah"] for Indonesian/Malay) and correctIndex 0 or 1.` : `Create ${mixedMcqCount} "mcq" (4 options) and ${mixedTfCount} "true_false" (2 options matching material language: ["True", "False"] or ["Benar", "Salah"]).`;
@@ -819,7 +860,7 @@ ${avoidList.map((q) => `- ${q}`).join("\n")}` : "",
         const key = qText.toLowerCase().replace(/\s+/g, " ");
         if (seen.has(key)) return null;
         seen.add(key);
-        const type = effectiveFormat === "true_false" ? "true_false" : effectiveFormat === "mcq" || isBoss ? "mcq" : raw.type === "true_false" || raw.options?.length === 2 ? "true_false" : "mcq";
+        const type = effectiveFormat === "true_false" ? "true_false" : effectiveFormat === "mcq" || isHunter ? "mcq" : raw.type === "true_false" || raw.options?.length === 2 ? "true_false" : "mcq";
         let options = Array.isArray(raw.options) ? raw.options.map((o) => String(o).trim()).filter(Boolean) : [];
         if (type === "true_false") {
           options = options.length >= 2 ? options.slice(0, 2) : ["True", "False"];
@@ -848,7 +889,7 @@ ${avoidList.map((q) => `- ${q}`).join("\n")}` : "",
       logSecurityEvent("ai_usage", {
         requestId,
         uid: user.uid,
-        route: isBoss ? "/api/arena/generate:boss" : "/api/arena/generate:quiz",
+        route: isHunter ? "/api/arena/generate:hunter" : "/api/arena/generate:quiz",
         model,
         excerptChars: materialExcerpt.length,
         outputItems: finalQuestions.length

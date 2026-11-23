@@ -18,12 +18,16 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 import { deleteFileSubcollectionsInFirestore } from './fileBlobStore';
 import { SHOP_CATALOG, ShopCatalogItem } from './shopCatalog';
 import {
+  AttendanceCourseItem,
+  AttendanceRecordItem,
   CalendarReminderItem,
   DailyQuestItem,
   FileStatus,
   FolderItem,
   FrogyMood,
   LeaderboardEntry,
+  OnboardingCompletedMap,
+  OnboardingFeatureKey,
   ReferralClaimItem,
   RewardEvent,
   ShopCategory,
@@ -139,6 +143,10 @@ export function mapUserDoc(uid: string, data: Record<string, any>): UserProfile 
     equippedGlasses: data.equippedGlasses ?? null,
     equippedBackground: data.equippedBackground ?? null,
     equippedMascot: data.equippedMascot ?? 'frogy',
+    onboardingCompleted:
+      data.onboardingCompleted && typeof data.onboardingCompleted === 'object'
+        ? (data.onboardingCompleted as OnboardingCompletedMap)
+        : {},
     ...calcLevel(xp),
   };
 }
@@ -269,6 +277,7 @@ export async function ensureUserSeededInFirestore(fbUser: FirebaseUser) {
         equippedGlasses: null,
         equippedBackground: 'bg-teratai',
         equippedMascot: 'frogy',
+        onboardingCompleted: {},
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1767,6 +1776,8 @@ export async function fsExportUserData(uid: string): Promise<Record<string, unkn
     'inventory',
     'studyLogs',
     'reminders',
+    'attendanceCourses',
+    'attendanceRecords',
     'transactions',
   ];
   const [userSnap, ...subSnaps] = await Promise.all([
@@ -1795,6 +1806,8 @@ export async function fsDeleteUserAccountData(uid: string): Promise<void> {
     'inventory',
     'studyLogs',
     'reminders',
+    'attendanceCourses',
+    'attendanceRecords',
     'transactions',
     'fileBlobs',
     'workspaces',
@@ -1820,4 +1833,294 @@ export async function fsDeleteUserAccountData(uid: string): Promise<void> {
     deleteDoc(doc(db, 'users', uid)),
   ]);
 }
+
+export async function fsUpdateOnboardingCompleted(
+  uid: string,
+  currentMap: OnboardingCompletedMap,
+  featureKey: OnboardingFeatureKey,
+  completed: boolean
+): Promise<OnboardingCompletedMap> {
+  const nextMap: OnboardingCompletedMap = { ...(currentMap || {}) };
+  if (completed) {
+    nextMap[featureKey] = true;
+  } else {
+    delete nextMap[featureKey];
+  }
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      onboardingCompleted: nextMap,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+  return nextMap;
+}
+
+export function mapAttendanceCourseDoc(data: Record<string, any>): AttendanceCourseItem {
+  return {
+    id: String(data.id),
+    userId: String(data.userId),
+    moodleCourseId: typeof data.moodleCourseId === 'number' ? data.moodleCourseId : null,
+    courseCode: String(data.courseCode || ''),
+    courseName: String(data.courseName || ''),
+    sessionType: data.sessionType === 'tutorial' ? 'tutorial' : 'lecture',
+    occ: data.occ ? String(data.occ) : null,
+    totalRequiredClasses: Number(data.totalRequiredClasses ?? 14),
+    minThresholdPercent: Number(data.minThresholdPercent ?? 80),
+    syncSource: data.syncSource === 'spectrum' ? 'spectrum' : 'manual',
+    apiRestricted: Boolean(data.apiRestricted),
+    restrictionReason: data.restrictionReason ? String(data.restrictionReason) : null,
+    presentCount: Number(data.presentCount ?? 0),
+    lateCount: Number(data.lateCount ?? 0),
+    excusedCount: Number(data.excusedCount ?? 0),
+    absentCount: Number(data.absentCount ?? 0),
+    lastSyncedAt: data.lastSyncedAt ? String(data.lastSyncedAt) : null,
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapAttendanceRecordDoc(data: Record<string, any>): AttendanceRecordItem {
+  const s = String(data.status || 'present');
+  const status: AttendanceRecordItem['status'] =
+    s === 'late' || s === 'excused' || s === 'absent' ? s : 'present';
+  return {
+    id: String(data.id),
+    userId: String(data.userId),
+    attendanceCourseId: String(data.attendanceCourseId),
+    courseCode: String(data.courseCode || ''),
+    sessionType: data.sessionType === 'tutorial' ? 'tutorial' : 'lecture',
+    occ: data.occ ? String(data.occ) : null,
+    sessionDate: String(data.sessionDate || getTodayStr()),
+    status,
+    note: String(data.note || ''),
+    source: data.source === 'spectrum' ? 'spectrum' : 'manual',
+    moodleSessionId: typeof data.moodleSessionId === 'number' ? data.moodleSessionId : null,
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function fsUpsertAttendanceCourse(
+  uid: string,
+  input: {
+    id?: string;
+    moodleCourseId?: number | null;
+    courseCode: string;
+    courseName: string;
+    sessionType?: 'lecture' | 'tutorial';
+    occ?: string | null;
+    totalRequiredClasses?: number;
+    minThresholdPercent?: number;
+    syncSource?: 'spectrum' | 'manual';
+    apiRestricted?: boolean;
+    restrictionReason?: string | null;
+    presentCount?: number;
+    lateCount?: number;
+    excusedCount?: number;
+    absentCount?: number;
+    lastSyncedAt?: string | null;
+  }
+): Promise<string> {
+  const courseId = input.id && /^[a-zA-Z0-9_-]{3,128}$/.test(input.id) ? input.id : makeFsId('attc');
+  const path = `users/${uid}/attendanceCourses/${courseId}`;
+  const ref = doc(db, `users/${uid}/attendanceCourses`, courseId);
+  try {
+    const snap = await getDoc(ref);
+    const payloadBase = {
+      moodleCourseId: input.moodleCourseId ?? null,
+      courseCode: input.courseCode.trim().slice(0, 40),
+      courseName: input.courseName.trim().slice(0, 180),
+      sessionType: input.sessionType === 'tutorial' ? 'tutorial' : 'lecture',
+      occ: input.occ ? input.occ.trim().slice(0, 40) : null,
+      totalRequiredClasses: Math.max(1, Math.min(60, Math.round(input.totalRequiredClasses ?? 14))),
+      minThresholdPercent: Math.max(50, Math.min(100, Math.round(input.minThresholdPercent ?? 80))),
+      syncSource: input.syncSource === 'spectrum' ? 'spectrum' : 'manual',
+      apiRestricted: Boolean(input.apiRestricted),
+      restrictionReason: input.restrictionReason ? input.restrictionReason.slice(0, 240) : null,
+      presentCount: Math.max(0, Math.round(input.presentCount ?? 0)),
+      lateCount: Math.max(0, Math.round(input.lateCount ?? 0)),
+      excusedCount: Math.max(0, Math.round(input.excusedCount ?? 0)),
+      absentCount: Math.max(0, Math.round(input.absentCount ?? 0)),
+      lastSyncedAt: input.lastSyncedAt ? input.lastSyncedAt.slice(0, 40) : null,
+      updatedAt: serverTimestamp(),
+    };
+    if (snap.exists()) {
+      await updateDoc(ref, payloadBase);
+    } else {
+      await setDoc(ref, {
+        id: courseId,
+        userId: uid,
+        ...payloadBase,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+  return courseId;
+}
+
+export async function fsDeleteAttendanceCourse(
+  uid: string,
+  courseId: string,
+  courseRecords: AttendanceRecordItem[]
+) {
+  const path = `users/${uid}/attendanceCourses/${courseId}`;
+  try {
+    const batch = writeBatch(db);
+    courseRecords.forEach((r) => {
+      batch.delete(doc(db, `users/${uid}/attendanceRecords`, r.id));
+    });
+    batch.delete(doc(db, `users/${uid}/attendanceCourses`, courseId));
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function fsLogAttendanceRecord(
+  uid: string,
+  course: AttendanceCourseItem,
+  input: {
+    id?: string;
+    sessionDate: string;
+    status: AttendanceRecordItem['status'];
+    note?: string;
+    occ?: string | null;
+    source?: 'spectrum' | 'manual';
+    moodleSessionId?: number | null;
+  },
+  existingRecordsForCourse: AttendanceRecordItem[]
+) {
+  const recordId =
+    input.id && /^[a-zA-Z0-9_-]{3,128}$/.test(input.id) ? input.id : makeFsId('attr');
+  const path = `users/${uid}/attendanceRecords/${recordId}`;
+  try {
+    const nextRec: AttendanceRecordItem = {
+      id: recordId,
+      userId: uid,
+      attendanceCourseId: course.id,
+      courseCode: course.courseCode,
+      sessionType: course.sessionType,
+      occ: input.occ !== undefined ? input.occ : course.occ ?? null,
+      sessionDate: input.sessionDate.slice(0, 32),
+      status: input.status,
+      note: (input.note ?? '').slice(0, 240),
+      source: input.source === 'spectrum' ? 'spectrum' : 'manual',
+      moodleSessionId: input.moodleSessionId ?? null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const merged = [
+      nextRec,
+      ...existingRecordsForCourse.filter((r) => r.id !== recordId),
+    ];
+    const batch = writeBatch(db);
+    batch.set(doc(db, `users/${uid}/attendanceRecords`, recordId), {
+      id: recordId,
+      userId: uid,
+      attendanceCourseId: course.id,
+      courseCode: course.courseCode.slice(0, 40),
+      sessionType: course.sessionType,
+      occ: nextRec.occ ? nextRec.occ.slice(0, 40) : null,
+      sessionDate: nextRec.sessionDate,
+      status: nextRec.status,
+      note: nextRec.note,
+      source: nextRec.source,
+      moodleSessionId: nextRec.moodleSessionId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, `users/${uid}/attendanceCourses`, course.id), {
+      presentCount: merged.filter((r) => r.status === 'present').length,
+      lateCount: merged.filter((r) => r.status === 'late').length,
+      excusedCount: merged.filter((r) => r.status === 'excused').length,
+      absentCount: merged.filter((r) => r.status === 'absent').length,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function fsUpdateAttendanceRecord(
+  uid: string,
+  course: AttendanceCourseItem,
+  recordId: string,
+  patch: {
+    status?: AttendanceRecordItem['status'];
+    sessionDate?: string;
+    note?: string;
+    occ?: string | null;
+  },
+  existingRecordsForCourse: AttendanceRecordItem[]
+) {
+  const path = `users/${uid}/attendanceRecords/${recordId}`;
+  try {
+    const merged = existingRecordsForCourse.map((r) =>
+      r.id === recordId
+        ? {
+            ...r,
+            status: patch.status ?? r.status,
+            sessionDate: patch.sessionDate ?? r.sessionDate,
+            note: patch.note !== undefined ? patch.note : r.note,
+            occ: patch.occ !== undefined ? patch.occ : r.occ,
+          }
+        : r
+    );
+    const target = merged.find((r) => r.id === recordId);
+    if (!target) return;
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, `users/${uid}/attendanceRecords`, recordId), {
+      courseCode: course.courseCode.slice(0, 40),
+      sessionType: course.sessionType,
+      occ: target.occ ? target.occ.slice(0, 40) : null,
+      sessionDate: target.sessionDate.slice(0, 32),
+      status: target.status,
+      note: target.note.slice(0, 240),
+      source: target.source,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, `users/${uid}/attendanceCourses`, course.id), {
+      presentCount: merged.filter((r) => r.status === 'present').length,
+      lateCount: merged.filter((r) => r.status === 'late').length,
+      excusedCount: merged.filter((r) => r.status === 'excused').length,
+      absentCount: merged.filter((r) => r.status === 'absent').length,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function fsDeleteAttendanceRecord(
+  uid: string,
+  course: AttendanceCourseItem,
+  recordId: string,
+  existingRecordsForCourse: AttendanceRecordItem[]
+) {
+  const path = `users/${uid}/attendanceRecords/${recordId}`;
+  try {
+    const remaining = existingRecordsForCourse.filter((r) => r.id !== recordId);
+    const batch = writeBatch(db);
+    batch.delete(doc(db, `users/${uid}/attendanceRecords`, recordId));
+    batch.update(doc(db, `users/${uid}/attendanceCourses`, course.id), {
+      presentCount: remaining.filter((r) => r.status === 'present').length,
+      lateCount: remaining.filter((r) => r.status === 'late').length,
+      excusedCount: remaining.filter((r) => r.status === 'excused').length,
+      absentCount: remaining.filter((r) => r.status === 'absent').length,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 

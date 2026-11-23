@@ -16,12 +16,14 @@ export interface ArenaQuizQuestion {
 }
 
 export type BossId = 'slime' | 'golem' | 'dragon';
+export type HunterTargetId = BossId;
 
 export interface ArenaBossProfile {
   id: BossId;
   name: string;
   subtitle: string;
   difficultyLabel: string;
+  rankLabel?: string;
   maxHp: number;
   bossAttackDamage: number;
   basePlayerDamage: number;
@@ -30,6 +32,8 @@ export interface ArenaBossProfile {
   accentColor: string;
   taunt: string;
 }
+
+export type ArenaHunterProfile = ArenaBossProfile;
 
 export interface ArenaStarterPack {
   id: string;
@@ -45,8 +49,9 @@ export const ARENA_BOSSES: ArenaBossProfile[] = [
   {
     id: 'slime',
     name: 'Slime Prokrastinasi',
-    subtitle: 'Monster santai penjaga fokus awal',
+    subtitle: 'Target santai penjaga fokus awal',
     difficultyLabel: 'Mudah',
+    rankLabel: 'Bounty Tier I',
     maxHp: 100,
     bossAttackDamage: 20,
     basePlayerDamage: 25,
@@ -58,8 +63,9 @@ export const ARENA_BOSSES: ArenaBossProfile[] = [
   {
     id: 'golem',
     name: 'Golem Ujian Tengah',
-    subtitle: 'Pelindung batu konsep & rumus kuliah',
+    subtitle: 'Target penjaga konsep & rumus kuliah',
     difficultyLabel: 'Sedang',
+    rankLabel: 'Bounty Tier II',
     maxHp: 140,
     bossAttackDamage: 25,
     basePlayerDamage: 25,
@@ -71,17 +77,20 @@ export const ARENA_BOSSES: ArenaBossProfile[] = [
   {
     id: 'dragon',
     name: 'Naga Deadline Final',
-    subtitle: 'Penguasa malam sebelum pengumpulan tugas',
+    subtitle: 'Target puncak malam sebelum pengumpulan tugas',
     difficultyLabel: 'Sulit',
+    rankLabel: 'Apex Bounty III',
     maxHp: 180,
     bossAttackDamage: 30,
     basePlayerDamage: 25,
     rewardXp: 110,
     rewardCoins: 65,
     accentColor: '#FF4081',
-    taunt: 'Hanya pelajar dengan combo beruntun yang bisa menaklukkanku!',
+    taunt: 'Hanya Hunter dengan combo beruntun yang bisa menaklukkanku!',
   },
 ];
+
+export const ARENA_HUNTER_TARGETS = ARENA_BOSSES;
 
 export const ARENA_STARTER_PACKS: ArenaStarterPack[] = [
   {
@@ -907,30 +916,37 @@ export function randomizeBossDeck(questions: ArenaQuizQuestion[]): ArenaQuizQues
   return shuffleItems(questions).map((q) => shuffleQuizQuestionOptions(q));
 }
 
+export const randomizeHunterDeck = randomizeBossDeck;
+
 export function localizeArenaBoss(boss: ArenaBossProfile, lang: 'id' | 'en'): ArenaBossProfile {
   if (lang !== 'en') return boss;
   const enMap: Record<BossId, Partial<ArenaBossProfile>> = {
     slime: {
       name: 'Procrastination Slime',
-      subtitle: 'Casual guardian of your early focus sprint',
+      subtitle: 'Casual bounty target for your early focus sprint',
       difficultyLabel: 'Easy',
+      rankLabel: 'Bounty Tier I',
       taunt: 'Scroll social media 5 more minutes... oops, an hour gone!',
     },
     golem: {
       name: 'Midterm Golem',
-      subtitle: 'Stone sentinel of core formulas & concepts',
+      subtitle: 'Armored target guarding core formulas & concepts',
       difficultyLabel: 'Medium',
+      rankLabel: 'Bounty Tier II',
       taunt: 'Is your recall strong enough to withstand tricky questions?',
     },
     dragon: {
       name: 'Final Deadline Dragon',
-      subtitle: 'Lord of the night before submission due',
+      subtitle: 'Apex target of the night before submission due',
       difficultyLabel: 'Hard',
-      taunt: 'Only scholars with unstoppable streaks can defeat me!',
+      rankLabel: 'Apex Bounty III',
+      taunt: 'Only top Hunters with unstoppable streaks can capture me!',
     },
   };
   return { ...boss, ...(enMap[boss.id] || {}) };
 }
+
+export const localizeHunterTarget = localizeArenaBoss;
 
 export function localizeStarterPackMeta(
   pack: ArenaStarterPack,

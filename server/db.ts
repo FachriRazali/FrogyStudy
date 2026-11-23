@@ -118,6 +118,7 @@ export function initDatabase() {
       equipped_glasses TEXT,
       equipped_background TEXT,
       equipped_mascot TEXT,
+      onboarding_completed TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL
     );
 
@@ -267,6 +268,51 @@ export function initDatabase() {
       UNIQUE(course_id, moodle_discussion_id),
       FOREIGN KEY (course_id) REFERENCES lms_courses(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS attendance_courses (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      moodle_course_id INTEGER,
+      course_code TEXT NOT NULL,
+      course_name TEXT NOT NULL,
+      session_type TEXT NOT NULL DEFAULT 'lecture',
+      occ TEXT,
+      total_required_classes INTEGER NOT NULL DEFAULT 14,
+      min_threshold_percent INTEGER NOT NULL DEFAULT 80,
+      sync_source TEXT NOT NULL DEFAULT 'manual',
+      api_restricted INTEGER NOT NULL DEFAULT 0,
+      restriction_reason TEXT,
+      present_count INTEGER NOT NULL DEFAULT 0,
+      late_count INTEGER NOT NULL DEFAULT 0,
+      excused_count INTEGER NOT NULL DEFAULT 0,
+      absent_count INTEGER NOT NULL DEFAULT 0,
+      last_synced_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS attendance_records (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      attendance_course_id TEXT NOT NULL,
+      course_code TEXT NOT NULL,
+      session_type TEXT NOT NULL DEFAULT 'lecture',
+      occ TEXT,
+      session_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'present',
+      note TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'manual',
+      moodle_session_id INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (attendance_course_id) REFERENCES attendance_courses(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_att_courses_user ON attendance_courses(user_id);
+    CREATE INDEX IF NOT EXISTS idx_att_records_course ON attendance_records(attendance_course_id);
+    CREATE INDEX IF NOT EXISTS idx_att_records_user ON attendance_records(user_id, session_date);
   `);
 
   try {
@@ -289,6 +335,12 @@ export function initDatabase() {
 
   try {
     db.exec(`ALTER TABLE users ADD COLUMN streak_freezes INTEGER NOT NULL DEFAULT 0`);
+  } catch {
+    // Column already exists
+  }
+
+  try {
+    db.exec(`ALTER TABLE users ADD COLUMN onboarding_completed TEXT NOT NULL DEFAULT '{}'`);
   } catch {
     // Column already exists
   }
@@ -764,11 +816,28 @@ Jika \`|BF| > 1\`, lakukan salah satu dari 4 rotasi:
   ensureTodayQuests(mainUserId);
 }
 
+export function parseOnboardingCompleted(raw?: string | null): Record<string, boolean> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const allowed = ['dashboard', 'spectrum', 'attendance', 'hunter', 'focus', 'wrapped'];
+    const clean: Record<string, boolean> = {};
+    for (const k of allowed) {
+      if (parsed[k] === true) clean[k] = true;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
 export function getUserProfile(userId: string) {
   const row = db
     .prepare(
       `SELECT id, name, email, xp, coins, streak_count, streak_freezes, last_active_date,
-              equipped_item, equipped_hat, equipped_glasses, equipped_background, equipped_mascot
+              equipped_item, equipped_hat, equipped_glasses, equipped_background, equipped_mascot,
+              onboarding_completed
        FROM users WHERE id = ?`
     )
     .get(userId) as
@@ -786,6 +855,7 @@ export function getUserProfile(userId: string) {
         equipped_glasses: string | null;
         equipped_background: string | null;
         equipped_mascot: string | null;
+        onboarding_completed: string | null;
       }
     | undefined;
 
@@ -806,6 +876,7 @@ export function getUserProfile(userId: string) {
     equippedGlasses: row.equipped_glasses,
     equippedBackground: row.equipped_background,
     equippedMascot: row.equipped_mascot ?? 'frogy',
+    onboardingCompleted: parseOnboardingCompleted(row.onboarding_completed),
     ...lvl,
   };
 }
@@ -952,5 +1023,439 @@ export function recordTransaction(
     JSON.stringify(meta).slice(0, 2000),
     new Date().toISOString()
   );
+}
+
+const ONBOARDING_FEATURE_KEYS = new Set([
+  'dashboard',
+  'spectrum',
+  'attendance',
+  'hunter',
+  'focus',
+  'wrapped',
+]);
+
+export function getUserOnboardingCompleted(userId: string): Record<string, boolean> {
+  const row = db
+    .prepare('SELECT onboarding_completed FROM users WHERE id = ?')
+    .get(userId) as { onboarding_completed: string | null } | undefined;
+  return parseOnboardingCompleted(row?.onboarding_completed);
+}
+
+export function updateUserOnboarding(
+  userId: string,
+  featureKey: string,
+  completed: boolean
+): Record<string, boolean> {
+  const current = getUserOnboardingCompleted(userId);
+  if (ONBOARDING_FEATURE_KEYS.has(featureKey)) {
+    if (completed) {
+      current[featureKey] = true;
+    } else {
+      delete current[featureKey];
+    }
+  }
+  db.prepare('UPDATE users SET onboarding_completed = ? WHERE id = ?').run(
+    JSON.stringify(current),
+    userId
+  );
+  return current;
+}
+
+export interface DbAttendanceCourse {
+  id: string;
+  userId: string;
+  moodleCourseId: number | null;
+  courseCode: string;
+  courseName: string;
+  sessionType: 'lecture' | 'tutorial';
+  occ: string | null;
+  totalRequiredClasses: number;
+  minThresholdPercent: number;
+  syncSource: 'spectrum' | 'manual';
+  apiRestricted: boolean;
+  restrictionReason: string | null;
+  presentCount: number;
+  lateCount: number;
+  excusedCount: number;
+  absentCount: number;
+  lastSyncedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DbAttendanceRecord {
+  id: string;
+  userId: string;
+  attendanceCourseId: string;
+  courseCode: string;
+  sessionType: 'lecture' | 'tutorial';
+  occ: string | null;
+  sessionDate: string;
+  status: 'present' | 'late' | 'excused' | 'absent';
+  note: string;
+  source: 'spectrum' | 'manual';
+  moodleSessionId: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function mapAttendanceCourseRow(row: Record<string, unknown>): DbAttendanceCourse {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    moodleCourseId: row.moodle_course_id == null ? null : Number(row.moodle_course_id),
+    courseCode: String(row.course_code),
+    courseName: String(row.course_name),
+    sessionType: row.session_type === 'tutorial' ? 'tutorial' : 'lecture',
+    occ: row.occ ? String(row.occ) : null,
+    totalRequiredClasses: Number(row.total_required_classes ?? 14),
+    minThresholdPercent: Number(row.min_threshold_percent ?? 80),
+    syncSource: row.sync_source === 'spectrum' ? 'spectrum' : 'manual',
+    apiRestricted: Number(row.api_restricted ?? 0) === 1,
+    restrictionReason: row.restriction_reason ? String(row.restriction_reason) : null,
+    presentCount: Number(row.present_count ?? 0),
+    lateCount: Number(row.late_count ?? 0),
+    excusedCount: Number(row.excused_count ?? 0),
+    absentCount: Number(row.absent_count ?? 0),
+    lastSyncedAt: row.last_synced_at ? String(row.last_synced_at) : null,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function mapAttendanceRecordRow(row: Record<string, unknown>): DbAttendanceRecord {
+  const s = String(row.status);
+  const status: DbAttendanceRecord['status'] =
+    s === 'late' || s === 'excused' || s === 'absent' ? s : 'present';
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    attendanceCourseId: String(row.attendance_course_id),
+    courseCode: String(row.course_code),
+    sessionType: row.session_type === 'tutorial' ? 'tutorial' : 'lecture',
+    occ: row.occ ? String(row.occ) : null,
+    sessionDate: String(row.session_date),
+    status,
+    note: String(row.note ?? ''),
+    source: row.source === 'spectrum' ? 'spectrum' : 'manual',
+    moodleSessionId: row.moodle_session_id == null ? null : Number(row.moodle_session_id),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export function listAttendanceTracker(userId: string): {
+  courses: DbAttendanceCourse[];
+  records: DbAttendanceRecord[];
+} {
+  const courseRows = db
+    .prepare('SELECT * FROM attendance_courses WHERE user_id = ? ORDER BY updated_at DESC, course_code ASC')
+    .all(userId) as Record<string, unknown>[];
+  const recordRows = db
+    .prepare('SELECT * FROM attendance_records WHERE user_id = ? ORDER BY session_date DESC, created_at DESC')
+    .all(userId) as Record<string, unknown>[];
+  return {
+    courses: courseRows.map(mapAttendanceCourseRow),
+    records: recordRows.map(mapAttendanceRecordRow),
+  };
+}
+
+export function recalculateAttendanceCourseCounts(courseId: string): DbAttendanceCourse | null {
+  const existing = db.prepare('SELECT * FROM attendance_courses WHERE id = ?').get(courseId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!existing) return null;
+
+  const counts = db
+    .prepare(
+      `SELECT
+         SUM(CASE WHEN status = 'present' THEN 1 ELSE 0 END) as present_cnt,
+         SUM(CASE WHEN status = 'late' THEN 1 ELSE 0 END) as late_cnt,
+         SUM(CASE WHEN status = 'excused' THEN 1 ELSE 0 END) as excused_cnt,
+         SUM(CASE WHEN status = 'absent' THEN 1 ELSE 0 END) as absent_cnt,
+         COUNT(*) as total_cnt
+       FROM attendance_records WHERE attendance_course_id = ?`
+    )
+    .get(courseId) as {
+    present_cnt: number | null;
+    late_cnt: number | null;
+    excused_cnt: number | null;
+    absent_cnt: number | null;
+    total_cnt: number;
+  };
+
+  if (counts.total_cnt > 0) {
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE attendance_courses
+       SET present_count = ?, late_count = ?, excused_count = ?, absent_count = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(
+      counts.present_cnt ?? 0,
+      counts.late_cnt ?? 0,
+      counts.excused_cnt ?? 0,
+      counts.absent_cnt ?? 0,
+      now,
+      courseId
+    );
+  }
+
+  const updated = db.prepare('SELECT * FROM attendance_courses WHERE id = ?').get(courseId) as
+    | Record<string, unknown>
+    | undefined;
+  return updated ? mapAttendanceCourseRow(updated) : null;
+}
+
+export function upsertAttendanceCourse(
+  userId: string,
+  input: {
+    id?: string;
+    moodleCourseId?: number | null;
+    courseCode: string;
+    courseName: string;
+    sessionType?: 'lecture' | 'tutorial';
+    occ?: string | null;
+    totalRequiredClasses?: number;
+    minThresholdPercent?: number;
+    syncSource?: 'spectrum' | 'manual';
+    apiRestricted?: boolean;
+    restrictionReason?: string | null;
+    presentCount?: number;
+    lateCount?: number;
+    excusedCount?: number;
+    absentCount?: number;
+    lastSyncedAt?: string | null;
+  }
+): DbAttendanceCourse {
+  const now = new Date().toISOString();
+  const sessionType = input.sessionType === 'tutorial' ? 'tutorial' : 'lecture';
+  const moodleCourseId = input.moodleCourseId ?? null;
+  const occ = input.occ ? input.occ.trim().slice(0, 40) : null;
+
+  let existing: Record<string, unknown> | undefined;
+  if (input.id) {
+    existing = db
+      .prepare('SELECT * FROM attendance_courses WHERE id = ? AND user_id = ?')
+      .get(input.id, userId) as Record<string, unknown> | undefined;
+  } else if (moodleCourseId != null) {
+    existing = db
+      .prepare(
+        'SELECT * FROM attendance_courses WHERE user_id = ? AND moodle_course_id = ? AND session_type = ? LIMIT 1'
+      )
+      .get(userId, moodleCourseId, sessionType) as Record<string, unknown> | undefined;
+  } else {
+    existing = db
+      .prepare(
+        'SELECT * FROM attendance_courses WHERE user_id = ? AND LOWER(course_code) = LOWER(?) AND session_type = ? LIMIT 1'
+      )
+      .get(userId, input.courseCode.trim(), sessionType) as Record<string, unknown> | undefined;
+  }
+
+  const totalReq = Math.max(1, Math.min(60, Math.round(input.totalRequiredClasses ?? Number(existing?.total_required_classes ?? 14))));
+  const minPct = Math.max(50, Math.min(100, Math.round(input.minThresholdPercent ?? Number(existing?.min_threshold_percent ?? 80))));
+
+  if (existing) {
+    const id = String(existing.id);
+    db.prepare(
+      `UPDATE attendance_courses
+       SET moodle_course_id = ?, course_code = ?, course_name = ?, session_type = ?, occ = ?,
+           total_required_classes = ?, min_threshold_percent = ?, sync_source = ?,
+           api_restricted = ?, restriction_reason = ?,
+           present_count = ?, late_count = ?, excused_count = ?, absent_count = ?,
+           last_synced_at = ?, updated_at = ?
+       WHERE id = ? AND user_id = ?`
+    ).run(
+      moodleCourseId ?? existing.moodle_course_id,
+      input.courseCode.trim().slice(0, 40),
+      input.courseName.trim().slice(0, 180),
+      sessionType,
+      occ ?? existing.occ,
+      totalReq,
+      minPct,
+      input.syncSource ?? existing.sync_source,
+      input.apiRestricted !== undefined ? (input.apiRestricted ? 1 : 0) : existing.api_restricted,
+      input.restrictionReason !== undefined ? input.restrictionReason : existing.restriction_reason,
+      input.presentCount ?? Number(existing.present_count ?? 0),
+      input.lateCount ?? Number(existing.late_count ?? 0),
+      input.excusedCount ?? Number(existing.excused_count ?? 0),
+      input.absentCount ?? Number(existing.absent_count ?? 0),
+      input.lastSyncedAt !== undefined ? input.lastSyncedAt : existing.last_synced_at,
+      now,
+      id,
+      userId
+    );
+    const updated = db.prepare('SELECT * FROM attendance_courses WHERE id = ?').get(id) as Record<string, unknown>;
+    return mapAttendanceCourseRow(updated);
+  }
+
+  const id = input.id && /^[a-zA-Z0-9_-]{3,80}$/.test(input.id) ? input.id : createId('attc');
+  db.prepare(
+    `INSERT INTO attendance_courses (
+       id, user_id, moodle_course_id, course_code, course_name, session_type, occ,
+       total_required_classes, min_threshold_percent, sync_source, api_restricted, restriction_reason,
+       present_count, late_count, excused_count, absent_count, last_synced_at, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    userId,
+    moodleCourseId,
+    input.courseCode.trim().slice(0, 40),
+    input.courseName.trim().slice(0, 180),
+    sessionType,
+    occ,
+    totalReq,
+    minPct,
+    input.syncSource === 'spectrum' ? 'spectrum' : 'manual',
+    input.apiRestricted ? 1 : 0,
+    input.restrictionReason ? input.restrictionReason.slice(0, 240) : null,
+    Math.max(0, Math.round(input.presentCount ?? 0)),
+    Math.max(0, Math.round(input.lateCount ?? 0)),
+    Math.max(0, Math.round(input.excusedCount ?? 0)),
+    Math.max(0, Math.round(input.absentCount ?? 0)),
+    input.lastSyncedAt ?? null,
+    now,
+    now
+  );
+  const created = db.prepare('SELECT * FROM attendance_courses WHERE id = ?').get(id) as Record<string, unknown>;
+  return mapAttendanceCourseRow(created);
+}
+
+export function deleteAttendanceCourse(userId: string, courseId: string): boolean {
+  const res = db
+    .prepare('DELETE FROM attendance_courses WHERE id = ? AND user_id = ?')
+    .run(courseId, userId);
+  return res.changes > 0;
+}
+
+export function createAttendanceRecord(
+  userId: string,
+  input: {
+    id?: string;
+    attendanceCourseId: string;
+    courseCode?: string;
+    sessionType?: 'lecture' | 'tutorial';
+    occ?: string | null;
+    sessionDate: string;
+    status: 'present' | 'late' | 'excused' | 'absent';
+    note?: string;
+    source?: 'spectrum' | 'manual';
+    moodleSessionId?: number | null;
+  }
+): { record: DbAttendanceRecord; course: DbAttendanceCourse } {
+  const course = db
+    .prepare('SELECT * FROM attendance_courses WHERE id = ? AND user_id = ?')
+    .get(input.attendanceCourseId, userId) as Record<string, unknown> | undefined;
+  if (!course) {
+    throw new Error('Attendance course not found');
+  }
+
+  const now = new Date().toISOString();
+  const id = input.id && /^[a-zA-Z0-9_-]{3,80}$/.test(input.id) ? input.id : createId('attr');
+  const sessionType =
+    input.sessionType === 'tutorial' || course.session_type === 'tutorial' ? 'tutorial' : 'lecture';
+  const occ = input.occ !== undefined ? input.occ : course.occ ? String(course.occ) : null;
+  const courseCode = (input.courseCode || String(course.course_code)).trim().slice(0, 40);
+
+  if (input.moodleSessionId != null) {
+    const existingSynced = db
+      .prepare(
+        'SELECT id FROM attendance_records WHERE user_id = ? AND attendance_course_id = ? AND moodle_session_id = ? LIMIT 1'
+      )
+      .get(userId, input.attendanceCourseId, input.moodleSessionId) as { id: string } | undefined;
+    if (existingSynced) {
+      return updateAttendanceRecord(userId, existingSynced.id, {
+        status: input.status,
+        sessionDate: input.sessionDate,
+        note: input.note,
+        occ,
+      })!;
+    }
+  }
+
+  db.prepare(
+    `INSERT INTO attendance_records (
+       id, user_id, attendance_course_id, course_code, session_type, occ, session_date,
+       status, note, source, moodle_session_id, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    userId,
+    input.attendanceCourseId,
+    courseCode,
+    sessionType,
+    occ ? occ.slice(0, 40) : null,
+    input.sessionDate.slice(0, 32),
+    input.status,
+    (input.note ?? '').slice(0, 240),
+    input.source === 'spectrum' ? 'spectrum' : 'manual',
+    input.moodleSessionId ?? null,
+    now,
+    now
+  );
+
+  const updatedCourse = recalculateAttendanceCourseCounts(input.attendanceCourseId)!;
+  const row = db.prepare('SELECT * FROM attendance_records WHERE id = ?').get(id) as Record<string, unknown>;
+  return { record: mapAttendanceRecordRow(row), course: updatedCourse };
+}
+
+export function updateAttendanceRecord(
+  userId: string,
+  recordId: string,
+  patch: {
+    status?: 'present' | 'late' | 'excused' | 'absent';
+    sessionDate?: string;
+    note?: string;
+    occ?: string | null;
+  }
+): { record: DbAttendanceRecord; course: DbAttendanceCourse } | null {
+  const existing = db
+    .prepare('SELECT * FROM attendance_records WHERE id = ? AND user_id = ?')
+    .get(recordId, userId) as Record<string, unknown> | undefined;
+  if (!existing) return null;
+
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE attendance_records
+     SET status = ?, session_date = ?, note = ?, occ = ?, updated_at = ?
+     WHERE id = ? AND user_id = ?`
+  ).run(
+    patch.status ?? existing.status,
+    (patch.sessionDate ?? String(existing.session_date)).slice(0, 32),
+    (patch.note !== undefined ? patch.note : String(existing.note ?? '')).slice(0, 240),
+    patch.occ !== undefined ? (patch.occ ? patch.occ.slice(0, 40) : null) : existing.occ,
+    now,
+    recordId,
+    userId
+  );
+
+  const updatedCourse = recalculateAttendanceCourseCounts(String(existing.attendance_course_id))!;
+  const row = db.prepare('SELECT * FROM attendance_records WHERE id = ?').get(recordId) as Record<string, unknown>;
+  return { record: mapAttendanceRecordRow(row), course: updatedCourse };
+}
+
+export function deleteAttendanceRecord(
+  userId: string,
+  recordId: string
+): { deleted: boolean; course: DbAttendanceCourse | null } {
+  const existing = db
+    .prepare('SELECT attendance_course_id FROM attendance_records WHERE id = ? AND user_id = ?')
+    .get(recordId, userId) as { attendance_course_id: string } | undefined;
+  if (!existing) return { deleted: false, course: null };
+
+  db.prepare('DELETE FROM attendance_records WHERE id = ? AND user_id = ?').run(recordId, userId);
+
+  // If that was the last record in the course, reset manual counts to 0
+  const remaining = db
+    .prepare('SELECT COUNT(*) as cnt FROM attendance_records WHERE attendance_course_id = ?')
+    .get(existing.attendance_course_id) as { cnt: number };
+  if (remaining.cnt === 0) {
+    db.prepare(
+      `UPDATE attendance_courses
+       SET present_count = 0, late_count = 0, excused_count = 0, absent_count = 0, updated_at = ?
+       WHERE id = ?`
+    ).run(new Date().toISOString(), existing.attendance_course_id);
+  }
+  const updatedCourse = recalculateAttendanceCourseCounts(existing.attendance_course_id);
+  return { deleted: true, course: updatedCourse };
 }
 

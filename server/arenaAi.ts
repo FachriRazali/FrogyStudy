@@ -5,7 +5,7 @@ import {
   wrapUntrustedMaterial,
 } from '../api/_lib/security';
 
-export type ArenaGenerateMode = 'flashcards' | 'quiz' | 'boss';
+export type ArenaGenerateMode = 'flashcards' | 'quiz' | 'hunter' | 'boss';
 export type ArenaQuizFormat = 'mcq' | 'true_false' | 'mixed';
 
 export interface ArenaGenerateInput {
@@ -354,10 +354,10 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
     }
   }
 
-  // Quiz (3..20 questions: MCQ, True/False, or Mixed) OR Boss Battle (8..20 MCQ questions)
-  const isBoss = input.mode === 'boss';
+  // Quiz (3..20 questions: MCQ, True/False, or Mixed) OR Hunter Challenge (8..20 MCQ questions)
+  const isHunter = input.mode === 'hunter' || input.mode === 'boss';
   const requestedCount = Number(input.questionCount);
-  const targetCount = isBoss
+  const targetCount = isHunter
     ? Number.isFinite(requestedCount)
       ? Math.max(8, Math.min(20, Math.round(requestedCount)))
       : 10
@@ -365,7 +365,7 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
       ? Math.max(3, Math.min(20, Math.round(requestedCount)))
       : 10;
 
-  const quizFormat: ArenaQuizFormat = isBoss ? 'mcq' : input.quizFormat || 'mixed';
+  const quizFormat: ArenaQuizFormat = isHunter ? 'mcq' : input.quizFormat || 'mixed';
   const mixedMcqCount = Math.ceil(targetCount * 0.6);
   const mixedTfCount = targetCount - mixedMcqCount;
 
@@ -378,7 +378,7 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
 
   const prompt = [
     `Randomization Seed: ${variationSeed}. Focus Emphasis: ${focusLens}.`,
-    `Based on the material below, create EXACTLY ${targetCount} UNIQUE, varied interactive questions${isBoss ? ' for an MCQ Boss Battle (varied difficulty: easy, medium, hard)' : ''}.`,
+    `Based on the material below, create EXACTLY ${targetCount} UNIQUE, varied interactive questions${isHunter ? ' for an MCQ Hunter Challenge (varied difficulty: easy, medium, hard)' : ''}.`,
     'Write EVERY question, option, and explanation in the EXACT same language as the material/PDF/PPTX content below.',
     formatInstruction,
     avoidList.length > 0
@@ -458,7 +458,7 @@ export async function generateArenaContent(input: ArenaGenerateInput): Promise<{
       const normalizedType: 'mcq' | 'true_false' =
         quizFormat === 'true_false'
           ? 'true_false'
-          : quizFormat === 'mcq' || isBoss
+          : quizFormat === 'mcq' || isHunter
             ? 'mcq'
             : raw.type === 'true_false' || raw.options?.length === 2
               ? 'true_false'

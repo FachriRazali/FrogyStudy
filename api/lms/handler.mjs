@@ -1,3 +1,8 @@
+// api/_handlers/lms.ts
+import crypto3 from "crypto";
+import fs2 from "fs";
+import path2 from "path";
+
 // api/_lib/auth.ts
 import { getApp, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
@@ -225,6 +230,25 @@ var ValidationError = class extends Error {
     this.statusCode = statusCode;
   }
 };
+function parseWithSchema(schema, rawBody) {
+  let payload = rawBody;
+  if (typeof payload === "string") {
+    if (Buffer.byteLength(payload, "utf8") > 1024 * 1024) {
+      throw new ValidationError("Ukuran payload permintaan melebihi batas maksimal (1 MB).", 413);
+    }
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      throw new ValidationError("Format JSON permintaan tidak valid.");
+    }
+  }
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0];
+    throw new ValidationError(firstIssue?.message || "Data permintaan tidak valid.");
+  }
+  return parsed.data;
+}
 var FolderCreateSchema = z.object({
   name: z.string({ error: "Nama folder wajib diisi." }).trim().min(1, "Nama folder tidak boleh kosong.").max(MAX_FOLDER_NAME_LEN, `Nama folder maksimal ${MAX_FOLDER_NAME_LEN} karakter.`),
   color: z.string().regex(/^#[0-9A-Fa-f]{6}$/, "Format warna folder tidak valid.").optional()
@@ -284,9 +308,10 @@ var FocusCompleteSchema = z.object({
   sessionId: z.string({ error: "ID sesi fokus wajib diisi." }).trim().min(1).max(128)
 }).strict();
 var ArenaRewardSchema = z.object({
-  mode: z.enum(["flashcards", "quiz", "boss"]).default("quiz"),
+  mode: z.enum(["flashcards", "quiz", "hunter", "boss"]).default("quiz"),
   totalItems: z.number().int().min(1).max(40).default(5),
   correctCount: z.number().int().min(0).max(40).default(0),
+  hunterDefeated: z.boolean().optional(),
   bossDefeated: z.boolean().optional()
 }).strict();
 var LobbyPresenceSchema = z.object({
@@ -330,7 +355,7 @@ var FrogyTipSchema = z.object({
   context: FrogyChatSchema.shape.context
 }).strict();
 var ArenaGenerateSchema = z.object({
-  mode: z.enum(["flashcards", "quiz", "boss"]).default("quiz"),
+  mode: z.enum(["flashcards", "quiz", "hunter", "boss"]).default("quiz"),
   quizFormat: z.enum(["mcq", "true_false", "mixed"]).optional(),
   questionCount: z.number().int().min(3).max(20).optional(),
   variationSeed: z.string().max(80).optional(),
@@ -344,6 +369,46 @@ var ArenaGenerateSchema = z.object({
     base64: z.string().max(6e6),
     mimeType: z.enum(["image/png", "image/jpeg", "image/webp"])
   }).strict().nullable().optional()
+}).strict();
+var OnboardingFeatureUpdateSchema = z.object({
+  featureKey: z.enum(["dashboard", "spectrum", "attendance", "hunter", "focus", "wrapped"]),
+  completed: z.boolean().default(true)
+}).strict();
+var AttendanceCourseUpsertSchema = z.object({
+  id: z.string().trim().min(1).max(128).optional(),
+  moodleCourseId: z.number().int().min(0).max(99999999).nullable().optional(),
+  courseCode: z.string().trim().min(1, "Course code is required.").max(40),
+  courseName: z.string().trim().min(1, "Course name is required.").max(180),
+  sessionType: z.enum(["lecture", "tutorial"]).default("lecture"),
+  occ: z.string().trim().max(40).nullable().optional(),
+  totalRequiredClasses: z.number().int().min(1).max(60).default(14),
+  minThresholdPercent: z.number().int().min(50).max(100).default(80),
+  syncSource: z.enum(["spectrum", "manual"]).optional(),
+  apiRestricted: z.boolean().optional(),
+  restrictionReason: z.string().trim().max(240).nullable().optional(),
+  presentCount: z.number().int().min(0).max(200).optional(),
+  lateCount: z.number().int().min(0).max(200).optional(),
+  excusedCount: z.number().int().min(0).max(200).optional(),
+  absentCount: z.number().int().min(0).max(200).optional(),
+  lastSyncedAt: z.string().trim().max(40).nullable().optional()
+}).strict();
+var AttendanceRecordCreateSchema = z.object({
+  id: z.string().trim().min(1).max(128).optional(),
+  attendanceCourseId: z.string().trim().min(1).max(128),
+  courseCode: z.string().trim().max(40).optional(),
+  sessionType: z.enum(["lecture", "tutorial"]).optional(),
+  occ: z.string().trim().max(40).nullable().optional(),
+  sessionDate: z.string().trim().min(8).max(32),
+  status: z.enum(["present", "late", "excused", "absent"]),
+  note: z.string().trim().max(240).default(""),
+  source: z.enum(["spectrum", "manual"]).default("manual"),
+  moodleSessionId: z.number().int().min(0).max(99999999).nullable().optional()
+}).strict();
+var AttendanceRecordUpdateSchema = z.object({
+  status: z.enum(["present", "late", "excused", "absent"]).optional(),
+  sessionDate: z.string().trim().min(8).max(32).optional(),
+  note: z.string().trim().max(240).optional(),
+  occ: z.string().trim().max(40).nullable().optional()
 }).strict();
 
 // api/_lib/security.ts
@@ -551,6 +616,71 @@ function decryptEnvelopeObject(envelope, purpose = "lms-token") {
 // lib/moodle.ts
 import dns from "dns/promises";
 import net from "net";
+
+// src/lib/attendanceMath.ts
+function calculateAttendanceSummary(input) {
+  const present = Math.max(0, Math.round(Number(input.present) || 0));
+  const late = Math.max(0, Math.round(Number(input.late) || 0));
+  const excused = Math.max(0, Math.round(Number(input.excused) || 0));
+  const absent = Math.max(0, Math.round(Number(input.absent) || 0));
+  const totalRequiredClasses = Math.max(
+    1,
+    Math.min(120, Math.round(Number(input.totalRequiredClasses) || 14))
+  );
+  const minThresholdPercent = Math.max(
+    1,
+    Math.min(100, Math.round(Number(input.minThresholdPercent) || 80))
+  );
+  const attendedCount = present + late + excused;
+  const loggedTotal = attendedCount + absent;
+  const effectivePlannedTotal = Math.max(totalRequiredClasses, loggedTotal);
+  const currentPercentage = loggedTotal > 0 ? Math.round(attendedCount / loggedTotal * 100) : 100;
+  const minRequiredAttended = Math.ceil(
+    minThresholdPercent / 100 * effectivePlannedTotal
+  );
+  const maxAllowedAbsences = Math.max(0, effectivePlannedTotal - minRequiredAttended);
+  const missableClassesLeft = Math.max(0, maxAllowedAbsences - absent);
+  const projectedMinimumPercentage = Math.round(
+    (effectivePlannedTotal - absent) / effectivePlannedTotal * 100
+  );
+  const isBelowThreshold = loggedTotal > 0 ? currentPercentage < minThresholdPercent || absent > maxAllowedAbsences : false;
+  const isAtLimit = !isBelowThreshold && missableClassesLeft === 0;
+  let statusLevel = "safe";
+  if (isBelowThreshold) {
+    statusLevel = "danger";
+  } else if (missableClassesLeft <= 1) {
+    statusLevel = "warning";
+  }
+  return {
+    present,
+    late,
+    excused,
+    absent,
+    attendedCount,
+    loggedTotal,
+    totalRequiredClasses,
+    effectivePlannedTotal,
+    minThresholdPercent,
+    minRequiredAttended,
+    maxAllowedAbsences,
+    missableClassesLeft,
+    currentPercentage,
+    projectedMinimumPercentage,
+    isBelowThreshold,
+    isAtLimit,
+    statusLevel
+  };
+}
+function classifyMoodleStatusAcronym(acronym, label) {
+  const raw = `${acronym || ""} ${label || ""}`.trim().toLowerCase();
+  if (!raw) return "present";
+  if (/\b(absen|absent|alpha|tidak hadir)\b|^a$|^th$/.test(raw)) return "absent";
+  if (/\b(late|terlambat|lewat|tardy)\b|^l$|^t$/.test(raw)) return "late";
+  if (/\b(excused|izin|mc|medical|cuti|sakit)\b|^e$|^i$|^mc$/.test(raw)) return "excused";
+  return "present";
+}
+
+// lib/moodle.ts
 var MoodleApiError = class extends Error {
   constructor(message, options) {
     super(message);
@@ -1654,6 +1784,8 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
   const activities = [];
   const seenSessionIds = /* @__PURE__ */ new Set();
   const seenActivityIds = /* @__PURE__ */ new Set();
+  const hasAttendanceModuleMap = /* @__PURE__ */ new Map();
+  const apiRestrictedMap = /* @__PURE__ */ new Map();
   let wsSupported = false;
   const { userGroups, groupsByCourse } = await getMoodleCourseUserGroups(
     normalizedBase,
@@ -1787,6 +1919,7 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
         for (const sec of sections) {
           for (const mod of sec.modules) {
             if (mod.modname !== "attendance") continue;
+            hasAttendanceModuleMap.set(course.moodleCourseId, true);
             const instanceId = Number(mod.instance || mod.id);
             const modGroupName = extractOccLabel(mod.name) || extractOccLabel(sec.name);
             const resolvedActivityType = classifyAttendanceSessionType({
@@ -1896,12 +2029,22 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
                 }
               } catch (innerErr) {
                 if (innerErr instanceof MoodleTokenExpiredError) throw innerErr;
+                apiRestrictedMap.set(
+                  course.moodleCourseId,
+                  innerErr instanceof Error && innerErr.message ? innerErr.message : "SPeCTRUM mod_attendance API dibatasi pada kursus ini."
+                );
               }
             }
           }
         }
       } catch (err) {
         if (err instanceof MoodleTokenExpiredError) throw err;
+        if (!apiRestrictedMap.has(course.moodleCourseId)) {
+          apiRestrictedMap.set(
+            course.moodleCourseId,
+            err instanceof Error && err.message ? err.message : "Tidak dapat membaca konten kursus dari SPeCTRUM."
+          );
+        }
       }
     })
   );
@@ -1914,7 +2057,51 @@ async function getMoodleAttendanceOverview(baseUrl, token, moodleUserId, courses
     }
     return b.sessionDate.localeCompare(a.sessionDate);
   });
-  return { wsSupported, sessions, activities, userGroups };
+  const courseSummaries = courses.map((course) => {
+    const cid = course.moodleCourseId;
+    const courseSessions = sessions.filter((s) => s.courseId === cid);
+    const courseActivities = activities.filter((a) => a.courseId === cid);
+    const hasModule = hasAttendanceModuleMap.get(cid) === true || courseActivities.length > 0 || courseSessions.length > 0;
+    const restrictionReason = apiRestrictedMap.get(cid) || null;
+    const apiRestricted = Boolean(restrictionReason) || hasModule && courseSessions.length === 0 && !wsSupported;
+    let present = 0;
+    let late = 0;
+    let excused = 0;
+    let absent = 0;
+    for (const s of courseSessions) {
+      if (!s.statusAcronym && !s.statusLabel) continue;
+      const bucket = classifyMoodleStatusAcronym(s.statusAcronym, s.statusLabel);
+      if (bucket === "present") present += 1;
+      else if (bucket === "late") late += 1;
+      else if (bucket === "excused") excused += 1;
+      else absent += 1;
+    }
+    const summary = calculateAttendanceSummary({
+      present,
+      late,
+      excused,
+      absent,
+      totalRequiredClasses: 14,
+      minThresholdPercent: 80
+    });
+    const syncSource = !apiRestricted && hasModule && (courseSessions.length > 0 || wsSupported) ? "spectrum" : "manual";
+    return {
+      moodleCourseId: cid,
+      shortname: course.shortname,
+      fullname: course.fullname,
+      hasAttendanceModule: hasModule,
+      present,
+      late,
+      excused,
+      absent,
+      totalLogged: summary.loggedTotal,
+      percentage: summary.loggedTotal > 0 ? summary.currentPercentage : 100,
+      syncSource,
+      apiRestricted,
+      restrictionReason: restrictionReason || (!hasModule ? "Belum ada modul mod_attendance aktif pada kursus SPeCTRUM ini \u2014 mode manual aktif." : apiRestricted ? "SPeCTRUM mod_attendance API dibatasi \u2014 beralih ke mode manual." : null)
+    };
+  });
+  return { wsSupported, sessions, activities, userGroups, courseSummaries };
 }
 function formatAttendanceSubmitError(err) {
   if (err instanceof MoodleTokenExpiredError) return err;
@@ -2211,6 +2398,135 @@ async function createMoodleForumDiscussion(baseUrl, token, forumId, subject, mes
 // api/_handlers/lms.ts
 var LMS_COOKIE_NAME = "frogy_lms_session";
 var MAX_PROXY_FILE_BYTES = 20 * 1024 * 1024;
+var TRACKER_PERSIST_FILE = path2.join("/tmp", "animalstudy-attendance-v1.json");
+function loadTrackerState() {
+  try {
+    if (fs2.existsSync(TRACKER_PERSIST_FILE)) {
+      const raw = JSON.parse(fs2.readFileSync(TRACKER_PERSIST_FILE, "utf8"));
+      return {
+        courses: Array.isArray(raw?.courses) ? raw.courses : [],
+        records: Array.isArray(raw?.records) ? raw.records : []
+      };
+    }
+  } catch {
+  }
+  return { courses: [], records: [] };
+}
+function saveTrackerState(state) {
+  try {
+    fs2.writeFileSync(TRACKER_PERSIST_FILE, JSON.stringify(state), "utf8");
+  } catch {
+  }
+}
+function makeTrackerId(prefix) {
+  return `${prefix}_${Date.now().toString(36)}_${crypto3.randomBytes(4).toString("hex")}`;
+}
+function recalcCourse(state, courseId) {
+  const course = state.courses.find((c) => c.id === courseId);
+  if (!course) return null;
+  const recs = state.records.filter((r) => r.attendanceCourseId === courseId);
+  if (recs.length > 0) {
+    course.presentCount = recs.filter((r) => r.status === "present").length;
+    course.lateCount = recs.filter((r) => r.status === "late").length;
+    course.excusedCount = recs.filter((r) => r.status === "excused").length;
+    course.absentCount = recs.filter((r) => r.status === "absent").length;
+    course.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+  }
+  return course;
+}
+function upsertTrackerCourse(state, userId, input) {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const sessionType = input.sessionType === "tutorial" ? "tutorial" : "lecture";
+  const moodleCourseId = input.moodleCourseId ?? null;
+  let existing = input.id ? state.courses.find((c) => c.id === input.id && c.userId === userId) : moodleCourseId != null ? state.courses.find(
+    (c) => c.userId === userId && c.moodleCourseId === moodleCourseId && c.sessionType === sessionType
+  ) : state.courses.find(
+    (c) => c.userId === userId && c.courseCode.toLowerCase() === String(input.courseCode).trim().toLowerCase() && c.sessionType === sessionType
+  );
+  if (existing) {
+    existing.moodleCourseId = moodleCourseId ?? existing.moodleCourseId;
+    existing.courseCode = String(input.courseCode).trim().slice(0, 40);
+    existing.courseName = String(input.courseName).trim().slice(0, 180);
+    existing.sessionType = sessionType;
+    existing.occ = input.occ !== void 0 ? input.occ : existing.occ;
+    existing.totalRequiredClasses = input.totalRequiredClasses ?? existing.totalRequiredClasses;
+    existing.minThresholdPercent = input.minThresholdPercent ?? existing.minThresholdPercent;
+    existing.syncSource = input.syncSource ?? existing.syncSource;
+    existing.apiRestricted = input.apiRestricted ?? existing.apiRestricted;
+    existing.restrictionReason = input.restrictionReason !== void 0 ? input.restrictionReason : existing.restrictionReason;
+    if (input.presentCount !== void 0) existing.presentCount = input.presentCount;
+    if (input.lateCount !== void 0) existing.lateCount = input.lateCount;
+    if (input.excusedCount !== void 0) existing.excusedCount = input.excusedCount;
+    if (input.absentCount !== void 0) existing.absentCount = input.absentCount;
+    if (input.lastSyncedAt !== void 0) existing.lastSyncedAt = input.lastSyncedAt;
+    existing.updatedAt = now;
+    return existing;
+  }
+  const created = {
+    id: input.id && /^[a-zA-Z0-9_-]{3,80}$/.test(String(input.id)) ? String(input.id) : makeTrackerId("attc"),
+    userId,
+    moodleCourseId,
+    courseCode: String(input.courseCode).trim().slice(0, 40),
+    courseName: String(input.courseName).trim().slice(0, 180),
+    sessionType,
+    occ: input.occ ? String(input.occ).slice(0, 40) : null,
+    totalRequiredClasses: Number(input.totalRequiredClasses ?? 14),
+    minThresholdPercent: Number(input.minThresholdPercent ?? 80),
+    syncSource: input.syncSource === "spectrum" ? "spectrum" : "manual",
+    apiRestricted: Boolean(input.apiRestricted),
+    restrictionReason: input.restrictionReason ? String(input.restrictionReason).slice(0, 240) : null,
+    presentCount: Number(input.presentCount ?? 0),
+    lateCount: Number(input.lateCount ?? 0),
+    excusedCount: Number(input.excusedCount ?? 0),
+    absentCount: Number(input.absentCount ?? 0),
+    lastSyncedAt: input.lastSyncedAt ?? null,
+    createdAt: now,
+    updatedAt: now
+  };
+  state.courses.unshift(created);
+  return created;
+}
+function upsertTrackerRecord(state, userId, input) {
+  const course = state.courses.find(
+    (c) => c.id === input.attendanceCourseId && c.userId === userId
+  );
+  if (!course) {
+    throw new Error("Attendance course not found");
+  }
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  if (input.moodleSessionId != null) {
+    const synced = state.records.find(
+      (r) => r.userId === userId && r.attendanceCourseId === course.id && r.moodleSessionId === input.moodleSessionId
+    );
+    if (synced) {
+      synced.status = input.status;
+      synced.sessionDate = String(input.sessionDate).slice(0, 32);
+      synced.note = String(input.note ?? "").slice(0, 240);
+      synced.occ = input.occ !== void 0 ? input.occ : synced.occ;
+      synced.updatedAt = now;
+      recalcCourse(state, course.id);
+      return { record: synced, course };
+    }
+  }
+  const created = {
+    id: input.id && /^[a-zA-Z0-9_-]{3,80}$/.test(String(input.id)) ? String(input.id) : makeTrackerId("attr"),
+    userId,
+    attendanceCourseId: course.id,
+    courseCode: (input.courseCode || course.courseCode).slice(0, 40),
+    sessionType: input.sessionType === "tutorial" || course.sessionType === "tutorial" ? "tutorial" : "lecture",
+    occ: input.occ !== void 0 ? input.occ : course.occ,
+    sessionDate: String(input.sessionDate).slice(0, 32),
+    status: input.status,
+    note: String(input.note ?? "").slice(0, 240),
+    source: input.source === "spectrum" ? "spectrum" : "manual",
+    moodleSessionId: input.moodleSessionId ?? null,
+    createdAt: now,
+    updatedAt: now
+  };
+  state.records.unshift(created);
+  recalcCourse(state, course.id);
+  return { record: created, course };
+}
 function sendJson(res, status, payload) {
   if (typeof res?.setHeader === "function") {
     res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -2797,6 +3113,172 @@ async function handler(req, res) {
         courseIds: Array.isArray(body.courseIds) ? body.courseIds.map(Number).filter(Number.isFinite) : void 0
       });
       return sendJson(res, 200, result);
+    }
+    if (method === "POST" && subRoute === "attendance/sync") {
+      const session = readLmsSessionFromCookie(req, user.uid);
+      const coursesRaw = await getMoodleUserCourses(
+        session.baseUrl,
+        session.token,
+        session.moodleUserId
+      );
+      const overview = await getMoodleAttendanceOverview(
+        session.baseUrl,
+        session.token,
+        session.moodleUserId,
+        coursesRaw
+      );
+      const trackerState = loadTrackerState();
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      for (const summary of overview.courseSummaries) {
+        const courseSessions = overview.sessions.filter(
+          (s) => s.courseId === summary.moodleCourseId && (s.statusAcronym || s.statusLabel)
+        );
+        const lectureSessions = courseSessions.filter((s) => s.sessionType === "lecture");
+        const tutorialSessions = courseSessions.filter((s) => s.sessionType === "tutorial");
+        const upsertedLecture = upsertTrackerCourse(trackerState, user.uid, {
+          moodleCourseId: summary.moodleCourseId,
+          courseCode: summary.shortname,
+          courseName: summary.fullname || summary.shortname,
+          sessionType: "lecture",
+          syncSource: summary.syncSource,
+          apiRestricted: summary.apiRestricted,
+          restrictionReason: summary.restrictionReason,
+          presentCount: lectureSessions.length > 0 ? void 0 : summary.present,
+          lateCount: lectureSessions.length > 0 ? void 0 : summary.late,
+          excusedCount: lectureSessions.length > 0 ? void 0 : summary.excused,
+          absentCount: lectureSessions.length > 0 ? void 0 : summary.absent,
+          lastSyncedAt: nowIso
+        });
+        for (const s of lectureSessions) {
+          upsertTrackerRecord(trackerState, user.uid, {
+            attendanceCourseId: upsertedLecture.id,
+            courseCode: summary.shortname,
+            sessionType: "lecture",
+            occ: s.groupName ?? null,
+            sessionDate: s.sessionDate.slice(0, 10),
+            status: classifyMoodleStatusAcronym(s.statusAcronym, s.statusLabel),
+            note: s.description || s.activityName || "Synced from SPeCTRUM",
+            source: "spectrum",
+            moodleSessionId: s.sessionId
+          });
+        }
+        if (tutorialSessions.length > 0 || overview.activities.some(
+          (a) => a.courseId === summary.moodleCourseId && a.sessionType === "tutorial"
+        )) {
+          const firstTutOcc = tutorialSessions.find((s) => s.groupName)?.groupName || overview.activities.find(
+            (a) => a.courseId === summary.moodleCourseId && a.sessionType === "tutorial"
+          )?.groupName || null;
+          const upsertedTutorial = upsertTrackerCourse(trackerState, user.uid, {
+            moodleCourseId: summary.moodleCourseId,
+            courseCode: summary.shortname,
+            courseName: summary.fullname || summary.shortname,
+            sessionType: "tutorial",
+            occ: firstTutOcc,
+            syncSource: summary.syncSource,
+            apiRestricted: summary.apiRestricted,
+            restrictionReason: summary.restrictionReason,
+            lastSyncedAt: nowIso
+          });
+          for (const s of tutorialSessions) {
+            upsertTrackerRecord(trackerState, user.uid, {
+              attendanceCourseId: upsertedTutorial.id,
+              courseCode: summary.shortname,
+              sessionType: "tutorial",
+              occ: s.groupName ?? firstTutOcc ?? null,
+              sessionDate: s.sessionDate.slice(0, 10),
+              status: classifyMoodleStatusAcronym(s.statusAcronym, s.statusLabel),
+              note: s.description || s.activityName || "Synced from SPeCTRUM",
+              source: "spectrum",
+              moodleSessionId: s.sessionId
+            });
+          }
+        }
+      }
+      saveTrackerState(trackerState);
+      return sendJson(res, 200, {
+        ...overview,
+        tracker: {
+          courses: trackerState.courses.filter((c) => c.userId === user.uid),
+          records: trackerState.records.filter((r) => r.userId === user.uid)
+        },
+        syncedAt: nowIso
+      });
+    }
+    if (method === "GET" && subRoute === "attendance/tracker") {
+      const trackerState = loadTrackerState();
+      return sendJson(res, 200, {
+        courses: trackerState.courses.filter((c) => c.userId === user.uid),
+        records: trackerState.records.filter((r) => r.userId === user.uid)
+      });
+    }
+    if (method === "POST" && subRoute === "attendance/courses") {
+      const parsed = parseWithSchema(AttendanceCourseUpsertSchema, await readJsonBody(req));
+      const trackerState = loadTrackerState();
+      const course = upsertTrackerCourse(trackerState, user.uid, parsed);
+      saveTrackerState(trackerState);
+      return sendJson(res, 201, { course });
+    }
+    const attCourseMatch = /^attendance\/courses\/([^/]+)$/.exec(subRoute);
+    if (attCourseMatch) {
+      const courseId = attCourseMatch[1];
+      const trackerState = loadTrackerState();
+      if (method === "PATCH") {
+        const parsed = parseWithSchema(AttendanceCourseUpsertSchema, await readJsonBody(req));
+        const course = upsertTrackerCourse(trackerState, user.uid, { ...parsed, id: courseId });
+        saveTrackerState(trackerState);
+        return sendJson(res, 200, { course });
+      }
+      if (method === "DELETE") {
+        const idx = trackerState.courses.findIndex((c) => c.id === courseId && c.userId === user.uid);
+        if (idx === -1) return sendJson(res, 404, { error: "Kursus absensi tidak ditemukan." });
+        trackerState.courses.splice(idx, 1);
+        trackerState.records = trackerState.records.filter((r) => r.attendanceCourseId !== courseId);
+        saveTrackerState(trackerState);
+        return sendJson(res, 200, { deleted: true });
+      }
+    }
+    if (method === "POST" && subRoute === "attendance/records") {
+      const parsed = parseWithSchema(AttendanceRecordCreateSchema, await readJsonBody(req));
+      const trackerState = loadTrackerState();
+      const result = upsertTrackerRecord(trackerState, user.uid, parsed);
+      saveTrackerState(trackerState);
+      return sendJson(res, 201, result);
+    }
+    const recordMatch = /^attendance\/records\/([^/]+)$/.exec(subRoute);
+    if (recordMatch) {
+      const recordId = recordMatch[1];
+      const trackerState = loadTrackerState();
+      const rec = trackerState.records.find((r) => r.id === recordId && r.userId === user.uid);
+      if (!rec) return sendJson(res, 404, { error: "Log sesi kehadiran tidak ditemukan." });
+      if (method === "PATCH") {
+        const parsed = parseWithSchema(AttendanceRecordUpdateSchema, await readJsonBody(req));
+        if (parsed.status) rec.status = parsed.status;
+        if (parsed.sessionDate) rec.sessionDate = parsed.sessionDate;
+        if (parsed.note !== void 0) rec.note = parsed.note;
+        if (parsed.occ !== void 0) rec.occ = parsed.occ;
+        rec.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+        const course = recalcCourse(trackerState, rec.attendanceCourseId);
+        saveTrackerState(trackerState);
+        return sendJson(res, 200, { record: rec, course });
+      }
+      if (method === "DELETE") {
+        trackerState.records = trackerState.records.filter((r) => r.id !== recordId);
+        const remaining = trackerState.records.filter(
+          (r) => r.attendanceCourseId === rec.attendanceCourseId
+        );
+        const course = trackerState.courses.find((c) => c.id === rec.attendanceCourseId) || null;
+        if (course && remaining.length === 0) {
+          course.presentCount = 0;
+          course.lateCount = 0;
+          course.excusedCount = 0;
+          course.absentCount = 0;
+          course.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+        } else if (course) {
+          recalcCourse(trackerState, course.id);
+        }
+        saveTrackerState(trackerState);
+        return sendJson(res, 200, { deleted: true, course });
+      }
     }
     if (method === "GET" && subRoute === "academic-overview") {
       const session = readLmsSessionFromCookie(req, user.uid);

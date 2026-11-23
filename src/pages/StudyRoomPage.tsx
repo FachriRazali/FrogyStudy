@@ -22,6 +22,7 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { mapStudyRoomMessageDoc, mapStudyRoomParticipantDoc } from '../lib/firestoreStore';
 import { APP_COPY } from '../lib/i18n';
 import { FrogyMascot } from '../components/FrogyMascot';
+import { FeatureHelpButton, FeatureOnboarding } from '../components/FeatureOnboarding';
 import { StudyRoom, StudyRoomMessage, StudyRoomParticipant } from '../types';
 import { Badge, Button, Card, PageHeader } from '../components/ui';
 
@@ -336,20 +337,24 @@ export function StudyRoomPage() {
 
   return (
     <div className="space-y-6">
+      <FeatureOnboarding featureKey="focus" />
       <PageHeader
         title={t.title}
         subtitle={t.subtitle}
         action={
-          !isFirebaseMode ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setAuthModalOpen(true)}
-              leftIcon={<Cloud className="w-4 h-4 text-[var(--green)]" />}
-            >
-              {t.signInHint}
-            </Button>
-          ) : undefined
+          <div className="flex items-center gap-2 shrink-0">
+            <FeatureHelpButton featureKey="focus" />
+            {!isFirebaseMode && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setAuthModalOpen(true)}
+                leftIcon={<Cloud className="w-4 h-4 text-[var(--green)]" />}
+              >
+                {t.signInHint}
+              </Button>
+            )}
+          </div>
         }
       />
 

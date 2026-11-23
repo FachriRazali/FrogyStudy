@@ -24,6 +24,9 @@ import { MAX_UPLOAD_BYTES, validateUploadedFile } from './api/_lib/uploadSecurit
 import {
   ArenaGenerateSchema,
   ArenaRewardSchema,
+  AttendanceCourseUpsertSchema,
+  AttendanceRecordCreateSchema,
+  AttendanceRecordUpdateSchema,
   FileMoveFolderSchema,
   FileNotesUpdateSchema,
   FileStatusUpdateSchema,
@@ -34,6 +37,7 @@ import {
   FrogyTipSchema,
   LobbyPresenceSchema,
   NoteCreateSchema,
+  OnboardingFeatureUpdateSchema,
   parseWithSchema,
   QuestTriggerSchema,
   ShopBuySchema,
@@ -56,6 +60,7 @@ import {
   saveAndSyncLmsConnection,
   submitLmsAssignmentForUser,
   submitLmsAttendanceForUser,
+  syncLmsAttendanceToTracker,
   syncLmsForUser,
   toggleLmsAssignmentCompletion,
   toggleLmsCourseVisibility,
@@ -75,17 +80,25 @@ import {
 import {
   advanceDailyQuest,
   calculateLevel,
+  createAttendanceRecord,
   createId,
   db,
+  deleteAttendanceCourse,
+  deleteAttendanceRecord,
   ensureFirebaseUserInDb,
   ensureTodayQuests,
   getTodayDateStr,
+  getUserOnboardingCompleted,
   getUserProfile,
   initDatabase,
+  listAttendanceTracker,
   PRIVATE_UPLOADS_DIR,
   recordTransaction,
   touchUserStreak,
+  updateAttendanceRecord,
+  updateUserOnboarding,
   UPLOADS_DIR,
+  upsertAttendanceCourse,
 } from './server/db';
 import {
   FrogyChatTurn,
@@ -298,11 +311,29 @@ export function createApp() {
     });
   });
 
-  // --- AUTH PROFILE ---
+  // --- AUTH PROFILE & ONBOARDING ---
   app.get('/api/auth/me', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
     const user = getUserProfile(req.userId!);
     if (!user) return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
     res.json({ user });
+  });
+
+  app.get('/api/user/onboarding', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
+    res.json({ onboardingCompleted: getUserOnboardingCompleted(req.userId!) });
+  });
+
+  app.patch('/api/user/onboarding', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = parseWithSchema(OnboardingFeatureUpdateSchema, req.body);
+      const onboardingCompleted = updateUserOnboarding(
+        req.userId!,
+        parsed.featureKey,
+        parsed.completed
+      );
+      res.json({ onboardingCompleted });
+    } catch (err) {
+      next(err);
+    }
   });
 
   // --- DATA SOVEREIGNTY (EXPORT & ACCOUNT DELETE) ---
@@ -2388,6 +2419,90 @@ export function createApp() {
         error: err?.message || 'Gagal menjalankan auto-input presensi.',
       });
     }
+  });
+
+  // --- ATTENDANCE TRACKER (DIRECT SPECTRUM SYNC + MANUAL CRUD) ---
+  app.post('/api/lms/attendance/sync', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {
+    try {
+      const result = await syncLmsAttendanceToTracker(req.userId!);
+      broadcastUpdate('lms_attendance_synced');
+      res.json(result);
+    } catch (err: any) {
+      if (err instanceof MoodleTokenExpiredError) {
+        return res.status(401).json({ error: err.message, expired: true });
+      }
+      const status = err instanceof MoodleApiError ? err.statusCode : 400;
+      res.status(status).json({
+        error: err?.message || 'Gagal menyinkronkan presensi dari SPeCTRUM.',
+      });
+    }
+  });
+
+  app.get('/api/lms/attendance/tracker', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
+    const tracker = listAttendanceTracker(req.userId!);
+    res.json(tracker);
+  });
+
+  app.post('/api/lms/attendance/courses', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = parseWithSchema(AttendanceCourseUpsertSchema, req.body);
+      const course = upsertAttendanceCourse(req.userId!, parsed);
+      res.status(201).json({ course });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/lms/attendance/courses/:id', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = parseWithSchema(AttendanceCourseUpsertSchema, req.body);
+      const course = upsertAttendanceCourse(req.userId!, {
+        ...parsed,
+        id: req.params.id,
+      });
+      res.json({ course });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/lms/attendance/courses/:id', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
+    const deleted = deleteAttendanceCourse(req.userId!, req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Kursus absensi tidak ditemukan.' });
+    }
+    res.json({ deleted: true });
+  });
+
+  app.post('/api/lms/attendance/records', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = parseWithSchema(AttendanceRecordCreateSchema, req.body);
+      const result = createAttendanceRecord(req.userId!, parsed);
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/lms/attendance/records/:id', requireAuthMiddleware, (req: AuthedRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = parseWithSchema(AttendanceRecordUpdateSchema, req.body);
+      const result = updateAttendanceRecord(req.userId!, req.params.id, parsed);
+      if (!result) {
+        return res.status(404).json({ error: 'Log sesi kehadiran tidak ditemukan.' });
+      }
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/lms/attendance/records/:id', requireAuthMiddleware, (req: AuthedRequest, res: Response) => {
+    const result = deleteAttendanceRecord(req.userId!, req.params.id);
+    if (!result.deleted) {
+      return res.status(404).json({ error: 'Log sesi kehadiran tidak ditemukan.' });
+    }
+    res.json(result);
   });
 
   app.get('/api/lms/academic-overview', requireAuthMiddleware, async (req: AuthedRequest, res: Response) => {

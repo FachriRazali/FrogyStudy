@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
@@ -8,7 +8,7 @@ import {
   Compass,
   ShieldCheck,
   Sparkles,
-  Swords,
+  Crosshair,
   UploadCloud,
   X,
 } from 'lucide-react';
@@ -51,13 +51,9 @@ interface OnboardingTourProps {
 export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTourProps) {
   const { user, language, setUploadModalOpen } = useApp();
   const navigate = useNavigate();
-  const location = useLocation();
   const copy = APP_COPY[language].onboarding;
 
-  const [open, setOpen] = useState<boolean>(() => {
-    if (forceOpen) return true;
-    return location.pathname === '/dashboard' && !hasCompletedOnboardingTour();
-  });
+  const [open, setOpen] = useState<boolean>(forceOpen);
   const [stepIdx, setStepIdx] = useState(0);
 
   useEffect(() => {
@@ -66,14 +62,6 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
       setOpen(true);
     }
   }, [forceOpen]);
-
-  // Auto-open on /dashboard if tour hasn't been completed yet
-  useEffect(() => {
-    if (location.pathname === '/dashboard' && !hasCompletedOnboardingTour()) {
-      setStepIdx(0);
-      setOpen(true);
-    }
-  }, [location.pathname]);
 
   // Listen to explicit Replay Quick Guide trigger from Settings or anywhere in the app
   useEffect(() => {
@@ -114,7 +102,7 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
 
   const total = copy.steps.length;
   const current = copy.steps[stepIdx] || copy.steps[0];
-  const stepIcons = [UploadCloud, Compass, Swords, ShieldCheck];
+  const stepIcons = [UploadCloud, Compass, Crosshair, ShieldCheck];
   const StepIcon = stepIcons[stepIdx] || Sparkles;
 
   const handleActionClick = () => {

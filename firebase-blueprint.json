@@ -75,6 +75,17 @@
           "type": "string",
           "maxLength": 64
         },
+        "onboardingCompleted": {
+          "type": "object",
+          "properties": {
+            "dashboard": { "type": "boolean" },
+            "spectrum": { "type": "boolean" },
+            "attendance": { "type": "boolean" },
+            "hunter": { "type": "boolean" },
+            "focus": { "type": "boolean" },
+            "wrapped": { "type": "boolean" }
+          }
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -660,6 +671,61 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "roomId", "userId", "userName", "text", "kind", "createdAt"]
+    },
+    "AttendanceCourse": {
+      "title": "AttendanceCourse",
+      "description": "Course attendance tracker entry (SPeCTRUM auto-sync or manual UM 80% rule tracking).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "moodleCourseId": { "type": "integer" },
+        "courseCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "courseName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "sessionType": { "type": "string", "enum": ["lecture", "tutorial"] },
+        "occ": { "type": "string", "maxLength": 40 },
+        "totalRequiredClasses": { "type": "integer" },
+        "minThresholdPercent": { "type": "integer" },
+        "syncSource": { "type": "string", "enum": ["spectrum", "manual"] },
+        "apiRestricted": { "type": "boolean" },
+        "restrictionReason": { "type": "string", "maxLength": 240 },
+        "presentCount": { "type": "integer" },
+        "lateCount": { "type": "integer" },
+        "excusedCount": { "type": "integer" },
+        "absentCount": { "type": "integer" },
+        "lastSyncedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "courseCode", "courseName", "sessionType",
+        "totalRequiredClasses", "minThresholdPercent", "syncSource", "apiRestricted",
+        "presentCount", "lateCount", "excusedCount", "absentCount", "createdAt", "updatedAt"
+      ]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Individual logged attendance session (Present, Late, MC/Excused, Absent).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attendanceCourseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "sessionType": { "type": "string", "enum": ["lecture", "tutorial"] },
+        "occ": { "type": "string", "maxLength": 40 },
+        "sessionDate": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["present", "late", "excused", "absent"] },
+        "note": { "type": "string", "maxLength": 240 },
+        "source": { "type": "string", "enum": ["spectrum", "manual"] },
+        "moodleSessionId": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "attendanceCourseId", "courseCode", "sessionType",
+        "sessionDate", "status", "note", "source", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -702,6 +768,14 @@
     "/users/{userId}/reminders/{reminderId}": {
       "schema": { "$ref": "#/entities/CalendarReminder" },
       "description": "Custom deadline reminders alongside synced campus LMS tasks."
+    },
+    "/users/{userId}/attendanceCourses/{courseId}": {
+      "schema": { "$ref": "#/entities/AttendanceCourse" },
+      "description": "Course attendance tracker summaries (SPeCTRUM synced or manual UM 80% rule)."
+    },
+    "/users/{userId}/attendanceRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Individual attendance session logs per course."
     },
     "/leaderboard/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },

@@ -22,6 +22,7 @@ import { useApp } from '../context/AppContext';
 import { useReducedMotionPref } from '../context/MotionPreferencesContext';
 import { StudyFile } from '../types';
 import { FrogyMascot } from '../components/FrogyMascot';
+import { FeatureHelpButton, FeatureOnboarding } from '../components/FeatureOnboarding';
 import {
   Badge,
   Button,
@@ -222,19 +223,23 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      <FeatureOnboarding featureKey="dashboard" />
       {/* Top Greeting Header */}
       <PageHeader
         title={getGreeting(user.name, language)}
         subtitle={subtitleText}
         action={
-          <Button
-            variant="primary"
-            size="md"
-            onClick={() => setUploadModalOpen(true)}
-            leftIcon={<UploadCloud className="w-4 h-4" />}
-          >
-            {language === 'en' ? 'Upload Material' : 'Unggah Materi'}
-          </Button>
+          <div className="flex items-center gap-2 shrink-0">
+            <FeatureHelpButton featureKey="dashboard" />
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => setUploadModalOpen(true)}
+              leftIcon={<UploadCloud className="w-4 h-4" />}
+            >
+              {language === 'en' ? 'Upload Material' : 'Unggah Materi'}
+            </Button>
+          </div>
         }
       />
 

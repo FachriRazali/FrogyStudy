@@ -2,6 +2,57 @@ export type FileStatus = 'UNREAD' | 'IN_PROGRESS' | 'COMPLETED';
 export type ShopCategory = 'Hat' | 'Glasses' | 'Background' | 'Mascot' | 'Utility';
 export type FrogyMood = 'happy' | 'studying' | 'celebrating' | 'reminder';
 
+export type OnboardingFeatureKey =
+  | 'dashboard'
+  | 'spectrum'
+  | 'attendance'
+  | 'hunter'
+  | 'focus'
+  | 'wrapped';
+
+export type OnboardingCompletedMap = Partial<Record<OnboardingFeatureKey, boolean>>;
+
+export type AttendanceStatusKey = 'present' | 'late' | 'excused' | 'absent';
+export type AttendanceSessionType = 'lecture' | 'tutorial';
+
+export interface AttendanceCourseItem {
+  id: string;
+  userId: string;
+  moodleCourseId: number | null;
+  courseCode: string;
+  courseName: string;
+  sessionType: AttendanceSessionType;
+  occ: string | null;
+  totalRequiredClasses: number;
+  minThresholdPercent: number;
+  syncSource: 'spectrum' | 'manual';
+  apiRestricted: boolean;
+  restrictionReason?: string | null;
+  presentCount: number;
+  lateCount: number;
+  excusedCount: number;
+  absentCount: number;
+  lastSyncedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AttendanceRecordItem {
+  id: string;
+  userId: string;
+  attendanceCourseId: string;
+  courseCode: string;
+  sessionType: AttendanceSessionType;
+  occ: string | null;
+  sessionDate: string;
+  status: AttendanceStatusKey;
+  note: string;
+  source: 'spectrum' | 'manual';
+  moodleSessionId?: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -23,6 +74,7 @@ export interface UserProfile {
   equippedGlasses: string | null;
   equippedBackground: string | null;
   equippedMascot: string | null;
+  onboardingCompleted?: OnboardingCompletedMap;
   level: number;
   xpInCurrentLevel: number;
   xpForNextLevel: number;

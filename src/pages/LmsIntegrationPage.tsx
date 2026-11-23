@@ -51,10 +51,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { FeatureHelpButton, FeatureOnboarding } from '../components/FeatureOnboarding';
+import { ManualAttendanceTracker } from '../components/ManualAttendanceTracker';
 import { apiFetchBlob, getFreshIdToken } from '../lib/api';
 import { APP_COPY } from '../lib/i18n';
 import { clearLmsCalendarSnapshot, saveLmsCalendarSnapshot } from '../lib/lmsSyncHelper';
 import { readEncryptedStorage, writeEncryptedStorage } from '../lib/clientCrypto';
+import { AttendanceCourseItem, AttendanceRecordItem } from '../types';
 
 interface DiscoveryResponse {
   baseUrl: string;
@@ -1047,6 +1050,10 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     language,
     showToast,
     setAuthModalOpen,
+    attendanceCourses,
+    upsertAttendanceTrackerCourse,
+    logAttendanceTrackerRecord,
+    applySyncedTrackerSnapshot,
   } = useApp();
   const navigate = useNavigate();
   const t = APP_COPY[language].lms;
@@ -1191,6 +1198,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     userGroups?: CourseGroupItem[];
   } | null>(null);
   const [loadingAttendance, setLoadingAttendance] = useState(false);
+  const [syncingTrackerAttendance, setSyncingTrackerAttendance] = useState(false);
+  const [standaloneAttendanceMode, setStandaloneAttendanceMode] = useState(false);
   const [attendanceError, setAttendanceError] = useState<string | null>(null);
   const [selectedSessionStatus, setSelectedSessionStatus] = useState<Record<number, number>>({});
   const [sessionPassword, setSessionPassword] = useState<Record<number, string>>({});
@@ -2017,6 +2026,152 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     webSessionOverrides,
   ]);
 
+  const handleSyncAttendanceNow = useCallback(async () => {
+    setSyncingTrackerAttendance(true);
+    setAttendanceError(null);
+    try {
+      const res = await lmsFetch<{
+        wsSupported: boolean;
+        sessions: AttendanceSessionItem[];
+        activities: AttendanceActivityItem[];
+        userGroups?: CourseGroupItem[];
+        tracker?: {
+          courses: AttendanceCourseItem[];
+          records: AttendanceRecordItem[];
+        };
+      }>('/api/lms/attendance/sync', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setAttendanceData(res);
+
+      if (Array.isArray(res.userGroups) && res.userGroups.length > 0 && state?.courses?.length) {
+        setCourseOccMap((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const course of state.courses) {
+            if (next[course.id]?.trim()) continue;
+            const groups = res.userGroups!.filter((g) => g.courseId === course.moodleCourseId);
+            if (groups.length === 0) continue;
+            const preferred =
+              groups.find((g) => /\b(occ|tut|tutorial|group|kumpulan)\b/i.test(g.name)) ||
+              groups[0];
+            if (preferred?.name) {
+              next[course.id] = preferred.name;
+              changed = true;
+            }
+          }
+          if (changed && autoPrefsHydrated) {
+            void writeStoredWebAttendanceData(activeUid, {
+              sessionOverrides: webSessionOverrides,
+              entries: attendanceEntries,
+              courseOccMap: next,
+              filterSessionsByOcc,
+              sessionTypeOverrides,
+              personalLectureAttendance,
+              personalTutorialAttendance,
+            });
+          }
+          return changed ? next : prev;
+        });
+      }
+
+      if (res.tracker && Array.isArray(res.tracker.courses) && Array.isArray(res.tracker.records)) {
+        await applySyncedTrackerSnapshot(res.tracker.courses, res.tracker.records);
+      }
+
+      const courseCount = res.tracker?.courses?.length ?? state?.courses?.length ?? 0;
+      const sessionCount = res.sessions?.length ?? 0;
+      showToast(
+        language === 'en' ? 'Attendance synced with SPeCTRUM!' : 'Kehadiran disinkronkan dengan SPeCTRUM!',
+        language === 'en'
+          ? `${courseCount} courses · ${sessionCount} sessions updated`
+          : `${courseCount} matkul · ${sessionCount} sesi diperbarui`,
+        'sage'
+      );
+    } catch (err: any) {
+      if (err?.expired && state?.connection) {
+        const expiredState: LmsState = {
+          ...state,
+          connection: { ...state.connection, status: 'expired' },
+        };
+        setState(expiredState);
+        void writeCachedLmsState(activeUid, expiredState);
+      }
+      const msg = err?.message || t.requestFailedError(400);
+      setAttendanceError(msg);
+      showToast(
+        language === 'en' ? 'Attendance sync failed' : 'Sinkronisasi kehadiran gagal',
+        msg,
+        'error'
+      );
+    } finally {
+      setSyncingTrackerAttendance(false);
+    }
+  }, [
+    activeUid,
+    applySyncedTrackerSnapshot,
+    attendanceEntries,
+    autoPrefsHydrated,
+    filterSessionsByOcc,
+    language,
+    lmsFetch,
+    personalLectureAttendance,
+    personalTutorialAttendance,
+    sessionTypeOverrides,
+    showToast,
+    state,
+    t,
+    webSessionOverrides,
+  ]);
+
+  const mirrorWebFillToTracker = useCallback(
+    async (input: {
+      moodleCourseId?: number | null;
+      courseCode: string;
+      courseName: string;
+      sessionType: AttendanceSessionType;
+      occ?: string | null;
+      status: AttendanceStatusKey;
+      sessionDate: string;
+      note?: string;
+      source?: 'spectrum' | 'manual';
+      moodleSessionId?: number | null;
+    }) => {
+      try {
+        const matched = attendanceCourses.find((c) => {
+          if (c.sessionType !== input.sessionType) return false;
+          if (input.moodleCourseId != null && c.moodleCourseId === input.moodleCourseId) return true;
+          return c.courseCode.trim().toLowerCase() === input.courseCode.trim().toLowerCase();
+        });
+        const targetCourse =
+          matched ||
+          (await upsertAttendanceTrackerCourse({
+            moodleCourseId: input.moodleCourseId ?? null,
+            courseCode: input.courseCode,
+            courseName: input.courseName || input.courseCode,
+            sessionType: input.sessionType,
+            occ: input.occ ?? null,
+            totalRequiredClasses: 14,
+            minThresholdPercent: 80,
+            syncSource: 'manual',
+          }));
+        await logAttendanceTrackerRecord({
+          attendanceCourseId: targetCourse.id,
+          sessionDate: input.sessionDate.slice(0, 32),
+          status: input.status,
+          note: input.note || '',
+          occ: input.occ ?? targetCourse.occ ?? null,
+          source: input.source || 'manual',
+          moodleSessionId: input.moodleSessionId ?? null,
+        });
+      } catch {
+        // Non-blocking background sync into unified course tracker
+      }
+    },
+    [attendanceCourses, logAttendanceTrackerRecord, upsertAttendanceTrackerCourse]
+  );
+
   const fetchAcademicOverview = useCallback(async () => {
     setLoadingAcademic(true);
     setAcademicError(null);
@@ -2621,6 +2776,24 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       delete next[session.sessionId];
       return next;
     });
+    const resolvedSpace = spaceType || getEffectiveSessionType(session);
+    const matchedCourse = state?.courses.find(
+      (c) =>
+        c.moodleCourseId === session.courseId ||
+        c.shortname.toLowerCase() === session.courseShortname.toLowerCase()
+    );
+    void mirrorWebFillToTracker({
+      moodleCourseId: session.courseId,
+      courseCode: session.courseShortname,
+      courseName: matchedCourse?.fullname || session.courseShortname,
+      sessionType: resolvedSpace,
+      occ: session.groupName || (matchedCourse ? courseOccMap[matchedCourse.id] : undefined) || null,
+      status: statusKey,
+      sessionDate: session.sessionDate || new Date().toISOString(),
+      note: sessionNotes[session.sessionId] || session.description || session.activityName,
+      source: 'manual',
+      moodleSessionId: session.sessionId,
+    });
     setEditingSessionId(null);
     showToast(
       language === 'en' ? 'Attendance saved in web!' : 'Presensi disimpan di web!',
@@ -2681,6 +2854,23 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
         statusAcronym: chosenStatus?.acronym || 'H',
         note: sessionNotes[session.sessionId],
         source: 'moodle',
+      });
+      const matchedCourse = state?.courses.find(
+        (c) =>
+          c.moodleCourseId === session.courseId ||
+          c.shortname.toLowerCase() === session.courseShortname.toLowerCase()
+      );
+      void mirrorWebFillToTracker({
+        moodleCourseId: session.courseId,
+        courseCode: session.courseShortname,
+        courseName: matchedCourse?.fullname || session.courseShortname,
+        sessionType: getEffectiveSessionType(session),
+        occ: session.groupName || (matchedCourse ? courseOccMap[matchedCourse.id] : undefined) || null,
+        status: statusKey,
+        sessionDate: session.sessionDate || new Date().toISOString(),
+        note: sessionNotes[session.sessionId] || session.description || session.activityName,
+        source: 'spectrum',
+        moodleSessionId: session.sessionId,
       });
       setEditingSessionId(null);
       showToast(t.attendanceSuccessToast, session.courseShortname, 'sage');
@@ -2940,6 +3130,17 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       webSessionOverrides,
       nextEntries
     );
+    void mirrorWebFillToTracker({
+      moodleCourseId: act.courseId,
+      courseCode: act.courseShortname,
+      courseName: matchedCourse?.fullname || act.courseShortname,
+      sessionType: resolvedType,
+      occ: resolvedOcc || null,
+      status: activityDraftStatus,
+      sessionDate: effectiveDate,
+      note: entry.note,
+      source: 'manual',
+    });
     setEditingActivityId(null);
     setActivityDraftNote('');
     showToast(
@@ -2995,6 +3196,17 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       webSessionOverrides,
       nextEntries
     );
+    void mirrorWebFillToTracker({
+      moodleCourseId: course.moodleCourseId,
+      courseCode: course.shortname,
+      courseName: course.fullname || course.shortname,
+      sessionType: spaceType,
+      occ: resolvedOcc || null,
+      status: activityDraftStatus,
+      sessionDate: effectiveDate,
+      note: entry.note,
+      source: 'manual',
+    });
     setEditingActivityId(null);
     setActivityDraftNote('');
     showToast(
@@ -5967,9 +6179,14 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
   }
 
   const showOnboardingWizard = !state?.connected || reconnectingMode;
+  const activeGuideKey =
+    activeTab === 'attendance' || (showOnboardingWizard && standaloneAttendanceMode)
+      ? 'attendance'
+      : 'spectrum';
 
   return (
     <div className="space-y-5 sm:space-y-6">
+      <FeatureOnboarding featureKey={activeGuideKey} />
       {/* Page Hero Banner */}
       {!embedded ? (
         <section className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6 shadow-[0_1px_4px_rgba(31,42,36,0.04)]">
@@ -5994,35 +6211,73 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               </div>
             </div>
 
-            {reconnectingMode && state?.connected && (
-              <button
-                type="button"
-                onClick={() => setReconnectingMode(false)}
-                className="self-start sm:self-center min-h-[44px] px-4 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[14px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
-              >
-                {t.backToDashboard}
-              </button>
-            )}
+            <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
+              <FeatureHelpButton featureKey={activeGuideKey} />
+              {reconnectingMode && state?.connected && (
+                <button
+                  type="button"
+                  onClick={() => setReconnectingMode(false)}
+                  className="min-h-[38px] px-4 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
+                >
+                  {t.backToDashboard}
+                </button>
+              )}
+            </div>
           </div>
         </section>
       ) : (
-        reconnectingMode &&
-        state?.connected && (
-          <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-2">
+          <FeatureHelpButton featureKey={activeGuideKey} />
+          {reconnectingMode && state?.connected && (
             <button
               type="button"
               onClick={() => setReconnectingMode(false)}
-              className="min-h-[44px] px-4 py-2 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] text-[14px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
+              className="min-h-[38px] px-4 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
             >
               {t.backToDashboard}
             </button>
-          </div>
-        )
+          )}
+        </div>
       )}
 
-      {/* STATE 1: ONBOARDING / RECONNECT WIZARD */}
+      {/* STATE 1: ONBOARDING / RECONNECT WIZARD (OR STANDALONE MANUAL ATTENDANCE) */}
       {showOnboardingWizard ? (
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div className="space-y-5">
+          <div className="rounded-[18px] border border-[var(--line)] bg-[var(--surface)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-[13px] text-[var(--muted)]">
+              <UserCheck className="w-4 h-4 text-[var(--green)] shrink-0" />
+              <span>
+                {language === 'en'
+                  ? 'Need to log attendance right now without SPeCTRUM? Use Manual Attendance Tracker anytime.'
+                  : 'Butuh mencatat kehadiran sekarang tanpa menghubungkan SPeCTRUM? Buka Mode Manual kapan saja.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStandaloneAttendanceMode((v) => !v)}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-[12px] border border-[var(--line)] bg-[var(--soft)] hover:border-[var(--green)] text-[13px] font-semibold text-[var(--ink)] transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
+            >
+              <ClipboardCheck className="w-4 h-4 text-[var(--green)]" />
+              <span>
+                {standaloneAttendanceMode
+                  ? language === 'en'
+                    ? 'Back to SPeCTRUM Setup'
+                    : 'Kembali ke Setup SPeCTRUM'
+                  : language === 'en'
+                    ? 'Open Attendance Tracker (Manual)'
+                    : 'Buka Pelacak Kehadiran (Manual)'}
+              </span>
+            </button>
+          </div>
+
+          {standaloneAttendanceMode ? (
+            <ManualAttendanceTracker
+              connectedToSpectrum={Boolean(state?.connected)}
+              spectrumExpired={state?.connection?.status === 'expired'}
+              onReconnectSpectrum={() => setStandaloneAttendanceMode(false)}
+            />
+          ) : (
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left Column: Step 1 & Step 2 Wizard */}
           <div className="lg:col-span-8 rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6 space-y-6 shadow-[0_1px_4px_rgba(31,42,36,0.04)]">
             {/* Step 1: Select University or Custom URL */}
@@ -6412,6 +6667,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
             </div>
           </aside>
         </section>
+          )}
+        </div>
       ) : (
         /* STATE 2: CONNECTED UNIFIED LMS DASHBOARD */
         <div className="space-y-5">
@@ -7063,12 +7320,24 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   </div>
                   <button
                     type="button"
-                    onClick={fetchAttendance}
-                    disabled={loadingAttendance}
+                    onClick={() => void handleSyncAttendanceNow()}
+                    disabled={loadingAttendance || syncingTrackerAttendance}
                     className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-60 text-white text-[13px] font-semibold whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer transition-colors"
                   >
-                    <RefreshCw className={`w-4 h-4 ${loadingAttendance ? 'animate-spin' : ''}`} />
-                    <span>{t.attendanceLoadBtn}</span>
+                    <RefreshCw
+                      className={`w-4 h-4 ${
+                        loadingAttendance || syncingTrackerAttendance ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>
+                      {loadingAttendance || syncingTrackerAttendance
+                        ? language === 'en'
+                          ? 'Syncing...'
+                          : 'Menyinkronkan...'
+                        : language === 'en'
+                          ? 'Sync Now'
+                          : 'Sync Sekarang'}
+                    </span>
                   </button>
                 </div>
 
@@ -7187,6 +7456,17 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                   </button>
                 </div>
               </div>
+
+              {/* Persistent Course & UM 80% Threshold Attendance Tracker (SPeCTRUM Sync + Manual CRUD) */}
+              <ManualAttendanceTracker
+                connectedToSpectrum={Boolean(state?.connected)}
+                spectrumExpired={state?.connection?.status === 'expired'}
+                onSyncNow={handleSyncAttendanceNow}
+                syncingNow={syncingTrackerAttendance || loadingAttendance}
+                onReconnectSpectrum={handleStartReconnect}
+                filterSpace={attendanceSpace}
+                searchQuery={searchQuery}
+              />
 
               {/* Scheduled Smart Auto-Input Attendance Panel */}
               <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 space-y-4">

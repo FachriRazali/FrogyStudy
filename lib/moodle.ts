@@ -1,5 +1,9 @@
 import dns from 'dns/promises';
 import net from 'net';
+import {
+  calculateAttendanceSummary,
+  classifyMoodleStatusAcronym,
+} from '../src/lib/attendanceMath';
 
 export class MoodleApiError extends Error {
   errorcode?: string;
@@ -1661,6 +1665,22 @@ async function getMoodleCourseUserGroups(
   return { userGroups, groupsByCourse };
 }
 
+export interface NormalizedAttendanceCourseSummary {
+  moodleCourseId: number;
+  shortname: string;
+  fullname: string;
+  hasAttendanceModule: boolean;
+  present: number;
+  late: number;
+  excused: number;
+  absent: number;
+  totalLogged: number;
+  percentage: number;
+  syncSource: 'spectrum' | 'manual';
+  apiRestricted: boolean;
+  restrictionReason: string | null;
+}
+
 export async function getMoodleAttendanceOverview(
   baseUrl: string,
   token: string,
@@ -1671,6 +1691,7 @@ export async function getMoodleAttendanceOverview(
   sessions: NormalizedAttendanceSession[];
   activities: NormalizedAttendanceActivity[];
   userGroups: NormalizedCourseGroup[];
+  courseSummaries: NormalizedAttendanceCourseSummary[];
 }> {
   const normalizedBase = normalizeMoodleBaseUrl(baseUrl);
   const courseMap = new Map(courses.map((c) => [c.moodleCourseId, c]));
@@ -1678,6 +1699,8 @@ export async function getMoodleAttendanceOverview(
   const activities: NormalizedAttendanceActivity[] = [];
   const seenSessionIds = new Set<number>();
   const seenActivityIds = new Set<number>();
+  const hasAttendanceModuleMap = new Map<number, boolean>();
+  const apiRestrictedMap = new Map<number, string>();
   let wsSupported = false;
 
   const { userGroups, groupsByCourse } = await getMoodleCourseUserGroups(
@@ -1842,6 +1865,7 @@ export async function getMoodleAttendanceOverview(
         for (const sec of sections) {
           for (const mod of sec.modules) {
             if (mod.modname !== 'attendance') continue;
+            hasAttendanceModuleMap.set(course.moodleCourseId, true);
             const instanceId = Number(mod.instance || mod.id);
             const modGroupName = extractOccLabel(mod.name) || extractOccLabel(sec.name);
             const resolvedActivityType = classifyAttendanceSessionType({
@@ -1960,14 +1984,28 @@ export async function getMoodleAttendanceOverview(
                     });
                   }
                 }
-              } catch (innerErr) {
+              } catch (innerErr: any) {
                 if (innerErr instanceof MoodleTokenExpiredError) throw innerErr;
+                apiRestrictedMap.set(
+                  course.moodleCourseId,
+                  innerErr instanceof Error && innerErr.message
+                    ? innerErr.message
+                    : 'SPeCTRUM mod_attendance API dibatasi pada kursus ini.'
+                );
               }
             }
           }
         }
-      } catch (err) {
+      } catch (err: any) {
         if (err instanceof MoodleTokenExpiredError) throw err;
+        if (!apiRestrictedMap.has(course.moodleCourseId)) {
+          apiRestrictedMap.set(
+            course.moodleCourseId,
+            err instanceof Error && err.message
+              ? err.message
+              : 'Tidak dapat membaca konten kursus dari SPeCTRUM.'
+          );
+        }
       }
     })
   );
@@ -1982,7 +2020,67 @@ export async function getMoodleAttendanceOverview(
     }
     return b.sessionDate.localeCompare(a.sessionDate);
   });
-  return { wsSupported, sessions, activities, userGroups };
+
+  const courseSummaries: NormalizedAttendanceCourseSummary[] = courses.map((course) => {
+    const cid = course.moodleCourseId;
+    const courseSessions = sessions.filter((s) => s.courseId === cid);
+    const courseActivities = activities.filter((a) => a.courseId === cid);
+    const hasModule =
+      hasAttendanceModuleMap.get(cid) === true ||
+      courseActivities.length > 0 ||
+      courseSessions.length > 0;
+    const restrictionReason = apiRestrictedMap.get(cid) || null;
+    const apiRestricted = Boolean(restrictionReason) || (hasModule && courseSessions.length === 0 && !wsSupported);
+
+    let present = 0;
+    let late = 0;
+    let excused = 0;
+    let absent = 0;
+    for (const s of courseSessions) {
+      if (!s.statusAcronym && !s.statusLabel) continue;
+      const bucket = classifyMoodleStatusAcronym(s.statusAcronym, s.statusLabel);
+      if (bucket === 'present') present += 1;
+      else if (bucket === 'late') late += 1;
+      else if (bucket === 'excused') excused += 1;
+      else absent += 1;
+    }
+    const summary = calculateAttendanceSummary({
+      present,
+      late,
+      excused,
+      absent,
+      totalRequiredClasses: 14,
+      minThresholdPercent: 80,
+    });
+    const syncSource: 'spectrum' | 'manual' =
+      !apiRestricted && hasModule && (courseSessions.length > 0 || wsSupported)
+        ? 'spectrum'
+        : 'manual';
+
+    return {
+      moodleCourseId: cid,
+      shortname: course.shortname,
+      fullname: course.fullname,
+      hasAttendanceModule: hasModule,
+      present,
+      late,
+      excused,
+      absent,
+      totalLogged: summary.loggedTotal,
+      percentage: summary.loggedTotal > 0 ? summary.currentPercentage : 100,
+      syncSource,
+      apiRestricted,
+      restrictionReason:
+        restrictionReason ||
+        (!hasModule
+          ? 'Belum ada modul mod_attendance aktif pada kursus SPeCTRUM ini — mode manual aktif.'
+          : apiRestricted
+            ? 'SPeCTRUM mod_attendance API dibatasi — beralih ke mode manual.'
+            : null),
+    };
+  });
+
+  return { wsSupported, sessions, activities, userGroups, courseSummaries };
 }
 
 function formatAttendanceSubmitError(err: unknown): MoodleApiError {

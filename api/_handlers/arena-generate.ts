@@ -369,8 +369,8 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
-    const isBoss = mode === 'boss';
-    const targetCount = isBoss
+    const isHunter = mode === 'hunter' || mode === 'boss';
+    const targetCount = isHunter
       ? typeof requestedCount === 'number'
         ? Math.max(8, Math.min(20, Math.round(requestedCount)))
         : 10
@@ -378,7 +378,7 @@ export default async function handler(req: any, res: any) {
         ? Math.max(3, Math.min(20, Math.round(requestedCount)))
         : 10;
 
-    const effectiveFormat = isBoss ? 'mcq' : quizFormat;
+    const effectiveFormat = isHunter ? 'mcq' : quizFormat;
     const mixedMcqCount = Math.ceil(targetCount * 0.6);
     const mixedTfCount = targetCount - mixedMcqCount;
 
@@ -449,7 +449,7 @@ export default async function handler(req: any, res: any) {
           const type: 'mcq' | 'true_false' =
             effectiveFormat === 'true_false'
               ? 'true_false'
-              : effectiveFormat === 'mcq' || isBoss
+              : effectiveFormat === 'mcq' || isHunter
                 ? 'mcq'
                 : raw.type === 'true_false' || raw.options?.length === 2
                   ? 'true_false'
@@ -491,7 +491,7 @@ export default async function handler(req: any, res: any) {
       logSecurityEvent('ai_usage', {
         requestId,
         uid: user.uid,
-        route: isBoss ? '/api/arena/generate:boss' : '/api/arena/generate:quiz',
+        route: isHunter ? '/api/arena/generate:hunter' : '/api/arena/generate:quiz',
         model,
         excerptChars: materialExcerpt.length,
         outputItems: finalQuestions.length,

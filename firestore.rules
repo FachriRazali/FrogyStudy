@@ -40,6 +40,17 @@ service cloud.firestore {
       return val == null || (val is string && val.size() <= maxLen);
     }
 
+    function isValidOnboardingMap(m) {
+      return m is map
+        && m.keys().hasOnly(['dashboard', 'spectrum', 'attendance', 'hunter', 'focus', 'wrapped'])
+        && (!('dashboard' in m) || m.dashboard is bool)
+        && (!('spectrum' in m) || m.spectrum is bool)
+        && (!('attendance' in m) || m.attendance is bool)
+        && (!('hunter' in m) || m.hunter is bool)
+        && (!('focus' in m) || m.focus is bool)
+        && (!('wrapped' in m) || m.wrapped is bool);
+    }
+
     // --- VALIDATION BLUEPRINTS ---
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['id', 'name', 'email', 'xp', 'coins', 'streakCount', 'lastActiveDate', 'createdAt'])
@@ -48,7 +59,7 @@ service cloud.firestore {
           'longestStreak', 'totalFocusMinutes', 'campus', 'classGroup',
           'referralCode', 'referredBy', 'referralCount',
           'lastActiveDate', 'equippedHat', 'equippedGlasses', 'equippedBackground',
-          'equippedMascot', 'createdAt', 'updatedAt'
+          'equippedMascot', 'onboardingCompleted', 'createdAt', 'updatedAt'
         ])
         && data.id == userId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
@@ -69,6 +80,7 @@ service cloud.firestore {
         && (!('equippedGlasses' in data) || isOptionalNullableString(data.equippedGlasses, 64))
         && (!('equippedBackground' in data) || isOptionalNullableString(data.equippedBackground, 64))
         && (!('equippedMascot' in data) || isOptionalNullableString(data.equippedMascot, 64))
+        && (!('onboardingCompleted' in data) || isValidOnboardingMap(data.onboardingCompleted))
         && data.createdAt is timestamp;
     }
 
@@ -221,6 +233,62 @@ service cloud.firestore {
         && data.dueDate is string && data.dueDate.size() >= 8 && data.dueDate.size() <= 40
         && data.isCompleted is bool
         && (!('notes' in data) || isOptionalNullableString(data.notes, 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceCourse(data, userId, courseId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'courseCode', 'courseName', 'sessionType',
+          'totalRequiredClasses', 'minThresholdPercent', 'syncSource', 'apiRestricted',
+          'presentCount', 'lateCount', 'excusedCount', 'absentCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'moodleCourseId', 'courseCode', 'courseName', 'sessionType', 'occ',
+          'totalRequiredClasses', 'minThresholdPercent', 'syncSource', 'apiRestricted', 'restrictionReason',
+          'presentCount', 'lateCount', 'excusedCount', 'absentCount', 'lastSyncedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == courseId
+        && data.userId == userId
+        && (!('moodleCourseId' in data) || data.moodleCourseId == null || (data.moodleCourseId is int && data.moodleCourseId >= 0 && data.moodleCourseId <= 99999999))
+        && data.courseCode is string && data.courseCode.size() >= 1 && data.courseCode.size() <= 40
+        && data.courseName is string && data.courseName.size() >= 1 && data.courseName.size() <= 180
+        && data.sessionType in ['lecture', 'tutorial']
+        && (!('occ' in data) || isOptionalNullableString(data.occ, 40))
+        && data.totalRequiredClasses is int && data.totalRequiredClasses >= 1 && data.totalRequiredClasses <= 60
+        && data.minThresholdPercent is int && data.minThresholdPercent >= 50 && data.minThresholdPercent <= 100
+        && data.syncSource in ['spectrum', 'manual']
+        && data.apiRestricted is bool
+        && (!('restrictionReason' in data) || isOptionalNullableString(data.restrictionReason, 240))
+        && data.presentCount is int && data.presentCount >= 0 && data.presentCount <= 200
+        && data.lateCount is int && data.lateCount >= 0 && data.lateCount <= 200
+        && data.excusedCount is int && data.excusedCount >= 0 && data.excusedCount <= 200
+        && data.absentCount is int && data.absentCount >= 0 && data.absentCount <= 200
+        && (!('lastSyncedAt' in data) || isOptionalNullableString(data.lastSyncedAt, 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceRecord(data, userId, recordId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'attendanceCourseId', 'courseCode', 'sessionType',
+          'sessionDate', 'status', 'note', 'source', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'attendanceCourseId', 'courseCode', 'sessionType', 'occ',
+          'sessionDate', 'status', 'note', 'source', 'moodleSessionId', 'createdAt', 'updatedAt'
+        ])
+        && data.id == recordId
+        && data.userId == userId
+        && isValidId(data.attendanceCourseId)
+        && data.courseCode is string && data.courseCode.size() >= 1 && data.courseCode.size() <= 40
+        && data.sessionType in ['lecture', 'tutorial']
+        && (!('occ' in data) || isOptionalNullableString(data.occ, 40))
+        && data.sessionDate is string && data.sessionDate.size() >= 8 && data.sessionDate.size() <= 32
+        && data.status in ['present', 'late', 'excused', 'absent']
+        && data.note is string && data.note.size() <= 240
+        && data.source in ['spectrum', 'manual']
+        && (!('moodleSessionId' in data) || data.moodleSessionId == null || (data.moodleSessionId is int && data.moodleSessionId >= 0 && data.moodleSessionId <= 99999999))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -379,7 +447,7 @@ service cloud.firestore {
           'longestStreak', 'totalFocusMinutes', 'campus', 'classGroup',
           'referralCode', 'referredBy', 'referralCount',
           'lastActiveDate', 'equippedHat', 'equippedGlasses', 'equippedBackground',
-          'equippedMascot', 'updatedAt'
+          'equippedMascot', 'onboardingCompleted', 'updatedAt'
         ]);
       allow delete: if false;
 
@@ -543,6 +611,55 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'courseShortname', 'dueDate', 'isCompleted', 'notes', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(reminderId) && isVerifiedOwner(userId);
+      }
+
+      // User Attendance Courses (SPeCTRUM sync + manual UM 80% threshold tracker)
+      match /attendanceCourses/{courseId} {
+        allow get: if isValidId(userId) && isValidId(courseId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(courseId)
+          && isVerifiedOwner(userId)
+          && isValidAttendanceCourse(incoming(), userId, courseId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(courseId)
+          && isVerifiedOwner(userId)
+          && isValidAttendanceCourse(incoming(), userId, courseId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'moodleCourseId', 'courseCode', 'courseName', 'sessionType', 'occ',
+            'totalRequiredClasses', 'minThresholdPercent', 'syncSource', 'apiRestricted',
+            'restrictionReason', 'presentCount', 'lateCount', 'excusedCount', 'absentCount',
+            'lastSyncedAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(courseId) && isVerifiedOwner(userId);
+      }
+
+      // User Attendance Records (Individual class session logs)
+      match /attendanceRecords/{recordId} {
+        allow get: if isValidId(userId) && isValidId(recordId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(recordId)
+          && isVerifiedOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId)/attendanceCourses/$(incoming().attendanceCourseId))
+          && isValidAttendanceRecord(incoming(), userId, recordId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(recordId)
+          && isVerifiedOwner(userId)
+          && isValidAttendanceRecord(incoming(), userId, recordId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().attendanceCourseId == existing().attendanceCourseId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'courseCode', 'sessionType', 'occ', 'sessionDate', 'status', 'note', 'source', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(recordId) && isVerifiedOwner(userId);
       }
 
       // Append-only Economy Audit Transactions

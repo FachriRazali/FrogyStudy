@@ -147,9 +147,10 @@ export const FocusCompleteSchema = z
 
 export const ArenaRewardSchema = z
   .object({
-    mode: z.enum(['flashcards', 'quiz', 'boss']).default('quiz'),
+    mode: z.enum(['flashcards', 'quiz', 'hunter', 'boss']).default('quiz'),
     totalItems: z.number().int().min(1).max(40).default(5),
     correctCount: z.number().int().min(0).max(40).default(0),
+    hunterDefeated: z.boolean().optional(),
     bossDefeated: z.boolean().optional(),
   })
   .strict();
@@ -221,7 +222,7 @@ export const FrogyTipSchema = z
 
 export const ArenaGenerateSchema = z
   .object({
-    mode: z.enum(['flashcards', 'quiz', 'boss']).default('quiz'),
+    mode: z.enum(['flashcards', 'quiz', 'hunter', 'boss']).default('quiz'),
     quizFormat: z.enum(['mcq', 'true_false', 'mixed']).optional(),
     questionCount: z.number().int().min(3).max(20).optional(),
     variationSeed: z.string().max(80).optional(),
@@ -241,3 +242,56 @@ export const ArenaGenerateSchema = z
       .optional(),
   })
   .strict();
+
+export const OnboardingFeatureUpdateSchema = z
+  .object({
+    featureKey: z.enum(['dashboard', 'spectrum', 'attendance', 'hunter', 'focus', 'wrapped']),
+    completed: z.boolean().default(true),
+  })
+  .strict();
+
+export const AttendanceCourseUpsertSchema = z
+  .object({
+    id: z.string().trim().min(1).max(128).optional(),
+    moodleCourseId: z.number().int().min(0).max(99999999).nullable().optional(),
+    courseCode: z.string().trim().min(1, 'Course code is required.').max(40),
+    courseName: z.string().trim().min(1, 'Course name is required.').max(180),
+    sessionType: z.enum(['lecture', 'tutorial']).default('lecture'),
+    occ: z.string().trim().max(40).nullable().optional(),
+    totalRequiredClasses: z.number().int().min(1).max(60).default(14),
+    minThresholdPercent: z.number().int().min(50).max(100).default(80),
+    syncSource: z.enum(['spectrum', 'manual']).optional(),
+    apiRestricted: z.boolean().optional(),
+    restrictionReason: z.string().trim().max(240).nullable().optional(),
+    presentCount: z.number().int().min(0).max(200).optional(),
+    lateCount: z.number().int().min(0).max(200).optional(),
+    excusedCount: z.number().int().min(0).max(200).optional(),
+    absentCount: z.number().int().min(0).max(200).optional(),
+    lastSyncedAt: z.string().trim().max(40).nullable().optional(),
+  })
+  .strict();
+
+export const AttendanceRecordCreateSchema = z
+  .object({
+    id: z.string().trim().min(1).max(128).optional(),
+    attendanceCourseId: z.string().trim().min(1).max(128),
+    courseCode: z.string().trim().max(40).optional(),
+    sessionType: z.enum(['lecture', 'tutorial']).optional(),
+    occ: z.string().trim().max(40).nullable().optional(),
+    sessionDate: z.string().trim().min(8).max(32),
+    status: z.enum(['present', 'late', 'excused', 'absent']),
+    note: z.string().trim().max(240).default(''),
+    source: z.enum(['spectrum', 'manual']).default('manual'),
+    moodleSessionId: z.number().int().min(0).max(99999999).nullable().optional(),
+  })
+  .strict();
+
+export const AttendanceRecordUpdateSchema = z
+  .object({
+    status: z.enum(['present', 'late', 'excused', 'absent']).optional(),
+    sessionDate: z.string().trim().min(8).max(32).optional(),
+    note: z.string().trim().max(240).optional(),
+    occ: z.string().trim().max(40).nullable().optional(),
+  })
+  .strict();
+

@@ -24,6 +24,8 @@ import {
   fsCreateFolder,
   fsCreateReminder,
   fsCreateStudyRoom,
+  fsDeleteAttendanceCourse,
+  fsDeleteAttendanceRecord,
   fsDeleteFile,
   fsDeleteFolder,
   fsDeleteReminder,
@@ -35,6 +37,7 @@ import {
   fsJoinStudyRoomById,
   fsLeaveStudyRoom,
   fsLeaveTownPresence,
+  fsLogAttendanceRecord,
   fsLogStudyMinutes,
   fsMoveFileFolder,
   fsSaveFileNotes,
@@ -42,15 +45,20 @@ import {
   fsSyncPendingReferralCredits,
   fsToggleReminder,
   fsTriggerQuest,
+  fsUpdateAttendanceRecord,
   fsUpdateCampusProfile,
   fsUpdateFileStatus,
+  fsUpdateOnboardingCompleted,
   fsUpdateParticipantStatus,
   fsUpdateRoomTimer,
+  fsUpsertAttendanceCourse,
   fsUpsertTownPresence,
   generateInviteCode,
   getTodayStr,
   hydrateFoldersWithCounts,
   makeFsId,
+  mapAttendanceCourseDoc,
+  mapAttendanceRecordDoc,
   mapReferralClaimDoc,
   mapReminderDoc,
   mapStudyLogDoc,
@@ -71,12 +79,17 @@ import { getDemoReminders, getDemoStudyLogs, getDemoStudyRooms, getStaticPreview
 import { SHOP_CATALOG } from '../lib/shopCatalog';
 import { APP_COPY, AppLanguage, localizeShopItem } from '../lib/i18n';
 import {
+  AttendanceCourseItem,
+  AttendanceRecordItem,
+  AttendanceStatusKey,
   CalendarReminderItem,
   DailyQuestItem,
   FileStatus,
   FolderItem,
   FrogyMood,
   LeaderboardEntry,
+  OnboardingCompletedMap,
+  OnboardingFeatureKey,
   ReferralClaimItem,
   RewardEvent,
   ShopCategory,
@@ -98,7 +111,7 @@ interface ToastMessage {
 
 export interface CelebrationEvent {
   id: number;
-  kind: 'levelUp' | 'bossDefeat' | 'streakFreeze';
+  kind: 'levelUp' | 'hunterVictory' | 'bossDefeat' | 'streakFreeze';
   level?: number;
   bossName?: string;
   xpGained?: number;
@@ -177,9 +190,10 @@ interface AppContextValue {
     coinsGained: number,
     customTitle: string,
     arenaMeta?: {
-      mode: 'flashcards' | 'quiz' | 'boss';
+      mode: 'flashcards' | 'quiz' | 'hunter' | 'boss';
       totalItems: number;
       correctCount: number;
+      hunterDefeated?: boolean;
       bossDefeated?: boolean;
     }
   ) => Promise<void>;
@@ -201,6 +215,54 @@ interface AppContextValue {
   updateRoomTimer: (roomId: string, input: { focusMinutes: number; isRunning: boolean; timerEndsAt: string | null }) => Promise<void>;
   updateRoomParticipantStatus: (roomId: string, statusText: string, isFocusing: boolean) => Promise<void>;
   sendRoomMessage: (roomId: string, text: string, kind?: 'chat' | 'cheer' | 'timer') => Promise<void>;
+  // Per-feature onboarding & Attendance tracker CRUD
+  onboardingCompleted: OnboardingCompletedMap;
+  markOnboardingCompleted: (featureKey: OnboardingFeatureKey) => Promise<void>;
+  resetFeatureOnboarding: (featureKey: OnboardingFeatureKey) => Promise<void>;
+  attendanceCourses: AttendanceCourseItem[];
+  attendanceRecords: AttendanceRecordItem[];
+  upsertAttendanceTrackerCourse: (input: {
+    id?: string;
+    moodleCourseId?: number | null;
+    courseCode: string;
+    courseName: string;
+    sessionType: 'lecture' | 'tutorial';
+    occ?: string | null;
+    totalRequiredClasses: number;
+    minThresholdPercent: number;
+    syncSource?: 'spectrum' | 'manual';
+    apiRestricted?: boolean;
+    restrictionReason?: string | null;
+    presentCount?: number;
+    lateCount?: number;
+    excusedCount?: number;
+    absentCount?: number;
+    lastSyncedAt?: string | null;
+  }) => Promise<AttendanceCourseItem>;
+  deleteAttendanceTrackerCourse: (courseId: string) => Promise<void>;
+  logAttendanceTrackerRecord: (input: {
+    attendanceCourseId: string;
+    sessionDate: string;
+    status: AttendanceStatusKey;
+    note?: string;
+    occ?: string | null;
+    source?: 'spectrum' | 'manual';
+    moodleSessionId?: number | null;
+  }) => Promise<void>;
+  updateAttendanceTrackerRecord: (
+    recordId: string,
+    patch: {
+      status?: AttendanceStatusKey;
+      sessionDate?: string;
+      note?: string;
+      occ?: string | null;
+    }
+  ) => Promise<void>;
+  deleteAttendanceTrackerRecord: (recordId: string) => Promise<void>;
+  applySyncedTrackerSnapshot: (
+    courses: AttendanceCourseItem[],
+    records: AttendanceRecordItem[]
+  ) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -208,6 +270,28 @@ const AppContext = createContext<AppContextValue | null>(null);
 const PREVIEW_LOGS_KEY = 'frogystudy_preview_studylogs_v1';
 const PREVIEW_REMINDERS_KEY = 'frogystudy_preview_reminders_v1';
 const PREVIEW_PROFILE_KEY = 'frogystudy_preview_campus_v1';
+const PREVIEW_ATT_COURSES_KEY = 'frogystudy_preview_att_courses_v1';
+const PREVIEW_ATT_RECORDS_KEY = 'frogystudy_preview_att_records_v1';
+const ONBOARDING_STORAGE_PREFIX = 'frogystudy_feature_onboarding_v1_';
+
+function readLocalOnboarding(uid: string): OnboardingCompletedMap {
+  try {
+    const raw = window.localStorage.getItem(`${ONBOARDING_STORAGE_PREFIX}${uid}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalOnboarding(uid: string, map: OnboardingCompletedMap) {
+  try {
+    window.localStorage.setItem(`${ONBOARDING_STORAGE_PREFIX}${uid}`, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -225,6 +309,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [reminders, setReminders] = useState<CalendarReminderItem[]>([]);
   const [referralClaims, setReferralClaims] = useState<ReferralClaimItem[]>([]);
   const [studyRooms, setStudyRooms] = useState<StudyRoom[]>([]);
+  const [attendanceCourses, setAttendanceCourses] = useState<AttendanceCourseItem[]>([]);
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecordItem[]>([]);
+  const [localOnboardingOverride, setLocalOnboardingOverride] = useState<OnboardingCompletedMap>({});
 
   const [loadingUser, setLoadingUser] = useState(true);
   const [localBackendAvailable, setLocalBackendAvailable] = useState(false);
@@ -476,6 +563,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } catch {
         setReminders(getDemoReminders(finalUser.id));
       }
+      try {
+        const savedAttCourses = await readEncryptedStorage<AttendanceCourseItem[]>(
+          window.localStorage,
+          PREVIEW_ATT_COURSES_KEY,
+          'preview_user_data',
+          finalUser.id
+        );
+        if (Array.isArray(savedAttCourses)) {
+          setAttendanceCourses(savedAttCourses);
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        const savedAttRecords = await readEncryptedStorage<AttendanceRecordItem[]>(
+          window.localStorage,
+          PREVIEW_ATT_RECORDS_KEY,
+          'preview_user_data',
+          finalUser.id
+        );
+        if (Array.isArray(savedAttRecords)) {
+          setAttendanceRecords(savedAttRecords);
+        }
+      } catch {
+        // ignore
+      }
+
+      const localOb = readLocalOnboarding(finalUser.id);
+      if (Object.keys(localOb).length > 0 || finalUser.onboardingCompleted) {
+        const mergedOb = { ...(finalUser.onboardingCompleted || {}), ...localOb };
+        finalUser = { ...finalUser, onboardingCompleted: mergedOb };
+        setLocalOnboardingOverride(mergedOb);
+      }
     }
 
     setStudyRooms((prev) => (prev.length > 0 ? prev : getDemoStudyRooms(finalUser)));
@@ -683,6 +804,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (err) => handleFirestoreError(err, OperationType.LIST, 'studyRooms')
     );
 
+    const unsubAttCourses = onSnapshot(
+      query(collection(db, `users/${uid}/attendanceCourses`), where('userId', '==', uid)),
+      (snap) => {
+        const list = snap.docs.map((d) => mapAttendanceCourseDoc(d.data()));
+        list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        setAttendanceCourses(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/attendanceCourses`)
+    );
+
+    const unsubAttRecords = onSnapshot(
+      query(collection(db, `users/${uid}/attendanceRecords`), where('userId', '==', uid)),
+      (snap) => {
+        const list = snap.docs.map((d) => mapAttendanceRecordDoc(d.data()));
+        list.sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
+        setAttendanceRecords(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/attendanceRecords`)
+    );
+
     return () => {
       window.clearTimeout(safetyTimer);
       unsubUser();
@@ -695,6 +836,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       unsubStudyLogs();
       unsubReminders();
       unsubStudyRooms();
+      unsubAttCourses();
+      unsubAttRecords();
     };
   }, [authReady, firebaseUser, loadLocalBackend]);
 
@@ -1596,9 +1739,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       coinsGained: number,
       customTitle: string,
       arenaMeta?: {
-        mode: 'flashcards' | 'quiz' | 'boss';
+        mode: 'flashcards' | 'quiz' | 'hunter' | 'boss';
         totalItems: number;
         correctCount: number;
+        hunterDefeated?: boolean;
         bossDefeated?: boolean;
       }
     ) => {
@@ -2123,6 +2267,471 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser, user]
   );
 
+  // --- PER-FEATURE ONBOARDING STATE (localStorage + DB/Firestore sync) ---
+  const onboardingCompleted = useMemo<OnboardingCompletedMap>(() => {
+    const uid = user?.id || 'demo_preview';
+    const localMap = readLocalOnboarding(uid);
+    return {
+      ...(user?.onboardingCompleted || {}),
+      ...localOnboardingOverride,
+      ...localMap,
+    };
+  }, [user, localOnboardingOverride]);
+
+  const markOnboardingCompleted = useCallback(
+    async (featureKey: OnboardingFeatureKey) => {
+      const uid = user?.id || 'demo_preview';
+      const nextMap: OnboardingCompletedMap = {
+        ...onboardingCompleted,
+        [featureKey]: true,
+      };
+      writeLocalOnboarding(uid, nextMap);
+      setLocalOnboardingOverride(nextMap);
+      setUser((prev) => (prev ? { ...prev, onboardingCompleted: nextMap } : prev));
+
+      if (firebaseUser) {
+        try {
+          await fsUpdateOnboardingCompleted(
+            firebaseUser.uid,
+            user?.onboardingCompleted || {},
+            featureKey,
+            true
+          );
+        } catch {
+          // Local cache already saved
+        }
+      }
+      if (firebaseUser || localBackendAvailable) {
+        try {
+          await apiRequest('/api/user/onboarding', {
+            method: 'PATCH',
+            body: JSON.stringify({ featureKey, completed: true }),
+          });
+        } catch {
+          // Non-fatal fallback
+        }
+      }
+    },
+    [user, onboardingCompleted, firebaseUser, localBackendAvailable]
+  );
+
+  const resetFeatureOnboarding = useCallback(
+    async (featureKey: OnboardingFeatureKey) => {
+      const uid = user?.id || 'demo_preview';
+      const nextMap: OnboardingCompletedMap = { ...onboardingCompleted };
+      delete nextMap[featureKey];
+      writeLocalOnboarding(uid, nextMap);
+      setLocalOnboardingOverride(nextMap);
+      setUser((prev) => (prev ? { ...prev, onboardingCompleted: nextMap } : prev));
+
+      if (firebaseUser) {
+        try {
+          await fsUpdateOnboardingCompleted(
+            firebaseUser.uid,
+            user?.onboardingCompleted || {},
+            featureKey,
+            false
+          );
+        } catch {
+          // ignore
+        }
+      }
+      if (firebaseUser || localBackendAvailable) {
+        try {
+          await apiRequest('/api/user/onboarding', {
+            method: 'PATCH',
+            body: JSON.stringify({ featureKey, completed: false }),
+          });
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [user, onboardingCompleted, firebaseUser, localBackendAvailable]
+  );
+
+  // --- ATTENDANCE TRACKER CRUD (SQLite/Serverless + Firestore + Encrypted Preview Fallback) ---
+  const persistPreviewAtt = useCallback(
+    async (courses: AttendanceCourseItem[], records: AttendanceRecordItem[]) => {
+      if (typeof window === 'undefined' || !window.localStorage) return;
+      const uid = user?.id || 'demo_preview';
+      try {
+        await writeEncryptedStorage(
+          window.localStorage,
+          PREVIEW_ATT_COURSES_KEY,
+          courses,
+          'preview_user_data',
+          uid
+        );
+        await writeEncryptedStorage(
+          window.localStorage,
+          PREVIEW_ATT_RECORDS_KEY,
+          records,
+          'preview_user_data',
+          uid
+        );
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [user]
+  );
+
+  const upsertAttendanceTrackerCourse = useCallback(
+    async (input: {
+      id?: string;
+      moodleCourseId?: number | null;
+      courseCode: string;
+      courseName: string;
+      sessionType: 'lecture' | 'tutorial';
+      occ?: string | null;
+      totalRequiredClasses: number;
+      minThresholdPercent: number;
+      syncSource?: 'spectrum' | 'manual';
+      apiRestricted?: boolean;
+      restrictionReason?: string | null;
+      presentCount?: number;
+      lateCount?: number;
+      excusedCount?: number;
+      absentCount?: number;
+      lastSyncedAt?: string | null;
+    }): Promise<AttendanceCourseItem> => {
+      const uid = firebaseUser?.uid || user?.id || 'demo_preview';
+      const nowIso = new Date().toISOString();
+
+      let savedCourse: AttendanceCourseItem | null = null;
+      if (firebaseUser || localBackendAvailable) {
+        try {
+          const endpoint = input.id
+            ? `/api/lms/attendance/courses/${encodeURIComponent(input.id)}`
+            : '/api/lms/attendance/courses';
+          const res = await apiRequest<{ course: AttendanceCourseItem }>(endpoint, {
+            method: input.id ? 'PATCH' : 'POST',
+            body: JSON.stringify(input),
+          });
+          savedCourse = res.course;
+        } catch {
+          // Continue with Firestore / local persistence
+        }
+      }
+
+      const existing = input.id
+        ? attendanceCourses.find((c) => c.id === input.id)
+        : input.moodleCourseId != null
+          ? attendanceCourses.find(
+              (c) =>
+                c.moodleCourseId === input.moodleCourseId &&
+                c.sessionType === input.sessionType
+            )
+          : attendanceCourses.find(
+              (c) =>
+                c.courseCode.toLowerCase() === input.courseCode.trim().toLowerCase() &&
+                c.sessionType === input.sessionType
+            );
+
+      const courseId = savedCourse?.id || input.id || existing?.id || makeFsId('attc');
+      const finalCourse: AttendanceCourseItem = savedCourse || {
+        id: courseId,
+        userId: uid,
+        moodleCourseId: input.moodleCourseId ?? existing?.moodleCourseId ?? null,
+        courseCode: input.courseCode.trim().slice(0, 40),
+        courseName: input.courseName.trim().slice(0, 180),
+        sessionType: input.sessionType,
+        occ: input.occ !== undefined ? input.occ : existing?.occ ?? null,
+        totalRequiredClasses: Math.max(1, Math.min(60, Math.round(input.totalRequiredClasses || 14))),
+        minThresholdPercent: Math.max(50, Math.min(100, Math.round(input.minThresholdPercent || 80))),
+        syncSource: input.syncSource ?? existing?.syncSource ?? 'manual',
+        apiRestricted: input.apiRestricted ?? existing?.apiRestricted ?? false,
+        restrictionReason:
+          input.restrictionReason !== undefined
+            ? input.restrictionReason
+            : existing?.restrictionReason ?? null,
+        presentCount: input.presentCount ?? existing?.presentCount ?? 0,
+        lateCount: input.lateCount ?? existing?.lateCount ?? 0,
+        excusedCount: input.excusedCount ?? existing?.excusedCount ?? 0,
+        absentCount: input.absentCount ?? existing?.absentCount ?? 0,
+        lastSyncedAt: input.lastSyncedAt ?? existing?.lastSyncedAt ?? null,
+        createdAt: existing?.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+
+      if (firebaseUser) {
+        await fsUpsertAttendanceCourse(firebaseUser.uid, finalCourse);
+      } else {
+        setAttendanceCourses((prev) => {
+          const next = [finalCourse, ...prev.filter((c) => c.id !== finalCourse.id)];
+          void persistPreviewAtt(next, attendanceRecords);
+          return next;
+        });
+      }
+      return finalCourse;
+    },
+    [firebaseUser, user, localBackendAvailable, attendanceCourses, attendanceRecords, persistPreviewAtt]
+  );
+
+  const deleteAttendanceTrackerCourse = useCallback(
+    async (courseId: string) => {
+      if (firebaseUser || localBackendAvailable) {
+        try {
+          await apiRequest(`/api/lms/attendance/courses/${encodeURIComponent(courseId)}`, {
+            method: 'DELETE',
+          });
+        } catch {
+          // ignore
+        }
+      }
+      const courseRecs = attendanceRecords.filter((r) => r.attendanceCourseId === courseId);
+      if (firebaseUser) {
+        await fsDeleteAttendanceCourse(firebaseUser.uid, courseId, courseRecs);
+        return;
+      }
+      const nextCourses = attendanceCourses.filter((c) => c.id !== courseId);
+      const nextRecords = attendanceRecords.filter((r) => r.attendanceCourseId !== courseId);
+      setAttendanceCourses(nextCourses);
+      setAttendanceRecords(nextRecords);
+      await persistPreviewAtt(nextCourses, nextRecords);
+    },
+    [firebaseUser, localBackendAvailable, attendanceCourses, attendanceRecords, persistPreviewAtt]
+  );
+
+  const logAttendanceTrackerRecord = useCallback(
+    async (input: {
+      attendanceCourseId: string;
+      sessionDate: string;
+      status: AttendanceStatusKey;
+      note?: string;
+      occ?: string | null;
+      source?: 'spectrum' | 'manual';
+      moodleSessionId?: number | null;
+    }) => {
+      const course = attendanceCourses.find((c) => c.id === input.attendanceCourseId);
+      if (!course) throw new Error('Course not found in attendance tracker.');
+      const uid = firebaseUser?.uid || user?.id || 'demo_preview';
+      const nowIso = new Date().toISOString();
+
+      let serverResult: { record: AttendanceRecordItem; course: AttendanceCourseItem } | null = null;
+      if (firebaseUser || localBackendAvailable) {
+        try {
+          serverResult = await apiRequest<{
+            record: AttendanceRecordItem;
+            course: AttendanceCourseItem;
+          }>('/api/lms/attendance/records', {
+            method: 'POST',
+            body: JSON.stringify({
+              ...input,
+              courseCode: course.courseCode,
+              sessionType: course.sessionType,
+            }),
+          });
+        } catch {
+          // Fallback cleanly
+        }
+      }
+
+      const existingCourseRecs = attendanceRecords.filter(
+        (r) => r.attendanceCourseId === course.id
+      );
+      const recordItem: AttendanceRecordItem = serverResult?.record || {
+        id: makeFsId('attr'),
+        userId: uid,
+        attendanceCourseId: course.id,
+        courseCode: course.courseCode,
+        sessionType: course.sessionType,
+        occ: input.occ !== undefined ? input.occ : course.occ ?? null,
+        sessionDate: input.sessionDate.slice(0, 32),
+        status: input.status,
+        note: (input.note ?? '').slice(0, 240),
+        source: input.source === 'spectrum' ? 'spectrum' : 'manual',
+        moodleSessionId: input.moodleSessionId ?? null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      if (firebaseUser) {
+        await fsLogAttendanceRecord(
+          firebaseUser.uid,
+          course,
+          recordItem,
+          existingCourseRecs
+        );
+        return;
+      }
+
+      const nextRecords = [
+        recordItem,
+        ...attendanceRecords.filter((r) => r.id !== recordItem.id),
+      ];
+      const courseRecsAfter = nextRecords.filter((r) => r.attendanceCourseId === course.id);
+      const updatedCourse: AttendanceCourseItem = serverResult?.course || {
+        ...course,
+        presentCount: courseRecsAfter.filter((r) => r.status === 'present').length,
+        lateCount: courseRecsAfter.filter((r) => r.status === 'late').length,
+        excusedCount: courseRecsAfter.filter((r) => r.status === 'excused').length,
+        absentCount: courseRecsAfter.filter((r) => r.status === 'absent').length,
+        updatedAt: nowIso,
+      };
+      const nextCourses = attendanceCourses.map((c) =>
+        c.id === course.id ? updatedCourse : c
+      );
+      setAttendanceRecords(nextRecords);
+      setAttendanceCourses(nextCourses);
+      await persistPreviewAtt(nextCourses, nextRecords);
+    },
+    [attendanceCourses, attendanceRecords, firebaseUser, user, localBackendAvailable, persistPreviewAtt]
+  );
+
+  const updateAttendanceTrackerRecord = useCallback(
+    async (
+      recordId: string,
+      patch: {
+        status?: AttendanceStatusKey;
+        sessionDate?: string;
+        note?: string;
+        occ?: string | null;
+      }
+    ) => {
+      const targetRec = attendanceRecords.find((r) => r.id === recordId);
+      if (!targetRec) return;
+      const course = attendanceCourses.find((c) => c.id === targetRec.attendanceCourseId);
+      if (!course) return;
+
+      if (firebaseUser || localBackendAvailable) {
+        try {
+          await apiRequest(`/api/lms/attendance/records/${encodeURIComponent(recordId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify(patch),
+          });
+        } catch {
+          // continue
+        }
+      }
+
+      const existingCourseRecs = attendanceRecords.filter(
+        (r) => r.attendanceCourseId === course.id
+      );
+      if (firebaseUser) {
+        await fsUpdateAttendanceRecord(
+          firebaseUser.uid,
+          course,
+          recordId,
+          patch,
+          existingCourseRecs
+        );
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextRecords = attendanceRecords.map((r) =>
+        r.id === recordId
+          ? {
+              ...r,
+              status: patch.status ?? r.status,
+              sessionDate: patch.sessionDate ?? r.sessionDate,
+              note: patch.note !== undefined ? patch.note : r.note,
+              occ: patch.occ !== undefined ? patch.occ : r.occ,
+              updatedAt: nowIso,
+            }
+          : r
+      );
+      const courseRecsAfter = nextRecords.filter((r) => r.attendanceCourseId === course.id);
+      const nextCourses = attendanceCourses.map((c) =>
+        c.id === course.id
+          ? {
+              ...c,
+              presentCount: courseRecsAfter.filter((r) => r.status === 'present').length,
+              lateCount: courseRecsAfter.filter((r) => r.status === 'late').length,
+              excusedCount: courseRecsAfter.filter((r) => r.status === 'excused').length,
+              absentCount: courseRecsAfter.filter((r) => r.status === 'absent').length,
+              updatedAt: nowIso,
+            }
+          : c
+      );
+      setAttendanceRecords(nextRecords);
+      setAttendanceCourses(nextCourses);
+      await persistPreviewAtt(nextCourses, nextRecords);
+    },
+    [attendanceRecords, attendanceCourses, firebaseUser, localBackendAvailable, persistPreviewAtt]
+  );
+
+  const deleteAttendanceTrackerRecord = useCallback(
+    async (recordId: string) => {
+      const targetRec = attendanceRecords.find((r) => r.id === recordId);
+      if (!targetRec) return;
+      const course = attendanceCourses.find((c) => c.id === targetRec.attendanceCourseId);
+      if (!course) return;
+
+      if (firebaseUser || localBackendAvailable) {
+        try {
+          await apiRequest(`/api/lms/attendance/records/${encodeURIComponent(recordId)}`, {
+            method: 'DELETE',
+          });
+        } catch {
+          // ignore
+        }
+      }
+
+      const existingCourseRecs = attendanceRecords.filter(
+        (r) => r.attendanceCourseId === course.id
+      );
+      if (firebaseUser) {
+        await fsDeleteAttendanceRecord(
+          firebaseUser.uid,
+          course,
+          recordId,
+          existingCourseRecs
+        );
+        return;
+      }
+
+      const nextRecords = attendanceRecords.filter((r) => r.id !== recordId);
+      const courseRecsAfter = nextRecords.filter((r) => r.attendanceCourseId === course.id);
+      const nextCourses = attendanceCourses.map((c) =>
+        c.id === course.id
+          ? {
+              ...c,
+              presentCount: courseRecsAfter.filter((r) => r.status === 'present').length,
+              lateCount: courseRecsAfter.filter((r) => r.status === 'late').length,
+              excusedCount: courseRecsAfter.filter((r) => r.status === 'excused').length,
+              absentCount: courseRecsAfter.filter((r) => r.status === 'absent').length,
+              updatedAt: new Date().toISOString(),
+            }
+          : c
+      );
+      setAttendanceRecords(nextRecords);
+      setAttendanceCourses(nextCourses);
+      await persistPreviewAtt(nextCourses, nextRecords);
+    },
+    [attendanceRecords, attendanceCourses, firebaseUser, localBackendAvailable, persistPreviewAtt]
+  );
+
+  const applySyncedTrackerSnapshot = useCallback(
+    async (courses: AttendanceCourseItem[], records: AttendanceRecordItem[]) => {
+      if (firebaseUser) {
+        for (const c of courses) {
+          await fsUpsertAttendanceCourse(firebaseUser.uid, c);
+        }
+        const recsByCourse = new Map<string, AttendanceRecordItem[]>();
+        for (const r of records) {
+          const list = recsByCourse.get(r.attendanceCourseId) || [];
+          list.push(r);
+          recsByCourse.set(r.attendanceCourseId, list);
+        }
+        for (const c of courses) {
+          const courseRecs = recsByCourse.get(c.id) || [];
+          for (const r of courseRecs) {
+            await fsLogAttendanceRecord(firebaseUser.uid, c, r, courseRecs);
+          }
+        }
+        return;
+      }
+
+      setAttendanceCourses(courses);
+      setAttendanceRecords(records);
+      await persistPreviewAtt(courses, records);
+    },
+    [firebaseUser, persistPreviewAtt]
+  );
+
   return (
     <AppContext.Provider
       value={{
@@ -2198,6 +2807,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updateRoomTimer,
         updateRoomParticipantStatus,
         sendRoomMessage,
+        onboardingCompleted,
+        markOnboardingCompleted,
+        resetFeatureOnboarding,
+        attendanceCourses,
+        attendanceRecords,
+        upsertAttendanceTrackerCourse,
+        deleteAttendanceTrackerCourse,
+        logAttendanceTrackerRecord,
+        updateAttendanceTrackerRecord,
+        deleteAttendanceTrackerRecord,
+        applySyncedTrackerSnapshot,
       }}
     >
       {children}

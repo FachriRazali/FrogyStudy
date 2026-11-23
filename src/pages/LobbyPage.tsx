@@ -36,6 +36,7 @@ import { AmbientFocusCanvas } from '../components/AmbientFocusCanvas';
 import { FocusTownCanvas, TOWN_ZONES, localizeTownZone } from '../components/FocusTownCanvas';
 import { LofiMixerContent } from '../components/LofiPlayerDock';
 import { FrogyMascot } from '../components/FrogyMascot';
+import { FeatureHelpButton, FeatureOnboarding } from '../components/FeatureOnboarding';
 import { Button, Card, PageHeader, SegmentedControl, Badge, Skeleton } from '../components/ui';
 import { TownPresenceEntry, TownWeather, TownZoneId } from '../types';
 import { APP_COPY } from '../lib/i18n';
@@ -348,6 +349,7 @@ export function LobbyPage() {
 
   return (
     <div className="space-y-6">
+      <FeatureOnboarding featureKey="focus" />
       {/* Page Header + Active Material Bar */}
       <div>
         <PageHeader
@@ -358,11 +360,14 @@ export function LobbyPage() {
               : 'Pilih suasana yang nyaman, atur waktu, dan mulai belajar tanpa gangguan.'
           }
           action={
-            <Link to="/rooms">
-              <Button variant="secondary" size="md" leftIcon={<Users className="w-4 h-4" />}>
-                {navT.rooms}
-              </Button>
-            </Link>
+            <div className="flex items-center gap-2 shrink-0">
+              <FeatureHelpButton featureKey="focus" />
+              <Link to="/rooms">
+                <Button variant="secondary" size="md" leftIcon={<Users className="w-4 h-4" />}>
+                  {navT.rooms}
+                </Button>
+              </Link>
+            </div>
           }
           className="!mb-4"
         />

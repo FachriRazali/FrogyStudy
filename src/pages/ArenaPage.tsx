@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
-  Swords,
+  Crosshair,
+  Target,
   Layers,
   CheckCircle2,
   XCircle,
@@ -35,20 +36,21 @@ import { sfx } from '../lib/sfx';
 import { apiRequest } from '../lib/api';
 import { APP_COPY } from '../lib/i18n';
 import {
-  ARENA_BOSSES,
+  ARENA_HUNTER_TARGETS,
   ARENA_STARTER_PACKS,
-  ArenaBossProfile,
+  ArenaHunterProfile,
   ArenaFlashcard,
   ArenaQuizQuestion,
-  BossId,
+  HunterTargetId,
   buildRandomizedStarterQuiz,
-  localizeArenaBoss,
+  localizeHunterTarget,
   localizeStarterPackMeta,
   playArenaSfx,
-  randomizeBossDeck,
+  randomizeHunterDeck,
 } from '../lib/arenaData';
 import { FrogyMascot } from '../components/FrogyMascot';
-import { ArenaBossVisual } from '../components/ArenaBossVisual';
+import { ArenaHunterVisual } from '../components/ArenaBossVisual';
+import { FeatureHelpButton, FeatureOnboarding } from '../components/FeatureOnboarding';
 import { extractStudyFileContext } from '../lib/studyTextExtractor';
 import {
   Badge,
@@ -59,11 +61,40 @@ import {
   SegmentedControl,
 } from '../components/ui';
 
-type ArenaTab = 'flashcards' | 'quiz' | 'boss';
+type ArenaTab = 'flashcards' | 'quiz' | 'hunter';
 type ArenaStep = 'mode' | 'setup' | 'play';
 type QuizFormat = 'mcq' | 'true_false' | 'mixed';
 type SourceMode = 'starter' | 'file' | 'topic';
-type BossBattlePhase = 'TITLE_MENU' | 'PLAYING' | 'VICTORY' | 'GAME_OVER';
+type HunterBattlePhase = 'TITLE_MENU' | 'PLAYING' | 'VICTORY' | 'GAME_OVER';
+
+function getHunterRankInfo(xp: number, level: number, isEn: boolean) {
+  const tiers = [
+    { minLevel: 1, nameId: 'Pelacak Muda', nameEn: 'Scout Hunter', nextXp: 150 },
+    { minLevel: 3, nameId: 'Pemburu Jejak', nameEn: 'Field Tracker', nextXp: 400 },
+    { minLevel: 6, nameId: 'Vanguard Materi', nameEn: 'Vanguard Hunter', nextXp: 900 },
+    { minLevel: 10, nameId: 'Apex Hunter', nameEn: 'Apex Hunter', nextXp: 1800 },
+  ];
+  let currentIdx = 0;
+  for (let i = tiers.length - 1; i >= 0; i--) {
+    if (level >= tiers[i].minLevel) {
+      currentIdx = i;
+      break;
+    }
+  }
+  const current = tiers[currentIdx];
+  const next = tiers[currentIdx + 1];
+  const progressPct = next
+    ? Math.min(100, Math.max(8, Math.round((xp / current.nextXp) * 100)))
+    : 100;
+  return {
+    tierNumber: currentIdx + 1,
+    rankName: isEn ? current.nameEn : current.nameId,
+    nextRankName: next ? (isEn ? next.nameEn : next.nameId) : isEn ? 'Max Rank' : 'Rank Maksimal',
+    xp,
+    nextXp: current.nextXp,
+    progressPct,
+  };
+}
 
 interface QuizAnswerRecord {
   questionId: string;
@@ -156,10 +187,10 @@ export function ArenaPage() {
   const [reviewCardIds, setReviewCardIds] = useState<Set<string>>(new Set());
   const [flashcardRewardClaimed, setFlashcardRewardClaimed] = useState(false);
 
-  // Boss Battle State
+  // Hunter Challenge State
   const [bossDeck, setBossDeck] = useState<ArenaQuizQuestion[]>(starterPack.bossQuestions);
-  const [selectedBossId, setSelectedBossId] = useState<BossId>('slime');
-  const [battlePhase, setBattlePhase] = useState<BossBattlePhase>('TITLE_MENU');
+  const [selectedBossId, setSelectedBossId] = useState<HunterTargetId>('slime');
+  const [battlePhase, setBattlePhase] = useState<HunterBattlePhase>('TITLE_MENU');
   const [playerHp, setPlayerHp] = useState(100);
   const [bossHp, setBossHp] = useState(100);
   const [bossQuestionIndex, setBossQuestionIndex] = useState(0);
@@ -184,10 +215,15 @@ export function ArenaPage() {
   const quizNextBtnRef = useRef<HTMLDivElement | null>(null);
   const bossActionRef = useRef<HTMLDivElement | null>(null);
 
-  const selectedBoss: ArenaBossProfile = useMemo(() => {
-    const raw = ARENA_BOSSES.find((b) => b.id === selectedBossId) || ARENA_BOSSES[0];
-    return localizeArenaBoss(raw, language);
+  const selectedBoss: ArenaHunterProfile = useMemo(() => {
+    const raw = ARENA_HUNTER_TARGETS.find((b) => b.id === selectedBossId) || ARENA_HUNTER_TARGETS[0];
+    return localizeHunterTarget(raw, language);
   }, [selectedBossId, language]);
+
+  const hunterRank = useMemo(
+    () => getHunterRankInfo(user?.xp ?? 0, user?.level ?? 1, isEn),
+    [user?.xp, user?.level, isEn]
+  );
 
   useEffect(() => {
     if (!selectedFileId && files.length > 0) {
@@ -202,7 +238,7 @@ export function ArenaPage() {
       setDeckTitle(localizeStarterPackMeta(pack, language).title);
       setFlashcards(pack.flashcards);
       setCustomQuizQuestions(null);
-      setBossDeck(randomizeBossDeck(pack.bossQuestions));
+      setBossDeck(randomizeHunterDeck(pack.bossQuestions));
       setQuizShuffleTick((t) => t + 1);
       setAiError(null);
 
@@ -333,13 +369,13 @@ export function ArenaPage() {
       const targetMode =
         effectiveTab === 'flashcards'
           ? 'flashcards'
-          : effectiveTab === 'boss'
-            ? 'boss'
+          : effectiveTab === 'hunter'
+            ? 'hunter'
             : 'quiz';
       const requestedQuestionCount =
         targetMode === 'flashcards'
           ? 8
-          : targetMode === 'boss'
+          : targetMode === 'hunter'
             ? Math.max(10, quizCount)
             : quizCount;
 
@@ -399,12 +435,12 @@ export function ArenaPage() {
           copy.quizReadySub(resolvedDeckTitle),
           'sage'
         );
-      } else if (targetMode === 'boss' && data.questions && data.questions.length > 0) {
+      } else if (targetMode === 'hunter' && data.questions && data.questions.length > 0) {
         recentQuestionStemsRef.current = [
           ...recentQuestionStemsRef.current,
           ...data.questions.map((q) => q.question),
         ].slice(-18);
-        setBossDeck(randomizeBossDeck(data.questions));
+        setBossDeck(randomizeHunterDeck(data.questions));
         setBattlePhase('TITLE_MENU');
         showToast(copy.bossReady, copy.bossReadySub(data.questions.length), 'pink');
       }
@@ -566,17 +602,17 @@ export function ArenaPage() {
     }
   };
 
-  // --- BOSS BATTLE HANDLERS ---
+  // --- HUNTER CHALLENGE HANDLERS ---
   const currentBossQuestion =
     bossDeck.length > 0
       ? bossDeck[bossQuestionIndex % bossDeck.length]
       : starterPack.bossQuestions[0];
 
-  const startBossBattle = (bossOverride?: ArenaBossProfile) => {
-    const rawBoss = bossOverride || selectedBoss;
-    const boss = localizeArenaBoss(rawBoss, language);
+  const startBossBattle = (targetOverride?: ArenaHunterProfile) => {
+    const rawTarget = targetOverride || selectedBoss;
+    const boss = localizeHunterTarget(rawTarget, language);
     playArenaSfx('click', muted);
-    setBossDeck((prev) => randomizeBossDeck(prev.length > 0 ? prev : starterPack.bossQuestions));
+    setBossDeck((prev) => randomizeHunterDeck(prev.length > 0 ? prev : starterPack.bossQuestions));
     setPlayerHp(100);
     setBossHp(boss.maxHp);
     setBossGhostHp(boss.maxHp);
@@ -685,7 +721,7 @@ export function ArenaPage() {
           withSmallConfetti: true,
         });
         triggerCelebration({
-          kind: 'bossDefeat',
+          kind: 'hunterVictory',
           bossName: selectedBoss.name,
           xpGained: selectedBoss.rewardXp,
           coinsGained: selectedBoss.rewardCoins,
@@ -695,10 +731,10 @@ export function ArenaPage() {
           selectedBoss.rewardCoins,
           copy.bossDefeatedToast(selectedBoss.name),
           {
-            mode: 'boss',
+            mode: 'hunter',
             totalItems: Math.max(1, bossTurnsCount),
             correctCount: Math.max(1, bossCorrectCount),
-            bossDefeated: true,
+            hunterDefeated: true,
           }
         ).catch(() => {});
       }
@@ -731,7 +767,7 @@ export function ArenaPage() {
     setAiError(null);
     if (sourceMode === 'starter') {
       applyStarterPack(starterPackId);
-      if (activeTab === 'boss') {
+      if (activeTab === 'hunter') {
         startBossBattle();
       }
       setArenaStep('play');
@@ -740,7 +776,7 @@ export function ArenaPage() {
 
     const ok = await handleGenerateWithAi(activeTab);
     if (ok) {
-      if (activeTab === 'boss') {
+      if (activeTab === 'hunter') {
         startBossBattle();
       }
       setArenaStep('play');
@@ -767,12 +803,12 @@ export function ArenaPage() {
       icon: CheckCircle2,
       iconBg: 'bg-[var(--green-light)] text-[var(--green)]',
     },
-    boss: {
+    hunter: {
       title: copy.tabBoss,
       desc: isEn
-        ? 'Answer quickly to defeat study bosses and earn bonus coins.'
-        : 'Jawab soal dengan tepat untuk mengalahkan boss dan dapat bonus koin!',
-      icon: Swords,
+        ? 'Track down study bounties, build critical Hunter combos, and earn bonus coins.'
+        : 'Lacak target perburuan soal, bangun combo Hunter, dan raih bonus koin!',
+      icon: Crosshair,
       iconBg: 'bg-[var(--pink-light)] text-[var(--pink)]',
     },
   };
@@ -797,6 +833,7 @@ export function ArenaPage() {
 
   return (
     <div className="space-y-6">
+      <FeatureOnboarding featureKey="hunter" />
       <PageHeader
         title={copy.heading}
         subtitle={
@@ -806,7 +843,12 @@ export function ArenaPage() {
               ? modeMeta[activeTab].title
               : `${modeMeta[activeTab].title} · ${deckTitle}`
         }
-        action={soundButton}
+        action={
+          <div className="flex items-center gap-2 shrink-0">
+            <FeatureHelpButton featureKey="hunter" />
+            {soundButton}
+          </div>
+        }
       />
 
       {/* ===================================================================== */}
@@ -819,7 +861,7 @@ export function ArenaPage() {
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {(['flashcards', 'quiz', 'boss'] as ArenaTab[]).map((tabId) => {
+            {(['flashcards', 'quiz', 'hunter'] as ArenaTab[]).map((tabId) => {
               const info = modeMeta[tabId];
               const Icon = info.icon;
               return (
@@ -883,7 +925,7 @@ export function ArenaPage() {
             >
               {isEn ? 'Change mode' : 'Ganti jenis latihan'}
             </Button>
-            <Badge variant={activeTab === 'boss' ? 'pink' : 'green'}>
+            <Badge variant={activeTab === 'hunter' ? 'pink' : 'green'}>
               {modeMeta[activeTab].title}
             </Badge>
           </div>
@@ -1037,15 +1079,23 @@ export function ArenaPage() {
               </div>
             )}
 
-            {/* Boss Choice when mode is Boss */}
-            {activeTab === 'boss' && (
-              <div className="pt-3 border-t border-[var(--line)] space-y-2.5">
-                <span className="block text-[13px] font-semibold text-[var(--muted)]">
-                  {copy.chooseBoss}
-                </span>
+            {/* Hunter Target Choice when mode is Hunter */}
+            {activeTab === 'hunter' && (
+              <div className="pt-3 border-t border-[var(--line)] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold text-[var(--muted)]">
+                    {copy.chooseBoss}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--green-dark)] tabular-nums">
+                    <Target className="w-3.5 h-3.5 text-[var(--pink)]" />
+                    <span>
+                      {hunterRank.rankName} · {hunterRank.xp}/{hunterRank.nextXp} XP
+                    </span>
+                  </span>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {ARENA_BOSSES.map((rawBoss) => {
-                    const boss = localizeArenaBoss(rawBoss, language);
+                  {ARENA_HUNTER_TARGETS.map((rawTarget) => {
+                    const boss = localizeHunterTarget(rawTarget, language);
                     const active = boss.id === selectedBossId;
                     return (
                       <button
@@ -1061,12 +1111,15 @@ export function ArenaPage() {
                             : 'border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)]'
                         }`}
                       >
-                        <ArenaBossVisual bossId={boss.id} state="idle" size="sm" />
+                        <ArenaHunterVisual bossId={boss.id} state="idle" size="sm" />
                         <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-[var(--pink)] truncate">
+                            {boss.rankLabel || boss.difficultyLabel}
+                          </p>
                           <p className="text-[14px] font-semibold text-[var(--ink)] truncate">
                             {boss.name}
                           </p>
-                          <p className="text-[12px] text-[var(--muted)] truncate">
+                          <p className="text-[12px] text-[var(--muted)] truncate tabular-nums">
                             {boss.difficultyLabel} · +{boss.rewardCoins} {isEn ? 'coins' : 'koin'}
                           </p>
                         </div>
@@ -1101,7 +1154,7 @@ export function ArenaPage() {
               >
                 {generating
                   ? generatingStage
-                  : activeTab === 'boss'
+                  : activeTab === 'hunter'
                     ? copy.startBattle
                     : isEn
                       ? 'Start Practice'
@@ -1597,10 +1650,10 @@ export function ArenaPage() {
                         variant="primary"
                         size="md"
                         onClick={() => {
-                          setActiveTab('boss');
+                          setActiveTab('hunter');
                           startBossBattle();
                         }}
-                        leftIcon={<Swords className="w-4 h-4" />}
+                        leftIcon={<Crosshair className="w-4 h-4" />}
                       >
                         {copy.challengeBoss}
                       </Button>
@@ -1645,17 +1698,18 @@ export function ArenaPage() {
             </section>
           )}
 
-          {/* MODE 3: BOSS BATTLE */}
-          {activeTab === 'boss' && (
+          {/* MODE 3: HUNTER CHALLENGE */}
+          {activeTab === 'hunter' && (
             <section className="space-y-5">
               {battlePhase === 'TITLE_MENU' && (
                 <Card padding="lg" className="space-y-6">
                   <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                     <div>
-                      <Badge variant="pink">
-                        <Swords className="w-3.5 h-3.5" /> {copy.bossBadge}
-                      </Badge>
-                      <h2 className="font-display text-[22px] font-semibold text-[var(--ink)] mt-2">
+                      <p className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--pink)]">
+                        <Crosshair className="w-3.5 h-3.5" />
+                        <span>{copy.bossBadge}</span>
+                      </p>
+                      <h2 className="font-display text-[22px] font-semibold text-[var(--ink)] mt-1">
                         {copy.chooseBoss}
                       </h2>
                       <p className="text-[14px] text-[var(--muted)] mt-1">{copy.chooseBossDesc}</p>
@@ -1666,14 +1720,40 @@ export function ArenaPage() {
                       size="lg"
                       onClick={() => startBossBattle()}
                       leftIcon={<Play className="w-5 h-5 fill-current" />}
+                      className="shrink-0 whitespace-nowrap"
                     >
                       {copy.startBattle}
                     </Button>
                   </div>
 
+                  {/* Hunter Rank & XP Hunt Progress Bar */}
+                  <div className="rounded-[16px] border border-[var(--line)] bg-[var(--soft)]/60 p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                      <div className="flex items-center gap-2 font-semibold text-[var(--ink)]">
+                        <Target className="w-4 h-4 text-[var(--green)]" />
+                        <span>
+                          {isEn ? 'Hunter Rank:' : 'Rank Hunter:'}{' '}
+                          <span className="text-[var(--green-dark)]">{hunterRank.rankName}</span>
+                        </span>
+                        <span className="text-[var(--muted)] font-normal">
+                          · {isEn ? 'Tier' : 'Tingkat'} {hunterRank.tierNumber}/4
+                        </span>
+                      </div>
+                      <span className="text-[12px] font-semibold text-[var(--muted)] tabular-nums">
+                        {hunterRank.xp} / {hunterRank.nextXp} XP{' '}
+                        {hunterRank.tierNumber < 4
+                          ? isEn
+                            ? `→ ${hunterRank.nextRankName}`
+                            : `→ ${hunterRank.nextRankName}`
+                          : ''}
+                      </span>
+                    </div>
+                    <ProgressBar value={hunterRank.progressPct} max={100} height="sm" />
+                  </div>
+
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    {ARENA_BOSSES.map((rawBoss) => {
-                      const boss = localizeArenaBoss(rawBoss, language);
+                    {ARENA_HUNTER_TARGETS.map((rawTarget) => {
+                      const boss = localizeHunterTarget(rawTarget, language);
                       const active = boss.id === selectedBossId;
                       return (
                         <button
@@ -1692,10 +1772,10 @@ export function ArenaPage() {
                           <div className="flex items-start justify-between gap-2">
                             <div>
                               <span
-                                className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide text-[#1F2A24]"
+                                className="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold tracking-wide text-[#1F2A24]"
                                 style={{ backgroundColor: boss.accentColor }}
                               >
-                                {boss.difficultyLabel}
+                                {boss.rankLabel || boss.difficultyLabel} · {boss.difficultyLabel}
                               </span>
                               <h3 className="font-display text-[18px] font-semibold text-[var(--ink)] mt-2">
                                 {boss.name}
@@ -1704,7 +1784,7 @@ export function ArenaPage() {
                                 {boss.subtitle}
                               </p>
                             </div>
-                            <ArenaBossVisual bossId={boss.id} state="idle" size="sm" />
+                            <ArenaHunterVisual bossId={boss.id} state="idle" size="sm" />
                           </div>
 
                           <div className="grid grid-cols-2 gap-2 pt-3 border-t border-[var(--line)] text-[13px] tabular-nums">
@@ -1882,7 +1962,7 @@ export function ArenaPage() {
                               : { duration: 0.28 }
                           }
                         >
-                          <ArenaBossVisual bossId={selectedBoss.id} state={bossAnim} size="lg" />
+                          <ArenaHunterVisual bossId={selectedBoss.id} state={bossAnim} size="lg" />
                         </motion.div>
                       </div>
                     </div>
@@ -1892,7 +1972,7 @@ export function ArenaPage() {
                     </div>
                   </div>
 
-                  {/* Boss Attack Question Card */}
+                  {/* Hunter Strike Question Card */}
                   <Card padding="lg" className="space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <Badge variant="green">
@@ -2034,7 +2114,7 @@ export function ArenaPage() {
                       </div>
                     </div>
 
-                    <ArenaBossVisual
+                    <ArenaHunterVisual
                       bossId={selectedBoss.id}
                       state={battlePhase === 'VICTORY' ? 'defeated' : 'idle'}
                       size="md"

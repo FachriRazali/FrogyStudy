@@ -66,9 +66,10 @@ export function computeServerFocusReward(durationMinutes: number): { xp: number;
 }
 
 export function computeServerArenaReward(input: {
-  mode: 'flashcards' | 'quiz' | 'boss';
+  mode: 'flashcards' | 'quiz' | 'hunter' | 'boss';
   totalItems: number;
   correctCount: number;
+  hunterDefeated?: boolean;
   bossDefeated?: boolean;
 }): { xp: number; coins: number } {
   const safeTotal = Math.max(1, Math.min(40, Math.round(input.totalItems)));
@@ -81,9 +82,10 @@ export function computeServerArenaReward(input: {
     };
   }
 
-  if (input.mode === 'boss') {
-    const victoryBonusXp = input.bossDefeated ? 70 : 15;
-    const victoryBonusCoins = input.bossDefeated ? 35 : 8;
+  if (input.mode === 'hunter' || input.mode === 'boss') {
+    const defeated = Boolean(input.hunterDefeated ?? input.bossDefeated);
+    const victoryBonusXp = defeated ? 70 : 15;
+    const victoryBonusCoins = defeated ? 35 : 8;
     return {
       xp: Math.min(200, victoryBonusXp + safeCorrect * 6),
       coins: Math.min(110, victoryBonusCoins + safeCorrect * 3),

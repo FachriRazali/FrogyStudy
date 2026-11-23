@@ -14,6 +14,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { APP_COPY } from '../lib/i18n';
 import { WeeklyWrappedModal } from '../components/WeeklyWrappedModal';
+import { FeatureHelpButton, FeatureOnboarding } from '../components/FeatureOnboarding';
 import { Badge, Button, Card, PageHeader } from '../components/ui';
 
 const COURSE_COLORS = ['#2F9E6B', '#3B6FD6', '#EC5F8C', '#B7791F', '#7C5CBF', '#23815A'];
@@ -183,11 +184,13 @@ export function StatsPage() {
 
   return (
     <div className="space-y-6">
+      <FeatureOnboarding featureKey="wrapped" />
       <PageHeader
         title={t.title}
         subtitle={t.subtitle}
         action={
           <div className="flex flex-wrap items-center gap-2">
+            <FeatureHelpButton featureKey="wrapped" />
             <Button
               variant="secondary"
               size="sm"
