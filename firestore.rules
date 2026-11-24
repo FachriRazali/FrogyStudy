@@ -298,6 +298,38 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAttendanceSchedule(data, userId, scheduleId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'courseCode', 'courseName', 'sessionType',
+          'dayOfWeek', 'startTime', 'endTime', 'allowEarlyMinutes', 'lateAfterMinutes',
+          'timezone', 'manualOverrideAllowed', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'attendanceCourseId', 'moodleCourseId', 'courseCode', 'courseName',
+          'sessionType', 'occ', 'dayOfWeek', 'startTime', 'endTime',
+          'allowEarlyMinutes', 'lateAfterMinutes', 'timezone',
+          'manualOverrideAllowed', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.id == scheduleId
+        && data.userId == userId
+        && (!('attendanceCourseId' in data) || isOptionalNullableString(data.attendanceCourseId, 128))
+        && (!('moodleCourseId' in data) || data.moodleCourseId == null || (data.moodleCourseId is int && data.moodleCourseId >= 0 && data.moodleCourseId <= 99999999))
+        && data.courseCode is string && data.courseCode.size() >= 1 && data.courseCode.size() <= 40
+        && data.courseName is string && data.courseName.size() >= 1 && data.courseName.size() <= 180
+        && data.sessionType in ['lecture', 'tutorial']
+        && (!('occ' in data) || isOptionalNullableString(data.occ, 40))
+        && data.dayOfWeek is int && data.dayOfWeek >= 0 && data.dayOfWeek <= 6
+        && data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 10
+        && data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 10
+        && data.allowEarlyMinutes is int && data.allowEarlyMinutes >= 0 && data.allowEarlyMinutes <= 120
+        && data.lateAfterMinutes is int && data.lateAfterMinutes >= 0 && data.lateAfterMinutes <= 180
+        && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 64
+        && data.manualOverrideAllowed is bool
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidLeaderboardEntry(data, userId) {
       return data.keys().hasAll(['id', 'name', 'xp', 'level', 'streakCount', 'completedFiles', 'updatedAt'])
         && data.keys().hasOnly([
@@ -662,9 +694,35 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'courseCode', 'sessionType', 'occ', 'sessionDate', 'status', 'note', 'source', 'updatedAt'
+            'courseCode', 'sessionType', 'occ', 'sessionDate', 'startTime', 'endTime',
+            'timezone', 'scheduleId', 'status', 'note', 'source', 'moodleSessionId', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(recordId) && isVerifiedOwner(userId);
+      }
+
+      // User Weekly Class Schedules (Schedule-Gated Check-In)
+      match /attendanceSchedules/{scheduleId} {
+        allow get: if isValidId(userId) && isValidId(scheduleId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(scheduleId)
+          && isVerifiedOwner(userId)
+          && isValidAttendanceSchedule(incoming(), userId, scheduleId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(scheduleId)
+          && isVerifiedOwner(userId)
+          && isValidAttendanceSchedule(incoming(), userId, scheduleId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'attendanceCourseId', 'moodleCourseId', 'courseCode', 'courseName',
+            'sessionType', 'occ', 'dayOfWeek', 'startTime', 'endTime',
+            'allowEarlyMinutes', 'lateAfterMinutes', 'timezone',
+            'manualOverrideAllowed', 'isActive', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(scheduleId) && isVerifiedOwner(userId);
       }
 
       // Append-only Economy Audit Transactions

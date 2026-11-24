@@ -1853,7 +1853,15 @@ function extractOccLabel(text) {
   return null;
 }
 function normalizeOccToken(text) {
-  return String(text || "").toLowerCase().replace(/occurrence/g, "occ").replace(/[^a-z0-9]+/g, " ").trim();
+  return String(text || "").toLowerCase().replace(/occurrence/g, "occ").replace(/\b20\d{2}\s*\/\s*20\d{2}(?:[_-]\d+)?\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+}
+function extractOccNumberTokenServer(text) {
+  const clean = normalizeOccToken(text);
+  if (!clean) return null;
+  const m = /\b(?:occ|oc|group|grp|kumpulan|tut|tutorial|g)\s*0*([0-9]+[a-z]?)\b/i.exec(clean);
+  if (m) return m[1].toLowerCase();
+  const solo = /^0*([0-9]+[a-z]?)$/.exec(clean);
+  return solo ? solo[1].toLowerCase() : null;
 }
 function classifyAttendanceSessionType(input) {
   const combined = `${input.activityName || ""} ${input.sectionName || ""} ${input.description || ""} ${input.groupName || ""}`.trim();
@@ -1878,11 +1886,12 @@ function sessionMatchesTutorialOcc(targetOcc, session) {
     return session.isMyGroup !== false;
   }
   const compactTarget = cleanTarget.replace(/\s+/g, "");
-  const occNumMatch = /\bocc\s*([0-9]+[a-z]?)\b/i.exec(cleanTarget);
-  const targetOccCompact = occNumMatch ? `occ${occNumMatch[1]}` : null;
+  const targetNum = extractOccNumberTokenServer(cleanTarget);
+  const targetOccCompact = targetNum ? `occ${targetNum}` : null;
   const haystack = [session.groupName, session.description, session.activityName].filter(Boolean).map((v) => normalizeOccToken(v)).join(" ");
   const compactHaystack = haystack.replace(/\s+/g, "");
-  if (haystack.includes(cleanTarget) || compactHaystack.includes(compactTarget) || targetOccCompact && compactHaystack.includes(targetOccCompact)) {
+  const haystackNum = extractOccNumberTokenServer(haystack);
+  if (haystack.includes(cleanTarget) || compactHaystack.includes(compactTarget) || targetOccCompact && compactHaystack.includes(targetOccCompact) || targetNum && haystackNum && targetNum === haystackNum) {
     return true;
   }
   if (session.isMyGroup === false) return false;
@@ -1891,7 +1900,11 @@ function sessionMatchesTutorialOcc(targetOcc, session) {
   );
   if (detectedInSession) {
     const normDetected = normalizeOccToken(detectedInSession).replace(/\s+/g, "");
-    if (normDetected !== compactTarget && (!targetOccCompact || !normDetected.includes(targetOccCompact))) {
+    const detectedNum = extractOccNumberTokenServer(detectedInSession);
+    if (targetNum && detectedNum && detectedNum !== targetNum) {
+      return false;
+    }
+    if (!targetNum && normDetected !== compactTarget) {
       return false;
     }
   }
@@ -2364,7 +2377,20 @@ async function autoCheckInMoodleAttendance(input) {
   const results = [];
   let submittedCount = 0;
   for (const session of openSessions) {
-    if (!session.statuses || session.statuses.length === 0) continue;
+    if (!session.statuses || session.statuses.length === 0) {
+      results.push({
+        sessionId: session.sessionId,
+        courseId: session.courseId,
+        courseShortname: session.courseShortname,
+        courseFullname: session.courseFullname,
+        statusLabel: "Present",
+        statusAcronym: "P",
+        outcome: "blocked_by_campus",
+        message: "Opsi status absensi tidak diekspos oleh SPeCTRUM API untuk sesi ini \u2014 gunakan simpan di Tracker atau buka halaman SPeCTRUM.",
+        url: session.url
+      });
+      continue;
+    }
     const chosenStatus = session.statuses.find(
       (st) => preferred.includes(st.acronym.toUpperCase()) || preferred.some((p) => st.description.toUpperCase().includes(p))
     ) || session.statuses[0];

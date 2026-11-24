@@ -20,6 +20,7 @@ import {
   getMoodleQuizzesOverview,
 } from '../lib/moodle';
 import {
+  doesOccMatch,
   evaluateSessionWindow,
   formatCountdownMs,
   generateScheduledSessions,
@@ -88,6 +89,66 @@ describe('Schedule-Gated Attendance & SPeCTRUM Full Parity', () => {
     const closed = evaluateSessionWindow(baseInput, closedMs);
     expect(closed.state).toBe('closed');
     expect(closed.remainingToCloseMs).toBe(0);
+  });
+
+  it('matches UM group labels (GROUP 3 2026/2027_1 <-> Occ 3) accurately and links scheduled session records', () => {
+    expect(doesOccMatch('GROUP 3 2026/2027_1', 'Occ 3')).toBe(true);
+    expect(doesOccMatch('Occurrence 3', 'GROUP 3 2026/2027_1')).toBe(true);
+    expect(doesOccMatch('G3', 'Occ 3')).toBe(true);
+    expect(doesOccMatch('GROUP 5 2026/2027_1', 'Occ 3')).toBe(false);
+    expect(doesOccMatch('GROUP 1 2026/2027_1', 'GROUP 3 2026/2027_1')).toBe(false);
+
+    const nowMs = zonedWallClockToUtcMs('2026-11-24', '10:30', 'Asia/Kuala_Lumpur');
+    const dow = getZonedParts(nowMs, 'Asia/Kuala_Lumpur').dayOfWeek;
+
+    const sessions = generateScheduledSessions(
+      [
+        {
+          id: 'sched_occ3',
+          userId: 'u1',
+          attendanceCourseId: 'attc_1',
+          moodleCourseId: 2001,
+          courseCode: 'WIA2001',
+          courseName: 'Database Systems',
+          sessionType: 'tutorial',
+          occ: 'GROUP 3 2026/2027_1',
+          dayOfWeek: dow,
+          startTime: '10:00',
+          endTime: '12:00',
+          allowEarlyMinutes: 0,
+          lateAfterMinutes: 15,
+          timezone: 'Asia/Kuala_Lumpur',
+          manualOverrideAllowed: true,
+          isActive: true,
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+      [
+        {
+          id: 'attrec_1',
+          userId: 'u1',
+          attendanceCourseId: 'attc_1',
+          courseCode: 'WIA2001',
+          sessionType: 'tutorial',
+          occ: 'Occ 3',
+          sessionDate: '2026-11-24',
+          status: 'present',
+          note: '',
+          source: 'manual',
+          moodleSessionId: null,
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+      [],
+      nowMs,
+      0,
+      1
+    );
+
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0].loggedRecord?.id).toBe('attrec_1');
   });
 
   it('materializes weekly recurring schedules into live sorted session windows', () => {

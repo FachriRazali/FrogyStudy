@@ -52,6 +52,8 @@ import {
   fsUpdateParticipantStatus,
   fsUpdateRoomTimer,
   fsUpsertAttendanceCourse,
+  fsUpsertAttendanceSchedule,
+  fsDeleteAttendanceSchedule,
   fsUpsertTownPresence,
   generateInviteCode,
   getTodayStr,
@@ -59,6 +61,7 @@ import {
   makeFsId,
   mapAttendanceCourseDoc,
   mapAttendanceRecordDoc,
+  mapAttendanceScheduleDoc,
   mapReferralClaimDoc,
   mapReminderDoc,
   mapStudyLogDoc,
@@ -81,6 +84,7 @@ import { APP_COPY, AppLanguage, localizeShopItem } from '../lib/i18n';
 import {
   AttendanceCourseItem,
   AttendanceRecordItem,
+  AttendanceScheduleItem,
   AttendanceStatusKey,
   CalendarReminderItem,
   DailyQuestItem,
@@ -221,6 +225,7 @@ interface AppContextValue {
   resetFeatureOnboarding: (featureKey: OnboardingFeatureKey) => Promise<void>;
   attendanceCourses: AttendanceCourseItem[];
   attendanceRecords: AttendanceRecordItem[];
+  attendanceSchedules: AttendanceScheduleItem[];
   upsertAttendanceTrackerCourse: (input: {
     id?: string;
     moodleCourseId?: number | null;
@@ -241,14 +246,20 @@ interface AppContextValue {
   }) => Promise<AttendanceCourseItem>;
   deleteAttendanceTrackerCourse: (courseId: string) => Promise<void>;
   logAttendanceTrackerRecord: (input: {
+    id?: string;
     attendanceCourseId: string;
+    course?: AttendanceCourseItem;
     sessionDate: string;
+    startTime?: string | null;
+    endTime?: string | null;
+    timezone?: string | null;
+    scheduleId?: string | null;
     status: AttendanceStatusKey;
     note?: string;
     occ?: string | null;
     source?: 'spectrum' | 'manual';
     moodleSessionId?: number | null;
-  }) => Promise<void>;
+  }) => Promise<AttendanceRecordItem>;
   updateAttendanceTrackerRecord: (
     recordId: string,
     patch: {
@@ -263,6 +274,24 @@ interface AppContextValue {
     courses: AttendanceCourseItem[],
     records: AttendanceRecordItem[]
   ) => Promise<void>;
+  upsertAttendanceScheduleItem: (input: {
+    id?: string;
+    attendanceCourseId?: string | null;
+    moodleCourseId?: number | null;
+    courseCode: string;
+    courseName: string;
+    sessionType: 'lecture' | 'tutorial';
+    occ?: string | null;
+    dayOfWeek: number;
+    startTime: string;
+    endTime: string;
+    allowEarlyMinutes?: number;
+    lateAfterMinutes?: number;
+    timezone?: string;
+    manualOverrideAllowed?: boolean;
+    isActive?: boolean;
+  }) => Promise<AttendanceScheduleItem>;
+  deleteAttendanceScheduleItem: (scheduleId: string) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -272,6 +301,7 @@ const PREVIEW_REMINDERS_KEY = 'frogystudy_preview_reminders_v1';
 const PREVIEW_PROFILE_KEY = 'frogystudy_preview_campus_v1';
 const PREVIEW_ATT_COURSES_KEY = 'frogystudy_preview_att_courses_v1';
 const PREVIEW_ATT_RECORDS_KEY = 'frogystudy_preview_att_records_v1';
+const PREVIEW_ATT_SCHEDULES_KEY = 'frogystudy_preview_att_schedules_v1';
 const ONBOARDING_STORAGE_PREFIX = 'frogystudy_feature_onboarding_v1_';
 
 function readLocalOnboarding(uid: string): OnboardingCompletedMap {
@@ -311,6 +341,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [studyRooms, setStudyRooms] = useState<StudyRoom[]>([]);
   const [attendanceCourses, setAttendanceCourses] = useState<AttendanceCourseItem[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecordItem[]>([]);
+  const [attendanceSchedules, setAttendanceSchedules] = useState<AttendanceScheduleItem[]>([]);
   const [localOnboardingOverride, setLocalOnboardingOverride] = useState<OnboardingCompletedMap>({});
 
   const [loadingUser, setLoadingUser] = useState(true);
@@ -326,6 +357,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isFirebaseMode = Boolean(firebaseUser);
   const userRef = useRef<UserProfile | null>(null);
   userRef.current = user;
+  const attendanceCoursesRef = useRef<AttendanceCourseItem[]>(attendanceCourses);
+  attendanceCoursesRef.current = attendanceCourses;
+  const attendanceRecordsRef = useRef<AttendanceRecordItem[]>(attendanceRecords);
+  attendanceRecordsRef.current = attendanceRecords;
+  const attendanceSchedulesRef = useRef<AttendanceScheduleItem[]>(attendanceSchedules);
+  attendanceSchedulesRef.current = attendanceSchedules;
   const referralCreditSyncRef = useRef<number>(-1);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -591,6 +628,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // ignore
       }
 
+      try {
+        const savedAttSchedules = await readEncryptedStorage<AttendanceScheduleItem[]>(
+          window.localStorage,
+          PREVIEW_ATT_SCHEDULES_KEY,
+          'preview_user_data',
+          finalUser.id
+        );
+        if (Array.isArray(savedAttSchedules)) {
+          setAttendanceSchedules(savedAttSchedules);
+        }
+      } catch {
+        // ignore
+      }
+
       const localOb = readLocalOnboarding(finalUser.id);
       if (Object.keys(localOb).length > 0 || finalUser.onboardingCompleted) {
         const mergedOb = { ...(finalUser.onboardingCompleted || {}), ...localOb };
@@ -620,6 +671,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         lobbyPresence?: TownPresenceEntry[];
       }>('/api/demo');
       if (!demoRes?.user) throw new Error('DEMO_UNAVAILABLE');
+      setLocalBackendAvailable(true);
       const hydratedUser = await hydratePreviewPhase4(demoRes.user);
       setUser(hydratedUser);
       setQuests(demoRes.quests || []);
@@ -819,9 +871,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (snap) => {
         const list = snap.docs.map((d) => mapAttendanceRecordDoc(d.data()));
         list.sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
+        attendanceRecordsRef.current = list;
         setAttendanceRecords(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/attendanceRecords`)
+    );
+
+    const unsubAttSchedules = onSnapshot(
+      query(collection(db, `users/${uid}/attendanceSchedules`), where('userId', '==', uid)),
+      (snap) => {
+        const list = snap.docs.map((d) => mapAttendanceScheduleDoc(d.data()));
+        list.sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime));
+        attendanceSchedulesRef.current = list;
+        setAttendanceSchedules(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/attendanceSchedules`)
     );
 
     return () => {
@@ -838,6 +902,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       unsubStudyRooms();
       unsubAttCourses();
       unsubAttRecords();
+      unsubAttSchedules();
     };
   }, [authReady, firebaseUser, loadLocalBackend]);
 
@@ -2352,9 +2417,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // --- ATTENDANCE TRACKER CRUD (SQLite/Serverless + Firestore + Encrypted Preview Fallback) ---
   const persistPreviewAtt = useCallback(
-    async (courses: AttendanceCourseItem[], records: AttendanceRecordItem[]) => {
+    async (
+      courses: AttendanceCourseItem[],
+      records: AttendanceRecordItem[],
+      schedules: AttendanceScheduleItem[] = attendanceSchedulesRef.current
+    ) => {
       if (typeof window === 'undefined' || !window.localStorage) return;
-      const uid = user?.id || 'demo_preview';
+      const uid = userRef.current?.id || 'demo_preview';
       try {
         await writeEncryptedStorage(
           window.localStorage,
@@ -2370,11 +2439,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           'preview_user_data',
           uid
         );
+        await writeEncryptedStorage(
+          window.localStorage,
+          PREVIEW_ATT_SCHEDULES_KEY,
+          schedules,
+          'preview_user_data',
+          uid
+        );
       } catch {
         // ignore storage errors
       }
     },
-    [user]
+    []
   );
 
   const upsertAttendanceTrackerCourse = useCallback(
@@ -2396,17 +2472,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       absentCount?: number;
       lastSyncedAt?: string | null;
     }): Promise<AttendanceCourseItem> => {
-      const uid = firebaseUser?.uid || user?.id || 'demo_preview';
+      const uid = firebaseUser?.uid || userRef.current?.id || 'demo_preview';
       const nowIso = new Date().toISOString();
+      const currentCourses = attendanceCoursesRef.current;
+
+      const existing = input.id
+        ? currentCourses.find((c) => c.id === input.id)
+        : input.moodleCourseId != null
+          ? currentCourses.find(
+              (c) =>
+                c.moodleCourseId === input.moodleCourseId &&
+                c.sessionType === input.sessionType
+            )
+          : currentCourses.find(
+              (c) =>
+                c.courseCode.toLowerCase() === input.courseCode.trim().toLowerCase() &&
+                c.sessionType === input.sessionType
+            );
 
       let savedCourse: AttendanceCourseItem | null = null;
       if (firebaseUser || localBackendAvailable) {
         try {
-          const endpoint = input.id
-            ? `/api/lms/attendance/courses/${encodeURIComponent(input.id)}`
+          const endpoint = existing?.id || input.id
+            ? `/api/lms/attendance/courses/${encodeURIComponent(existing?.id || input.id!)}`
             : '/api/lms/attendance/courses';
           const res = await apiRequest<{ course: AttendanceCourseItem }>(endpoint, {
-            method: input.id ? 'PATCH' : 'POST',
+            method: existing?.id || input.id ? 'PATCH' : 'POST',
             body: JSON.stringify(input),
           });
           savedCourse = res.course;
@@ -2415,58 +2506,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const existing = input.id
-        ? attendanceCourses.find((c) => c.id === input.id)
-        : input.moodleCourseId != null
-          ? attendanceCourses.find(
-              (c) =>
-                c.moodleCourseId === input.moodleCourseId &&
-                c.sessionType === input.sessionType
-            )
-          : attendanceCourses.find(
-              (c) =>
-                c.courseCode.toLowerCase() === input.courseCode.trim().toLowerCase() &&
-                c.sessionType === input.sessionType
-            );
-
       const courseId = savedCourse?.id || input.id || existing?.id || makeFsId('attc');
-      const finalCourse: AttendanceCourseItem = savedCourse || {
+      const finalCourse: AttendanceCourseItem = {
         id: courseId,
         userId: uid,
-        moodleCourseId: input.moodleCourseId ?? existing?.moodleCourseId ?? null,
-        courseCode: input.courseCode.trim().slice(0, 40),
-        courseName: input.courseName.trim().slice(0, 180),
+        moodleCourseId:
+          input.moodleCourseId ?? savedCourse?.moodleCourseId ?? existing?.moodleCourseId ?? null,
+        courseCode: (savedCourse?.courseCode || input.courseCode).trim().slice(0, 40),
+        courseName: (savedCourse?.courseName || input.courseName).trim().slice(0, 180),
         sessionType: input.sessionType,
-        occ: input.occ !== undefined ? input.occ : existing?.occ ?? null,
-        totalRequiredClasses: Math.max(1, Math.min(60, Math.round(input.totalRequiredClasses || 14))),
-        minThresholdPercent: Math.max(50, Math.min(100, Math.round(input.minThresholdPercent || 80))),
-        syncSource: input.syncSource ?? existing?.syncSource ?? 'manual',
-        apiRestricted: input.apiRestricted ?? existing?.apiRestricted ?? false,
+        occ:
+          input.occ !== undefined
+            ? input.occ
+            : savedCourse?.occ ?? existing?.occ ?? null,
+        totalRequiredClasses: Math.max(
+          1,
+          Math.min(60, Math.round(input.totalRequiredClasses || existing?.totalRequiredClasses || 14))
+        ),
+        minThresholdPercent: Math.max(
+          50,
+          Math.min(100, Math.round(input.minThresholdPercent || existing?.minThresholdPercent || 80))
+        ),
+        syncSource: input.syncSource ?? savedCourse?.syncSource ?? existing?.syncSource ?? 'manual',
+        apiRestricted: input.apiRestricted ?? savedCourse?.apiRestricted ?? existing?.apiRestricted ?? false,
         restrictionReason:
           input.restrictionReason !== undefined
             ? input.restrictionReason
-            : existing?.restrictionReason ?? null,
-        presentCount: input.presentCount ?? existing?.presentCount ?? 0,
-        lateCount: input.lateCount ?? existing?.lateCount ?? 0,
-        excusedCount: input.excusedCount ?? existing?.excusedCount ?? 0,
-        absentCount: input.absentCount ?? existing?.absentCount ?? 0,
-        lastSyncedAt: input.lastSyncedAt ?? existing?.lastSyncedAt ?? null,
-        createdAt: existing?.createdAt || nowIso,
+            : savedCourse?.restrictionReason ?? existing?.restrictionReason ?? null,
+        presentCount: input.presentCount ?? savedCourse?.presentCount ?? existing?.presentCount ?? 0,
+        lateCount: input.lateCount ?? savedCourse?.lateCount ?? existing?.lateCount ?? 0,
+        excusedCount: input.excusedCount ?? savedCourse?.excusedCount ?? existing?.excusedCount ?? 0,
+        absentCount: input.absentCount ?? savedCourse?.absentCount ?? existing?.absentCount ?? 0,
+        lastSyncedAt: input.lastSyncedAt ?? savedCourse?.lastSyncedAt ?? existing?.lastSyncedAt ?? null,
+        createdAt: existing?.createdAt || savedCourse?.createdAt || nowIso,
         updatedAt: nowIso,
       };
+
+      // Update ref & React state synchronously so immediate sequential calls never see stale closures
+      const nextCourses = [finalCourse, ...currentCourses.filter((c) => c.id !== finalCourse.id)];
+      attendanceCoursesRef.current = nextCourses;
+      setAttendanceCourses(nextCourses);
 
       if (firebaseUser) {
         await fsUpsertAttendanceCourse(firebaseUser.uid, finalCourse);
       } else {
-        setAttendanceCourses((prev) => {
-          const next = [finalCourse, ...prev.filter((c) => c.id !== finalCourse.id)];
-          void persistPreviewAtt(next, attendanceRecords);
-          return next;
-        });
+        await persistPreviewAtt(nextCourses, attendanceRecordsRef.current);
       }
       return finalCourse;
     },
-    [firebaseUser, user, localBackendAvailable, attendanceCourses, attendanceRecords, persistPreviewAtt]
+    [firebaseUser, localBackendAvailable, persistPreviewAtt]
   );
 
   const deleteAttendanceTrackerCourse = useCallback(
@@ -2480,33 +2568,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           // ignore
         }
       }
-      const courseRecs = attendanceRecords.filter((r) => r.attendanceCourseId === courseId);
+      const courseRecs = attendanceRecordsRef.current.filter(
+        (r) => r.attendanceCourseId === courseId
+      );
+      const nextCourses = attendanceCoursesRef.current.filter((c) => c.id !== courseId);
+      const nextRecords = attendanceRecordsRef.current.filter(
+        (r) => r.attendanceCourseId !== courseId
+      );
+      attendanceCoursesRef.current = nextCourses;
+      attendanceRecordsRef.current = nextRecords;
+      setAttendanceCourses(nextCourses);
+      setAttendanceRecords(nextRecords);
+
       if (firebaseUser) {
         await fsDeleteAttendanceCourse(firebaseUser.uid, courseId, courseRecs);
         return;
       }
-      const nextCourses = attendanceCourses.filter((c) => c.id !== courseId);
-      const nextRecords = attendanceRecords.filter((r) => r.attendanceCourseId !== courseId);
-      setAttendanceCourses(nextCourses);
-      setAttendanceRecords(nextRecords);
       await persistPreviewAtt(nextCourses, nextRecords);
     },
-    [firebaseUser, localBackendAvailable, attendanceCourses, attendanceRecords, persistPreviewAtt]
+    [firebaseUser, localBackendAvailable, persistPreviewAtt]
   );
 
   const logAttendanceTrackerRecord = useCallback(
     async (input: {
+      id?: string;
       attendanceCourseId: string;
+      course?: AttendanceCourseItem;
       sessionDate: string;
+      startTime?: string | null;
+      endTime?: string | null;
+      timezone?: string | null;
+      scheduleId?: string | null;
       status: AttendanceStatusKey;
       note?: string;
       occ?: string | null;
       source?: 'spectrum' | 'manual';
       moodleSessionId?: number | null;
-    }) => {
-      const course = attendanceCourses.find((c) => c.id === input.attendanceCourseId);
+    }): Promise<AttendanceRecordItem> => {
+      const course =
+        input.course ||
+        attendanceCoursesRef.current.find((c) => c.id === input.attendanceCourseId);
       if (!course) throw new Error('Course not found in attendance tracker.');
-      const uid = firebaseUser?.uid || user?.id || 'demo_preview';
+      const uid = firebaseUser?.uid || userRef.current?.id || 'demo_preview';
       const nowIso = new Date().toISOString();
 
       let serverResult: { record: AttendanceRecordItem; course: AttendanceCourseItem } | null = null;
@@ -2528,17 +2631,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const existingCourseRecs = attendanceRecords.filter(
+      const existingCourseRecs = attendanceRecordsRef.current.filter(
         (r) => r.attendanceCourseId === course.id
       );
       const recordItem: AttendanceRecordItem = serverResult?.record || {
-        id: makeFsId('attr'),
+        id: input.id && /^[a-zA-Z0-9_-]{3,128}$/.test(input.id) ? input.id : makeFsId('attr'),
         userId: uid,
         attendanceCourseId: course.id,
         courseCode: course.courseCode,
         sessionType: course.sessionType,
         occ: input.occ !== undefined ? input.occ : course.occ ?? null,
         sessionDate: input.sessionDate.slice(0, 32),
+        startTime: input.startTime ? input.startTime.slice(0, 10) : null,
+        endTime: input.endTime ? input.endTime.slice(0, 10) : null,
+        timezone: input.timezone ? input.timezone.slice(0, 64) : null,
+        scheduleId: input.scheduleId ? input.scheduleId.slice(0, 128) : null,
         status: input.status,
         note: (input.note ?? '').slice(0, 240),
         source: input.source === 'spectrum' ? 'spectrum' : 'manual',
@@ -2547,22 +2654,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updatedAt: nowIso,
       };
 
-      if (firebaseUser) {
-        await fsLogAttendanceRecord(
-          firebaseUser.uid,
-          course,
-          recordItem,
-          existingCourseRecs
-        );
-        return;
-      }
-
       const nextRecords = [
         recordItem,
-        ...attendanceRecords.filter((r) => r.id !== recordItem.id),
+        ...attendanceRecordsRef.current.filter((r) => r.id !== recordItem.id),
       ];
       const courseRecsAfter = nextRecords.filter((r) => r.attendanceCourseId === course.id);
-      const updatedCourse: AttendanceCourseItem = serverResult?.course || {
+      const updatedCourse: AttendanceCourseItem = {
         ...course,
         presentCount: courseRecsAfter.filter((r) => r.status === 'present').length,
         lateCount: courseRecsAfter.filter((r) => r.status === 'late').length,
@@ -2570,14 +2667,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         absentCount: courseRecsAfter.filter((r) => r.status === 'absent').length,
         updatedAt: nowIso,
       };
-      const nextCourses = attendanceCourses.map((c) =>
-        c.id === course.id ? updatedCourse : c
-      );
+      const nextCourses = [
+        updatedCourse,
+        ...attendanceCoursesRef.current.filter((c) => c.id !== course.id),
+      ];
+      attendanceRecordsRef.current = nextRecords;
+      attendanceCoursesRef.current = nextCourses;
       setAttendanceRecords(nextRecords);
       setAttendanceCourses(nextCourses);
+
+      if (firebaseUser) {
+        await fsLogAttendanceRecord(
+          firebaseUser.uid,
+          course,
+          recordItem,
+          existingCourseRecs
+        );
+        return recordItem;
+      }
+
       await persistPreviewAtt(nextCourses, nextRecords);
+      return recordItem;
     },
-    [attendanceCourses, attendanceRecords, firebaseUser, user, localBackendAvailable, persistPreviewAtt]
+    [firebaseUser, localBackendAvailable, persistPreviewAtt]
   );
 
   const updateAttendanceTrackerRecord = useCallback(
@@ -2590,9 +2702,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         occ?: string | null;
       }
     ) => {
-      const targetRec = attendanceRecords.find((r) => r.id === recordId);
+      const targetRec = attendanceRecordsRef.current.find((r) => r.id === recordId);
       if (!targetRec) return;
-      const course = attendanceCourses.find((c) => c.id === targetRec.attendanceCourseId);
+      const course = attendanceCoursesRef.current.find(
+        (c) => c.id === targetRec.attendanceCourseId
+      );
       if (!course) return;
 
       if (firebaseUser || localBackendAvailable) {
@@ -2606,22 +2720,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const existingCourseRecs = attendanceRecords.filter(
+      const existingCourseRecs = attendanceRecordsRef.current.filter(
         (r) => r.attendanceCourseId === course.id
       );
-      if (firebaseUser) {
-        await fsUpdateAttendanceRecord(
-          firebaseUser.uid,
-          course,
-          recordId,
-          patch,
-          existingCourseRecs
-        );
-        return;
-      }
-
       const nowIso = new Date().toISOString();
-      const nextRecords = attendanceRecords.map((r) =>
+      const nextRecords = attendanceRecordsRef.current.map((r) =>
         r.id === recordId
           ? {
               ...r,
@@ -2634,7 +2737,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           : r
       );
       const courseRecsAfter = nextRecords.filter((r) => r.attendanceCourseId === course.id);
-      const nextCourses = attendanceCourses.map((c) =>
+      const nextCourses = attendanceCoursesRef.current.map((c) =>
         c.id === course.id
           ? {
               ...c,
@@ -2646,18 +2749,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }
           : c
       );
+      attendanceRecordsRef.current = nextRecords;
+      attendanceCoursesRef.current = nextCourses;
       setAttendanceRecords(nextRecords);
       setAttendanceCourses(nextCourses);
+
+      if (firebaseUser) {
+        await fsUpdateAttendanceRecord(
+          firebaseUser.uid,
+          course,
+          recordId,
+          patch,
+          existingCourseRecs
+        );
+        return;
+      }
+
       await persistPreviewAtt(nextCourses, nextRecords);
     },
-    [attendanceRecords, attendanceCourses, firebaseUser, localBackendAvailable, persistPreviewAtt]
+    [firebaseUser, localBackendAvailable, persistPreviewAtt]
   );
 
   const deleteAttendanceTrackerRecord = useCallback(
     async (recordId: string) => {
-      const targetRec = attendanceRecords.find((r) => r.id === recordId);
+      const targetRec = attendanceRecordsRef.current.find((r) => r.id === recordId);
       if (!targetRec) return;
-      const course = attendanceCourses.find((c) => c.id === targetRec.attendanceCourseId);
+      const course = attendanceCoursesRef.current.find(
+        (c) => c.id === targetRec.attendanceCourseId
+      );
       if (!course) return;
 
       if (firebaseUser || localBackendAvailable) {
@@ -2670,22 +2789,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const existingCourseRecs = attendanceRecords.filter(
+      const existingCourseRecs = attendanceRecordsRef.current.filter(
         (r) => r.attendanceCourseId === course.id
       );
-      if (firebaseUser) {
-        await fsDeleteAttendanceRecord(
-          firebaseUser.uid,
-          course,
-          recordId,
-          existingCourseRecs
-        );
-        return;
-      }
-
-      const nextRecords = attendanceRecords.filter((r) => r.id !== recordId);
+      const nextRecords = attendanceRecordsRef.current.filter((r) => r.id !== recordId);
       const courseRecsAfter = nextRecords.filter((r) => r.attendanceCourseId === course.id);
-      const nextCourses = attendanceCourses.map((c) =>
+      const nextCourses = attendanceCoursesRef.current.map((c) =>
         c.id === course.id
           ? {
               ...c,
@@ -2697,39 +2806,201 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }
           : c
       );
+      attendanceRecordsRef.current = nextRecords;
+      attendanceCoursesRef.current = nextCourses;
       setAttendanceRecords(nextRecords);
       setAttendanceCourses(nextCourses);
+
+      if (firebaseUser) {
+        await fsDeleteAttendanceRecord(
+          firebaseUser.uid,
+          course,
+          recordId,
+          existingCourseRecs
+        );
+        return;
+      }
+
       await persistPreviewAtt(nextCourses, nextRecords);
     },
-    [attendanceRecords, attendanceCourses, firebaseUser, localBackendAvailable, persistPreviewAtt]
+    [firebaseUser, localBackendAvailable, persistPreviewAtt]
   );
 
   const applySyncedTrackerSnapshot = useCallback(
     async (courses: AttendanceCourseItem[], records: AttendanceRecordItem[]) => {
+      // Merge server snapshot with existing local/Firestore courses so manual-only courses are preserved
+      const incomingCourseIds = new Set(courses.map((c) => c.id));
+      const mergedCourses = [
+        ...courses,
+        ...attendanceCoursesRef.current.filter((c) => !incomingCourseIds.has(c.id)),
+      ];
+      const incomingRecordIds = new Set(records.map((r) => r.id));
+      const mergedRecords = [
+        ...records,
+        ...attendanceRecordsRef.current.filter((r) => !incomingRecordIds.has(r.id)),
+      ];
+
+      const existingCourseMap = new Map(attendanceCoursesRef.current.map((c) => [c.id, c]));
+      const existingRecMap = new Map(attendanceRecordsRef.current.map((r) => [r.id, r]));
+
+      attendanceCoursesRef.current = mergedCourses;
+      attendanceRecordsRef.current = mergedRecords;
+      setAttendanceCourses(mergedCourses);
+      setAttendanceRecords(mergedRecords);
+
       if (firebaseUser) {
         for (const c of courses) {
-          await fsUpsertAttendanceCourse(firebaseUser.uid, c);
+          const prev = existingCourseMap.get(c.id);
+          const changed =
+            !prev ||
+            prev.presentCount !== c.presentCount ||
+            prev.lateCount !== c.lateCount ||
+            prev.excusedCount !== c.excusedCount ||
+            prev.absentCount !== c.absentCount ||
+            prev.occ !== c.occ ||
+            prev.apiRestricted !== c.apiRestricted ||
+            prev.totalRequiredClasses !== c.totalRequiredClasses ||
+            prev.lastSyncedAt !== c.lastSyncedAt;
+          if (changed) {
+            await fsUpsertAttendanceCourse(firebaseUser.uid, c);
+          }
         }
         const recsByCourse = new Map<string, AttendanceRecordItem[]>();
-        for (const r of records) {
+        for (const r of mergedRecords) {
           const list = recsByCourse.get(r.attendanceCourseId) || [];
           list.push(r);
           recsByCourse.set(r.attendanceCourseId, list);
         }
         for (const c of courses) {
           const courseRecs = recsByCourse.get(c.id) || [];
-          for (const r of courseRecs) {
-            await fsLogAttendanceRecord(firebaseUser.uid, c, r, courseRecs);
+          for (const r of records.filter((rec) => rec.attendanceCourseId === c.id)) {
+            const prevR = existingRecMap.get(r.id);
+            const recChanged =
+              !prevR ||
+              prevR.status !== r.status ||
+              prevR.sessionDate !== r.sessionDate ||
+              prevR.note !== r.note ||
+              prevR.occ !== r.occ;
+            if (recChanged) {
+              await fsLogAttendanceRecord(firebaseUser.uid, c, r, courseRecs);
+            }
           }
         }
         return;
       }
 
-      setAttendanceCourses(courses);
-      setAttendanceRecords(records);
-      await persistPreviewAtt(courses, records);
+      await persistPreviewAtt(mergedCourses, mergedRecords);
     },
     [firebaseUser, persistPreviewAtt]
+  );
+
+  const upsertAttendanceScheduleItem = useCallback(
+    async (input: {
+      id?: string;
+      attendanceCourseId?: string | null;
+      moodleCourseId?: number | null;
+      courseCode: string;
+      courseName: string;
+      sessionType: 'lecture' | 'tutorial';
+      occ?: string | null;
+      dayOfWeek: number;
+      startTime: string;
+      endTime: string;
+      allowEarlyMinutes?: number;
+      lateAfterMinutes?: number;
+      timezone?: string;
+      manualOverrideAllowed?: boolean;
+      isActive?: boolean;
+    }): Promise<AttendanceScheduleItem> => {
+      const uid = firebaseUser?.uid || userRef.current?.id || 'demo_preview';
+      const nowIso = new Date().toISOString();
+
+      let savedSchedule: AttendanceScheduleItem | null = null;
+      if (firebaseUser || localBackendAvailable) {
+        try {
+          const res = await apiRequest<{ schedule: AttendanceScheduleItem }>(
+            '/api/lms/attendance/schedules',
+            {
+              method: 'POST',
+              body: JSON.stringify(input),
+            }
+          );
+          savedSchedule = res.schedule;
+        } catch {
+          // Continue with Firestore / local persistence
+        }
+      }
+
+      const scheduleId = savedSchedule?.id || input.id || makeFsId('attsch');
+      const finalSchedule: AttendanceScheduleItem = savedSchedule || {
+        id: scheduleId,
+        userId: uid,
+        attendanceCourseId: input.attendanceCourseId ?? null,
+        moodleCourseId: input.moodleCourseId ?? null,
+        courseCode: input.courseCode.trim().slice(0, 40),
+        courseName: input.courseName.trim().slice(0, 180),
+        sessionType: input.sessionType === 'tutorial' ? 'tutorial' : 'lecture',
+        occ: input.occ ? input.occ.trim().slice(0, 40) : null,
+        dayOfWeek: Math.max(0, Math.min(6, Math.round(input.dayOfWeek ?? 1))),
+        startTime: input.startTime.trim().slice(0, 10),
+        endTime: input.endTime.trim().slice(0, 10),
+        allowEarlyMinutes: Math.max(0, Math.min(120, Math.round(input.allowEarlyMinutes ?? 0))),
+        lateAfterMinutes: Math.max(0, Math.min(180, Math.round(input.lateAfterMinutes ?? 15))),
+        timezone: (input.timezone || 'Asia/Kuala_Lumpur').trim().slice(0, 64),
+        manualOverrideAllowed: input.manualOverrideAllowed !== false,
+        isActive: input.isActive !== false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const nextSchedules = [
+        finalSchedule,
+        ...attendanceSchedulesRef.current.filter((s) => s.id !== finalSchedule.id),
+      ].sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime));
+      attendanceSchedulesRef.current = nextSchedules;
+      setAttendanceSchedules(nextSchedules);
+
+      if (firebaseUser) {
+        await fsUpsertAttendanceSchedule(firebaseUser.uid, finalSchedule);
+      } else {
+        await persistPreviewAtt(
+          attendanceCoursesRef.current,
+          attendanceRecordsRef.current,
+          nextSchedules
+        );
+      }
+      return finalSchedule;
+    },
+    [firebaseUser, localBackendAvailable, persistPreviewAtt]
+  );
+
+  const deleteAttendanceScheduleItem = useCallback(
+    async (scheduleId: string) => {
+      if (firebaseUser || localBackendAvailable) {
+        try {
+          await apiRequest(`/api/lms/attendance/schedules/${encodeURIComponent(scheduleId)}`, {
+            method: 'DELETE',
+          });
+        } catch {
+          // ignore
+        }
+      }
+
+      const nextSchedules = attendanceSchedulesRef.current.filter((s) => s.id !== scheduleId);
+      attendanceSchedulesRef.current = nextSchedules;
+      setAttendanceSchedules(nextSchedules);
+
+      if (firebaseUser) {
+        await fsDeleteAttendanceSchedule(firebaseUser.uid, scheduleId);
+        return;
+      }
+      await persistPreviewAtt(
+        attendanceCoursesRef.current,
+        attendanceRecordsRef.current,
+        nextSchedules
+      );
+    },
+    [firebaseUser, localBackendAvailable, persistPreviewAtt]
   );
 
   return (
@@ -2812,12 +3083,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         resetFeatureOnboarding,
         attendanceCourses,
         attendanceRecords,
+        attendanceSchedules,
         upsertAttendanceTrackerCourse,
         deleteAttendanceTrackerCourse,
         logAttendanceTrackerRecord,
         updateAttendanceTrackerRecord,
         deleteAttendanceTrackerRecord,
         applySyncedTrackerSnapshot,
+        upsertAttendanceScheduleItem,
+        deleteAttendanceScheduleItem,
       }}
     >
       {children}

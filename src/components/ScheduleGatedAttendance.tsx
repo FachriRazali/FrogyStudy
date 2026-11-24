@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Edit3,
   KeyRound,
@@ -16,6 +17,8 @@ import {
 import { useApp } from '../context/AppContext';
 import {
   DEFAULT_ATTENDANCE_TIMEZONE,
+  doesOccMatch,
+  evaluateSessionWindow,
   formatCountdownMs,
   generateScheduledSessions,
   MaterializedScheduledSession,
@@ -36,15 +39,26 @@ export interface ScheduleCourseOption {
   fullname: string;
 }
 
+export interface SchedulePrefillRequest {
+  key: number;
+  courseCode: string;
+  courseName: string;
+  moodleCourseId?: number | null;
+  sessionType: AttendanceSessionType;
+  occ?: string | null;
+}
+
 interface ScheduleGatedAttendanceProps {
   courses: ScheduleCourseOption[];
   attendanceCourses: AttendanceCourseItem[];
   attendanceRecords: AttendanceRecordItem[];
   courseOccMap?: Record<string, string>;
+  filterSessionsByOcc?: boolean;
   language: 'id' | 'en';
   lmsFetch: <T>(url: string, options?: RequestInit) => Promise<T>;
   selectedSpace: 'both' | 'lecture' | 'tutorial';
   clockTick: number;
+  prefillRequest?: SchedulePrefillRequest | null;
   onSchedulesChange?: (schedules: AttendanceScheduleItem[]) => void;
   onCheckInComplete?: () => Promise<void> | void;
 }
@@ -90,19 +104,53 @@ export function ScheduleGatedAttendance({
   attendanceCourses,
   attendanceRecords,
   courseOccMap = {},
+  filterSessionsByOcc = true,
   language,
   lmsFetch,
   selectedSpace,
   clockTick,
+  prefillRequest,
   onSchedulesChange,
   onCheckInComplete,
 }: ScheduleGatedAttendanceProps) {
-  const { showToast, triggerReward, applySyncedTrackerSnapshot } = useApp();
+  const {
+    attendanceSchedules: ctxSchedules,
+    upsertAttendanceScheduleItem,
+    deleteAttendanceScheduleItem,
+    upsertAttendanceTrackerCourse,
+    logAttendanceTrackerRecord,
+    showToast,
+    triggerReward,
+    applySyncedTrackerSnapshot,
+  } = useApp();
   const isEn = language === 'en';
+  const sectionRef = useRef<HTMLElement | null>(null);
 
-  const [schedules, setSchedules] = useState<AttendanceScheduleItem[]>([]);
+  const [apiSchedules, setApiSchedules] = useState<AttendanceScheduleItem[]>([]);
   const [loadingSchedules, setLoadingSchedules] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [showTimetableList, setShowTimetableList] = useState(false);
+
+  // Merge Firestore/AppContext schedules + server API schedules (preferring latest updatedAt)
+  const schedules = useMemo(() => {
+    const map = new Map<string, AttendanceScheduleItem>();
+    for (const s of apiSchedules) {
+      map.set(s.id, s);
+    }
+    for (const s of ctxSchedules) {
+      const existing = map.get(s.id);
+      if (!existing || (s.updatedAt || '') >= (existing.updatedAt || '')) {
+        map.set(s.id, s);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      `${a.dayOfWeek}:${a.startTime}`.localeCompare(`${b.dayOfWeek}:${b.startTime}`)
+    );
+  }, [apiSchedules, ctxSchedules]);
+
+  useEffect(() => {
+    onSchedulesChange?.(schedules);
+  }, [onSchedulesChange, schedules]);
 
   // Builder form state
   const [builderOpen, setBuilderOpen] = useState(false);
@@ -137,18 +185,38 @@ export function ScheduleGatedAttendance({
         '/api/lms/attendance/schedules'
       );
       const list = Array.isArray(res.schedules) ? res.schedules : [];
-      setSchedules(list);
-      onSchedulesChange?.(list);
-    } catch (err: any) {
-      setLoadError(err?.message || (isEn ? 'Failed to load class schedules.' : 'Gagal memuat jadwal kelas.'));
+      setApiSchedules(list);
+      // Mirror any server-only schedules into AppContext/Firestore so they survive Vercel /tmp resets
+      for (const s of list) {
+        if (!ctxSchedules.some((c) => c.id === s.id)) {
+          void upsertAttendanceScheduleItem(s).catch(() => {});
+        }
+      }
+    } catch {
+      // Non-fatal: Firestore / localStorage ctxSchedules keeps working smoothly in preview/offline mode
     } finally {
       setLoadingSchedules(false);
     }
-  }, [isEn, lmsFetch, onSchedulesChange]);
+  }, [ctxSchedules, lmsFetch, upsertAttendanceScheduleItem]);
 
   useEffect(() => {
     void loadSchedules();
-  }, [loadSchedules]);
+    // Load server schedules once on mount (or when lmsFetch identity updates)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lmsFetch]);
+
+  useEffect(() => {
+    if (!prefillRequest) return;
+    setEditingScheduleId(null);
+    setSelectedPresetCode('');
+    setCourseCodeInput(prefillRequest.courseCode);
+    setCourseNameInput(prefillRequest.courseName || prefillRequest.courseCode);
+    setSessionTypeInput(prefillRequest.sessionType);
+    setOccInput(prefillRequest.occ || '');
+    setDayOfWeekInput(new Date().getDay());
+    setBuilderOpen(true);
+    sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [prefillRequest]);
 
   // Pre-select first course if builder opens empty
   const mergedCourseChoices = useMemo(() => {
@@ -255,6 +323,7 @@ export function ScheduleGatedAttendance({
     setSavingSchedule(true);
     try {
       const payload = {
+        id: editingScheduleId || undefined,
         attendanceCourseId: matchedCourse?.attendanceCourseId ?? null,
         moodleCourseId: matchedCourse?.moodleCourseId ?? null,
         courseCode: cleanCode,
@@ -271,26 +340,44 @@ export function ScheduleGatedAttendance({
         isActive: true,
       };
 
-      const res = editingScheduleId
-        ? await lmsFetch<{ schedule: AttendanceScheduleItem }>(
-            `/api/lms/attendance/schedules/${editingScheduleId}`,
-            { method: 'PATCH', body: JSON.stringify(payload) }
-          )
-        : await lmsFetch<{ schedule: AttendanceScheduleItem }>('/api/lms/attendance/schedules', {
-            method: 'POST',
-            body: JSON.stringify(payload),
-          });
+      let savedSchedule: AttendanceScheduleItem | null = null;
+      try {
+        const res = editingScheduleId
+          ? await lmsFetch<{ schedule: AttendanceScheduleItem }>(
+              `/api/lms/attendance/schedules/${editingScheduleId}`,
+              { method: 'PATCH', body: JSON.stringify(payload) }
+            )
+          : await lmsFetch<{ schedule: AttendanceScheduleItem }>('/api/lms/attendance/schedules', {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            });
+        savedSchedule = res.schedule;
+      } catch {
+        // Fallback to durable Firestore / localStorage persistence when server session/storage isn't present
+      }
 
-      const nextList = editingScheduleId
-        ? schedules.map((s) => (s.id === editingScheduleId ? res.schedule : s))
-        : [res.schedule, ...schedules];
-      setSchedules(nextList);
-      onSchedulesChange?.(nextList);
+      const durable = await upsertAttendanceScheduleItem(
+        savedSchedule
+          ? { ...savedSchedule }
+          : {
+              ...payload,
+              id: editingScheduleId || undefined,
+            }
+      );
+
+      if (savedSchedule) {
+        setApiSchedules((prev) =>
+          editingScheduleId
+            ? prev.map((s) => (s.id === editingScheduleId ? savedSchedule! : s))
+            : [savedSchedule!, ...prev.filter((s) => s.id !== savedSchedule!.id)]
+        );
+      }
+
       resetBuilder();
       setBuilderOpen(false);
       showToast(
         isEn ? 'Class schedule saved!' : 'Jadwal kelas disimpan!',
-        `${res.schedule.courseCode} · ${DAY_SHORT[language][res.schedule.dayOfWeek]} ${res.schedule.startTime}–${res.schedule.endTime}`,
+        `${durable.courseCode} · ${DAY_SHORT[language][durable.dayOfWeek]} ${durable.startTime}–${durable.endTime}`,
         'sage'
       );
     } catch (err: any) {
@@ -306,31 +393,38 @@ export function ScheduleGatedAttendance({
 
   const handleToggleScheduleActive = async (sched: AttendanceScheduleItem) => {
     try {
-      const res = await lmsFetch<{ schedule: AttendanceScheduleItem }>(
-        `/api/lms/attendance/schedules/${sched.id}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({
-            attendanceCourseId: sched.attendanceCourseId,
-            moodleCourseId: sched.moodleCourseId,
-            courseCode: sched.courseCode,
-            courseName: sched.courseName,
-            sessionType: sched.sessionType,
-            occ: sched.occ,
-            dayOfWeek: sched.dayOfWeek,
-            startTime: sched.startTime,
-            endTime: sched.endTime,
-            allowEarlyMinutes: sched.allowEarlyMinutes,
-            lateAfterMinutes: sched.lateAfterMinutes,
-            timezone: sched.timezone,
-            manualOverrideAllowed: sched.manualOverrideAllowed,
-            isActive: !sched.isActive,
-          }),
-        }
-      );
-      const nextList = schedules.map((s) => (s.id === sched.id ? res.schedule : s));
-      setSchedules(nextList);
-      onSchedulesChange?.(nextList);
+      const nextPayload = {
+        ...sched,
+        isActive: !sched.isActive,
+      };
+      try {
+        const res = await lmsFetch<{ schedule: AttendanceScheduleItem }>(
+          `/api/lms/attendance/schedules/${sched.id}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              attendanceCourseId: sched.attendanceCourseId,
+              moodleCourseId: sched.moodleCourseId,
+              courseCode: sched.courseCode,
+              courseName: sched.courseName,
+              sessionType: sched.sessionType,
+              occ: sched.occ,
+              dayOfWeek: sched.dayOfWeek,
+              startTime: sched.startTime,
+              endTime: sched.endTime,
+              allowEarlyMinutes: sched.allowEarlyMinutes,
+              lateAfterMinutes: sched.lateAfterMinutes,
+              timezone: sched.timezone,
+              manualOverrideAllowed: sched.manualOverrideAllowed,
+              isActive: !sched.isActive,
+            }),
+          }
+        );
+        setApiSchedules((prev) => prev.map((s) => (s.id === sched.id ? res.schedule : s)));
+      } catch {
+        // Continue to durable client/Firestore persistence
+      }
+      await upsertAttendanceScheduleItem(nextPayload);
     } catch (err: any) {
       showToast(isEn ? 'Update failed' : 'Gagal memperbarui', err?.message || '', 'error');
     }
@@ -339,10 +433,13 @@ export function ScheduleGatedAttendance({
   const handleDeleteSchedule = async (id: string) => {
     setDeletingId(id);
     try {
-      await lmsFetch(`/api/lms/attendance/schedules/${id}`, { method: 'DELETE' });
-      const nextList = schedules.filter((s) => s.id !== id);
-      setSchedules(nextList);
-      onSchedulesChange?.(nextList);
+      try {
+        await lmsFetch(`/api/lms/attendance/schedules/${id}`, { method: 'DELETE' });
+      } catch {
+        // Ignore 404 from stateless serverless restart and delete from durable store
+      }
+      setApiSchedules((prev) => prev.filter((s) => s.id !== id));
+      await deleteAttendanceScheduleItem(id);
       showToast(isEn ? 'Schedule removed' : 'Jadwal dihapus', undefined, 'sage');
     } catch (err: any) {
       showToast(isEn ? 'Failed to delete schedule' : 'Gagal menghapus jadwal', err?.message || '', 'error');
@@ -352,9 +449,22 @@ export function ScheduleGatedAttendance({
   };
 
   const filteredSchedules = useMemo(() => {
-    if (selectedSpace === 'both') return schedules;
-    return schedules.filter((s) => s.sessionType === selectedSpace);
-  }, [schedules, selectedSpace]);
+    return schedules.filter((s) => {
+      if (selectedSpace !== 'both' && s.sessionType !== selectedSpace) return false;
+      if (filterSessionsByOcc && s.occ?.trim()) {
+        const matched = courses.find(
+          (c) =>
+            (s.moodleCourseId && c.moodleCourseId === s.moodleCourseId) ||
+            c.shortname.toLowerCase() === s.courseCode.toLowerCase()
+        );
+        const targetOcc = matched ? courseOccMap[matched.id] : undefined;
+        if (targetOcc?.trim() && !doesOccMatch(s.occ, targetOcc)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [schedules, selectedSpace, filterSessionsByOcc, courses, courseOccMap]);
 
   const materializedSessions = useMemo(
     () =>
@@ -381,53 +491,154 @@ export function ScheduleGatedAttendance({
     const draftKey = item.id;
     const chosenStatus: AttendanceStatusKey =
       statusDrafts[draftKey] || (item.window.isLateWindow ? 'late' : 'present');
+
+    // Enforce strict Schedule-Gated window validation before any submission
+    const currentWin = evaluateSessionWindow(
+      {
+        sessionDate: item.sessionDate,
+        startTime: item.startTime,
+        endTime: item.endTime,
+        allowEarlyMinutes: item.allowEarlyMinutes,
+        lateAfterMinutes: item.lateAfterMinutes,
+        timezone: item.timezone,
+      },
+      Date.now()
+    );
+    const manualAllowed = Boolean(allowManualOverride && item.manualOverrideAllowed);
+    if (currentWin.state === 'upcoming') {
+      showToast(
+        isEn ? 'Check-in locked' : 'Check-in terkunci',
+        isEn
+          ? `Window opens at ${currentWin.opensAtLabel}`
+          : `Jendela dibuka pukul ${currentWin.opensAtLabel}`,
+        'error'
+      );
+      return;
+    }
+    if (currentWin.state === 'closed' && !manualAllowed) {
+      showToast(
+        isEn ? 'Check-in closed' : 'Check-in ditutup',
+        isEn
+          ? `Class window closed at ${currentWin.closesAtLabel}`
+          : `Jam kelas telah berakhir pukul ${currentWin.closesAtLabel}`,
+        'error'
+      );
+      return;
+    }
+
+    const effectiveStatus: AttendanceStatusKey =
+      chosenStatus === 'present' && currentWin.isLateWindow && !manualAllowed
+        ? 'late'
+        : chosenStatus;
+
     setCheckingInId(draftKey);
     try {
-      const res = await lmsFetch<{
+      let apiRes: {
         record: AttendanceRecordItem;
         course: AttendanceCourseItem;
         reward?: RewardEvent | null;
-      }>('/api/lms/attendance/check-in', {
-        method: 'POST',
-        body: JSON.stringify({
-          scheduleId: item.scheduleId,
-          attendanceCourseId: item.attendanceCourseId || undefined,
-          moodleCourseId: item.moodleCourseId,
-          courseCode: item.courseCode,
-          courseName: item.courseName,
-          sessionType: item.sessionType,
-          occ: item.occ,
-          sessionDate: item.sessionDate,
-          startTime: item.startTime,
-          endTime: item.endTime,
-          allowEarlyMinutes: item.allowEarlyMinutes,
-          lateAfterMinutes: item.lateAfterMinutes,
-          timezone: item.timezone,
-          status: chosenStatus,
-          password: passwordDrafts[draftKey]?.trim() || undefined,
-          note: noteDrafts[draftKey]?.trim() || undefined,
-          allowManualOverride,
-        }),
-      });
+        moodleSynced?: boolean;
+      } | null = null;
+      try {
+        apiRes = await lmsFetch<{
+          record: AttendanceRecordItem;
+          course: AttendanceCourseItem;
+          reward?: RewardEvent | null;
+          moodleSynced?: boolean;
+        }>('/api/lms/attendance/check-in', {
+          method: 'POST',
+          body: JSON.stringify({
+            scheduleId: item.scheduleId,
+            attendanceCourseId: item.attendanceCourseId || undefined,
+            moodleCourseId: item.moodleCourseId,
+            courseCode: item.courseCode,
+            courseName: item.courseName,
+            sessionType: item.sessionType,
+            occ: item.occ,
+            sessionDate: item.sessionDate,
+            startTime: item.startTime,
+            endTime: item.endTime,
+            allowEarlyMinutes: item.allowEarlyMinutes,
+            lateAfterMinutes: item.lateAfterMinutes,
+            timezone: item.timezone,
+            status: effectiveStatus,
+            password: passwordDrafts[draftKey]?.trim() || undefined,
+            note: noteDrafts[draftKey]?.trim() || undefined,
+            allowManualOverride: manualAllowed,
+          }),
+        });
+      } catch (apiErr: any) {
+        const msg = String(apiErr?.message || '');
+        const isHardReject = /password|kata sandi|kode|salah|belum dibuka|sudah ditutup/i.test(msg);
+        if (isHardReject) {
+          throw apiErr;
+        }
+        // Fallback smoothly to durable Firestore/localStorage check-in if serverless backend is stateless/offline
+      }
 
       setOverrideOpenId(null);
 
-      // Sync unified tracker snapshot so percentages & records update immediately
+      // Ensure durable tracker state in Firestore/AppContext always reflects this check-in immediately
+      const existingCourse = attendanceCourses.find(
+        (c) =>
+          (item.attendanceCourseId && c.id === item.attendanceCourseId) ||
+          (c.courseCode.toLowerCase() === item.courseCode.toLowerCase() &&
+            c.sessionType === item.sessionType)
+      );
+      const ensuredCourse =
+        existingCourse ||
+        (await upsertAttendanceTrackerCourse({
+          id: apiRes?.course?.id,
+          moodleCourseId: item.moodleCourseId ?? null,
+          courseCode: item.courseCode,
+          courseName: item.courseName,
+          sessionType: item.sessionType,
+          occ: item.occ ?? null,
+          totalRequiredClasses: 14,
+          minThresholdPercent: 80,
+          syncSource: apiRes?.moodleSynced ? 'spectrum' : 'manual',
+        }));
+
+      const recorded = await logAttendanceTrackerRecord({
+        id: apiRes?.record?.id,
+        attendanceCourseId: ensuredCourse.id,
+        course: ensuredCourse,
+        sessionDate: item.sessionDate,
+        startTime: item.startTime,
+        endTime: item.endTime,
+        timezone: item.timezone,
+        scheduleId: item.scheduleId,
+        status: apiRes?.record?.status ?? effectiveStatus,
+        note:
+          noteDrafts[draftKey]?.trim() ||
+          apiRes?.record?.note ||
+          (manualAllowed
+            ? isEn
+              ? 'Manual override check-in'
+              : 'Override manual setelah jam kelas'
+            : isEn
+              ? 'Scheduled class check-in'
+              : 'Check-in terjadwal'),
+        occ: item.occ ?? ensuredCourse.occ ?? null,
+        source: apiRes?.moodleSynced ? 'spectrum' : 'manual',
+      });
+
+      // Also refresh server tracker snapshot if available
       try {
         const tracker = await lmsFetch<{
           courses: AttendanceCourseItem[];
           records: AttendanceRecordItem[];
         }>('/api/lms/attendance/tracker');
-        if (tracker?.courses && tracker?.records) {
+        if (tracker?.courses?.length || tracker?.records?.length) {
           await applySyncedTrackerSnapshot(tracker.courses, tracker.records);
         }
       } catch {
         // non-blocking
       }
 
-      if (res.reward) {
+      if (apiRes?.reward) {
         triggerReward(
-          res.reward,
+          apiRes.reward,
           isEn
             ? `Checked in: ${item.courseCode}!`
             : `Presensi tercatat: ${item.courseCode}!`
@@ -435,7 +646,7 @@ export function ScheduleGatedAttendance({
       } else {
         showToast(
           isEn ? 'Attendance recorded!' : 'Presensi berhasil dicatat!',
-          `${item.courseCode} · ${getStatusLabel(res.record.status, isEn)}`,
+          `${item.courseCode} · ${getStatusLabel(recorded.status, isEn)}`,
           'sage'
         );
       }
@@ -452,7 +663,10 @@ export function ScheduleGatedAttendance({
   };
 
   return (
-    <section className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] overflow-hidden divide-y divide-[var(--line)]">
+    <section
+      ref={sectionRef}
+      className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] overflow-hidden divide-y divide-[var(--line)]"
+    >
       {/* Header */}
       <div className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0">
@@ -1000,13 +1214,23 @@ export function ScheduleGatedAttendance({
               })}
             </div>
 
-            {/* Saved Weekly Schedule Management List */}
-            <div className="pt-3 border-t border-[var(--line)] space-y-2">
-              <p className="text-[12px] font-bold uppercase tracking-wider text-[var(--muted)]">
-                {isEn
-                  ? `Configured Weekly Timetables (${filteredSchedules.length})`
-                  : `Daftar Jadwal Mingguan Aktif (${filteredSchedules.length})`}
-              </p>
+            {/* Saved Weekly Schedule Management List (Collapsible) */}
+            <div className="pt-2 border-t border-[var(--line)] space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setShowTimetableList((v) => !v)}
+                className="w-full flex items-center justify-between gap-2 text-[12px] font-bold uppercase tracking-wider text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer py-1"
+              >
+                <span>
+                  {isEn
+                    ? `Weekly Timetables (${filteredSchedules.length})`
+                    : `Jadwal Mingguan Tersimpan (${filteredSchedules.length})`}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 transition-transform ${showTimetableList ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {showTimetableList && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {filteredSchedules.map((sched) => (
                   <div
@@ -1073,6 +1297,7 @@ export function ScheduleGatedAttendance({
                   </div>
                 ))}
               </div>
+              )}
             </div>
           </>
         )}

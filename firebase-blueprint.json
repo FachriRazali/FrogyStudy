@@ -730,6 +730,36 @@
         "id", "userId", "attendanceCourseId", "courseCode", "sessionType",
         "sessionDate", "status", "note", "source", "createdAt", "updatedAt"
       ]
+    },
+    "AttendanceSchedule": {
+      "title": "AttendanceSchedule",
+      "description": "Recurring weekly class timetable window for schedule-gated attendance check-in.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attendanceCourseId": { "type": "string", "maxLength": 128 },
+        "moodleCourseId": { "type": "integer" },
+        "courseCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "courseName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "sessionType": { "type": "string", "enum": ["lecture", "tutorial"] },
+        "occ": { "type": "string", "maxLength": 40 },
+        "dayOfWeek": { "type": "integer" },
+        "startTime": { "type": "string", "minLength": 4, "maxLength": 10 },
+        "endTime": { "type": "string", "minLength": 4, "maxLength": 10 },
+        "allowEarlyMinutes": { "type": "integer" },
+        "lateAfterMinutes": { "type": "integer" },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "manualOverrideAllowed": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "courseCode", "courseName", "sessionType",
+        "dayOfWeek", "startTime", "endTime", "allowEarlyMinutes", "lateAfterMinutes",
+        "timezone", "manualOverrideAllowed", "isActive", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -780,6 +810,10 @@
     "/users/{userId}/attendanceRecords/{recordId}": {
       "schema": { "$ref": "#/entities/AttendanceRecord" },
       "description": "Individual attendance session logs per course."
+    },
+    "/users/{userId}/attendanceSchedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/AttendanceSchedule" },
+      "description": "Recurring weekly class timetable schedules per user."
     },
     "/leaderboard/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },

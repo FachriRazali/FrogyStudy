@@ -20,6 +20,7 @@ import { SHOP_CATALOG, ShopCatalogItem } from './shopCatalog';
 import {
   AttendanceCourseItem,
   AttendanceRecordItem,
+  AttendanceScheduleItem,
   CalendarReminderItem,
   DailyQuestItem,
   FileStatus,
@@ -1894,10 +1895,37 @@ export function mapAttendanceRecordDoc(data: Record<string, any>): AttendanceRec
     sessionType: data.sessionType === 'tutorial' ? 'tutorial' : 'lecture',
     occ: data.occ ? String(data.occ) : null,
     sessionDate: String(data.sessionDate || getTodayStr()),
+    startTime: data.startTime ? String(data.startTime) : null,
+    endTime: data.endTime ? String(data.endTime) : null,
+    timezone: data.timezone ? String(data.timezone) : null,
+    scheduleId: data.scheduleId ? String(data.scheduleId) : null,
     status,
     note: String(data.note || ''),
     source: data.source === 'spectrum' ? 'spectrum' : 'manual',
     moodleSessionId: typeof data.moodleSessionId === 'number' ? data.moodleSessionId : null,
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapAttendanceScheduleDoc(data: Record<string, any>): AttendanceScheduleItem {
+  return {
+    id: String(data.id),
+    userId: String(data.userId),
+    attendanceCourseId: data.attendanceCourseId ? String(data.attendanceCourseId) : null,
+    moodleCourseId: typeof data.moodleCourseId === 'number' ? data.moodleCourseId : null,
+    courseCode: String(data.courseCode || ''),
+    courseName: String(data.courseName || ''),
+    sessionType: data.sessionType === 'tutorial' ? 'tutorial' : 'lecture',
+    occ: data.occ ? String(data.occ) : null,
+    dayOfWeek: Math.max(0, Math.min(6, Math.round(Number(data.dayOfWeek ?? 1)))),
+    startTime: String(data.startTime || '10:00'),
+    endTime: String(data.endTime || '12:00'),
+    allowEarlyMinutes: Math.max(0, Math.min(120, Math.round(Number(data.allowEarlyMinutes ?? 0)))),
+    lateAfterMinutes: Math.max(0, Math.min(180, Math.round(Number(data.lateAfterMinutes ?? 15)))),
+    timezone: String(data.timezone || 'Asia/Kuala_Lumpur'),
+    manualOverrideAllowed: data.manualOverrideAllowed !== false,
+    isActive: data.isActive !== false,
     createdAt: tsToIso(data.createdAt),
     updatedAt: tsToIso(data.updatedAt),
   };
@@ -1987,6 +2015,10 @@ export async function fsLogAttendanceRecord(
   input: {
     id?: string;
     sessionDate: string;
+    startTime?: string | null;
+    endTime?: string | null;
+    timezone?: string | null;
+    scheduleId?: string | null;
     status: AttendanceRecordItem['status'];
     note?: string;
     occ?: string | null;
@@ -2007,6 +2039,10 @@ export async function fsLogAttendanceRecord(
       sessionType: course.sessionType,
       occ: input.occ !== undefined ? input.occ : course.occ ?? null,
       sessionDate: input.sessionDate.slice(0, 32),
+      startTime: input.startTime ? input.startTime.slice(0, 10) : null,
+      endTime: input.endTime ? input.endTime.slice(0, 10) : null,
+      timezone: input.timezone ? input.timezone.slice(0, 64) : null,
+      scheduleId: input.scheduleId ? input.scheduleId.slice(0, 128) : null,
       status: input.status,
       note: (input.note ?? '').slice(0, 240),
       source: input.source === 'spectrum' ? 'spectrum' : 'manual',
@@ -2018,22 +2054,46 @@ export async function fsLogAttendanceRecord(
       nextRec,
       ...existingRecordsForCourse.filter((r) => r.id !== recordId),
     ];
+    const recordRef = doc(db, `users/${uid}/attendanceRecords`, recordId);
+    const existingSnap = await getDoc(recordRef);
     const batch = writeBatch(db);
-    batch.set(doc(db, `users/${uid}/attendanceRecords`, recordId), {
-      id: recordId,
-      userId: uid,
-      attendanceCourseId: course.id,
-      courseCode: course.courseCode.slice(0, 40),
-      sessionType: course.sessionType,
-      occ: nextRec.occ ? nextRec.occ.slice(0, 40) : null,
-      sessionDate: nextRec.sessionDate,
-      status: nextRec.status,
-      note: nextRec.note,
-      source: nextRec.source,
-      moodleSessionId: nextRec.moodleSessionId,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    if (existingSnap.exists()) {
+      batch.update(recordRef, {
+        courseCode: course.courseCode.slice(0, 40),
+        sessionType: course.sessionType,
+        occ: nextRec.occ ? nextRec.occ.slice(0, 40) : null,
+        sessionDate: nextRec.sessionDate,
+        startTime: nextRec.startTime ?? null,
+        endTime: nextRec.endTime ?? null,
+        timezone: nextRec.timezone ?? null,
+        scheduleId: nextRec.scheduleId ?? null,
+        status: nextRec.status,
+        note: nextRec.note,
+        source: nextRec.source,
+        moodleSessionId: nextRec.moodleSessionId ?? null,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(recordRef, {
+        id: recordId,
+        userId: uid,
+        attendanceCourseId: course.id,
+        courseCode: course.courseCode.slice(0, 40),
+        sessionType: course.sessionType,
+        occ: nextRec.occ ? nextRec.occ.slice(0, 40) : null,
+        sessionDate: nextRec.sessionDate,
+        startTime: nextRec.startTime ?? null,
+        endTime: nextRec.endTime ?? null,
+        timezone: nextRec.timezone ?? null,
+        scheduleId: nextRec.scheduleId ?? null,
+        status: nextRec.status,
+        note: nextRec.note,
+        source: nextRec.source,
+        moodleSessionId: nextRec.moodleSessionId ?? null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
     batch.update(doc(db, `users/${uid}/attendanceCourses`, course.id), {
       presentCount: merged.filter((r) => r.status === 'present').length,
       lateCount: merged.filter((r) => r.status === 'late').length,
@@ -2118,6 +2178,74 @@ export async function fsDeleteAttendanceRecord(
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function fsUpsertAttendanceSchedule(
+  uid: string,
+  input: {
+    id?: string;
+    attendanceCourseId?: string | null;
+    moodleCourseId?: number | null;
+    courseCode: string;
+    courseName: string;
+    sessionType?: 'lecture' | 'tutorial';
+    occ?: string | null;
+    dayOfWeek: number;
+    startTime: string;
+    endTime: string;
+    allowEarlyMinutes?: number;
+    lateAfterMinutes?: number;
+    timezone?: string;
+    manualOverrideAllowed?: boolean;
+    isActive?: boolean;
+  }
+): Promise<string> {
+  const scheduleId =
+    input.id && /^[a-zA-Z0-9_-]{3,128}$/.test(input.id) ? input.id : makeFsId('attsch');
+  const path = `users/${uid}/attendanceSchedules/${scheduleId}`;
+  const ref = doc(db, `users/${uid}/attendanceSchedules`, scheduleId);
+  try {
+    const snap = await getDoc(ref);
+    const payloadBase = {
+      attendanceCourseId: input.attendanceCourseId ? input.attendanceCourseId.slice(0, 128) : null,
+      moodleCourseId: typeof input.moodleCourseId === 'number' ? input.moodleCourseId : null,
+      courseCode: input.courseCode.trim().slice(0, 40),
+      courseName: input.courseName.trim().slice(0, 180),
+      sessionType: input.sessionType === 'tutorial' ? 'tutorial' : 'lecture',
+      occ: input.occ ? input.occ.trim().slice(0, 40) : null,
+      dayOfWeek: Math.max(0, Math.min(6, Math.round(input.dayOfWeek ?? 1))),
+      startTime: input.startTime.trim().slice(0, 10),
+      endTime: input.endTime.trim().slice(0, 10),
+      allowEarlyMinutes: Math.max(0, Math.min(120, Math.round(input.allowEarlyMinutes ?? 0))),
+      lateAfterMinutes: Math.max(0, Math.min(180, Math.round(input.lateAfterMinutes ?? 15))),
+      timezone: (input.timezone || 'Asia/Kuala_Lumpur').trim().slice(0, 64),
+      manualOverrideAllowed: input.manualOverrideAllowed !== false,
+      isActive: input.isActive !== false,
+      updatedAt: serverTimestamp(),
+    };
+    if (snap.exists()) {
+      await updateDoc(ref, payloadBase);
+    } else {
+      await setDoc(ref, {
+        id: scheduleId,
+        userId: uid,
+        ...payloadBase,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+  return scheduleId;
+}
+
+export async function fsDeleteAttendanceSchedule(uid: string, scheduleId: string) {
+  const path = `users/${uid}/attendanceSchedules/${scheduleId}`;
+  try {
+    await deleteDoc(doc(db, `users/${uid}/attendanceSchedules`, scheduleId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }

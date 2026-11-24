@@ -9,6 +9,47 @@ import type {
 
 export const DEFAULT_ATTENDANCE_TIMEZONE = 'Asia/Kuala_Lumpur';
 
+export function normalizeOccToken(raw: string | undefined | null): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/\boccurrence\b/g, 'occ')
+    .replace(/\b20\d{2}\s*\/\s*20\d{2}(?:[_-]\d+)?\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function extractOccNumberToken(raw: string | undefined | null): string | null {
+  const cleaned = normalizeOccToken(raw);
+  if (!cleaned) return null;
+  const m = /\b(?:occ(?:urrence)?|oc|group|grp|kumpulan|tut|tutorial|g)\s*0*([0-9]+[a-z]?)\b/i.exec(cleaned);
+  if (m) return m[1].toLowerCase();
+  const solo = /^0*([0-9]+[a-z]?)$/.exec(cleaned);
+  return solo ? solo[1].toLowerCase() : null;
+}
+
+export function doesOccMatch(
+  candidateOcc: string | undefined | null,
+  targetOcc: string | undefined | null
+): boolean {
+  const cleanTarget = normalizeOccToken(targetOcc);
+  if (!cleanTarget || cleanTarget === 'all' || cleanTarget === 'semua') return true;
+  const cleanCand = normalizeOccToken(candidateOcc);
+  if (!cleanCand || cleanCand === 'all' || cleanCand === 'semua') return true;
+
+  const targetNum = extractOccNumberToken(cleanTarget);
+  const candNum = extractOccNumberToken(cleanCand);
+  if (targetNum && candNum) return targetNum === candNum;
+
+  const compactTarget = cleanTarget.replace(/\s+/g, '');
+  const compactCand = cleanCand.replace(/\s+/g, '');
+  return (
+    cleanCand.includes(cleanTarget) ||
+    cleanTarget.includes(cleanCand) ||
+    compactCand.includes(compactTarget) ||
+    compactTarget.includes(compactCand)
+  );
+}
+
 export interface ZonedDateParts {
   year: number;
   month: number;
@@ -288,7 +329,7 @@ export function generateScheduledSessions(
           if (!sameCourse) return false;
           if (r.sessionType !== sched.sessionType) return false;
           if (r.sessionDate.slice(0, 10) !== candidateYmd) return false;
-          if (sched.occ && r.occ && sched.occ.trim().toLowerCase() !== r.occ.trim().toLowerCase()) {
+          if (sched.occ && r.occ && !doesOccMatch(r.occ, sched.occ)) {
             return false;
           }
           return true;

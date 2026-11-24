@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { calculateAttendanceSummary, formatAttendanceWarning } from '../lib/attendanceMath';
+import { doesOccMatch } from '../lib/attendanceSchedule';
 import {
   AttendanceCourseItem,
   AttendanceRecordItem,
@@ -38,6 +39,15 @@ interface ManualAttendanceTrackerProps {
   onReconnectSpectrum?: () => void;
   filterSpace?: 'both' | 'lecture' | 'tutorial';
   searchQuery?: string;
+  courseOccMap?: Record<string, string>;
+  filterSessionsByOcc?: boolean;
+  moodleCourses?: Array<{
+    id: string;
+    moodleCourseId: number;
+    shortname: string;
+    fullname?: string;
+  }>;
+  hideSyncButton?: boolean;
 }
 
 function getTodayDateInput(): string {
@@ -79,6 +89,10 @@ export function ManualAttendanceTracker({
   onReconnectSpectrum,
   filterSpace = 'both',
   searchQuery = '',
+  courseOccMap = {},
+  filterSessionsByOcc = true,
+  moodleCourses = [],
+  hideSyncButton = false,
 }: ManualAttendanceTrackerProps) {
   const {
     attendanceCourses,
@@ -117,10 +131,23 @@ export function ManualAttendanceTracker({
   const [editRecordNote, setEditRecordNote] = useState('');
   const [savingRecordEdit, setSavingRecordEdit] = useState(false);
 
+  const [importingMoodleCourses, setImportingMoodleCourses] = useState(false);
+
   const visibleCourses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return attendanceCourses.filter((c) => {
       if (filterSpace !== 'both' && c.sessionType !== filterSpace) return false;
+      if (filterSessionsByOcc && c.occ?.trim()) {
+        const matched = moodleCourses.find(
+          (mc) =>
+            (c.moodleCourseId && mc.moodleCourseId === c.moodleCourseId) ||
+            mc.shortname.toLowerCase() === c.courseCode.toLowerCase()
+        );
+        const targetOcc = matched ? courseOccMap[matched.id] : undefined;
+        if (targetOcc?.trim() && !doesOccMatch(c.occ, targetOcc)) {
+          return false;
+        }
+      }
       if (!q) return true;
       return (
         c.courseCode.toLowerCase().includes(q) ||
@@ -128,7 +155,22 @@ export function ManualAttendanceTracker({
         (c.occ || '').toLowerCase().includes(q)
       );
     });
-  }, [attendanceCourses, filterSpace, searchQuery]);
+  }, [attendanceCourses, filterSpace, searchQuery, filterSessionsByOcc, moodleCourses, courseOccMap]);
+
+  const unaddedMoodleCourses = useMemo(() => {
+    if (moodleCourses.length === 0) return [];
+    const targetType: AttendanceSessionType = filterSpace === 'tutorial' ? 'tutorial' : 'lecture';
+    return moodleCourses.filter((mc) => {
+      return !attendanceCourses.some((ac) => {
+        const sameCourse =
+          (mc.moodleCourseId && ac.moodleCourseId === mc.moodleCourseId) ||
+          ac.courseCode.trim().toLowerCase() === mc.shortname.trim().toLowerCase();
+        if (!sameCourse) return false;
+        if (filterSpace === 'both') return true;
+        return ac.sessionType === targetType;
+      });
+    });
+  }, [attendanceCourses, filterSpace, moodleCourses]);
 
   const recordsByCourse = useMemo(() => {
     const map = new Map<string, AttendanceRecordItem[]>();
@@ -212,6 +254,75 @@ export function ManualAttendanceTracker({
     }
   };
 
+  const handleQuickImportCourse = async (
+    mc: { id: string; moodleCourseId: number; shortname: string; fullname?: string },
+    targetType?: AttendanceSessionType
+  ) => {
+    const sessionType: AttendanceSessionType =
+      targetType || (filterSpace === 'tutorial' ? 'tutorial' : 'lecture');
+    setImportingMoodleCourses(true);
+    try {
+      await upsertAttendanceTrackerCourse({
+        moodleCourseId: mc.moodleCourseId,
+        courseCode: mc.shortname.trim().toUpperCase(),
+        courseName: (mc.fullname || mc.shortname).trim(),
+        sessionType,
+        occ: courseOccMap[mc.id]?.trim() || null,
+        totalRequiredClasses: 14,
+        minThresholdPercent: 80,
+        syncSource: 'manual',
+      });
+      showToast(
+        isEn ? 'Course imported to tracker!' : 'Matkul ditambahkan ke pelacak!',
+        `${mc.shortname} · ${sessionType === 'tutorial' ? 'Tutorial' : 'Lecture'}`,
+        'sage'
+      );
+    } catch (err: any) {
+      showToast(
+        err?.message || (isEn ? 'Failed to import course' : 'Gagal menambahkan matkul'),
+        undefined,
+        'error'
+      );
+    } finally {
+      setImportingMoodleCourses(false);
+    }
+  };
+
+  const handleImportAllMoodleCourses = async () => {
+    if (unaddedMoodleCourses.length === 0) return;
+    const sessionType: AttendanceSessionType = filterSpace === 'tutorial' ? 'tutorial' : 'lecture';
+    setImportingMoodleCourses(true);
+    try {
+      for (const mc of unaddedMoodleCourses) {
+        await upsertAttendanceTrackerCourse({
+          moodleCourseId: mc.moodleCourseId,
+          courseCode: mc.shortname.trim().toUpperCase(),
+          courseName: (mc.fullname || mc.shortname).trim(),
+          sessionType,
+          occ: courseOccMap[mc.id]?.trim() || null,
+          totalRequiredClasses: 14,
+          minThresholdPercent: 80,
+          syncSource: 'manual',
+        });
+      }
+      showToast(
+        isEn
+          ? `${unaddedMoodleCourses.length} courses imported!`
+          : `${unaddedMoodleCourses.length} matkul berhasil ditambahkan!`,
+        sessionType === 'tutorial' ? 'Tutorial Tracker' : 'Lecture Tracker',
+        'sage'
+      );
+    } catch (err: any) {
+      showToast(
+        err?.message || (isEn ? 'Failed to import courses' : 'Gagal menambahkan matkul'),
+        undefined,
+        'error'
+      );
+    } finally {
+      setImportingMoodleCourses(false);
+    }
+  };
+
   const handleQuickLog = async (
     course: AttendanceCourseItem,
     status: AttendanceStatusKey,
@@ -223,6 +334,7 @@ export function ManualAttendanceTracker({
     try {
       await logAttendanceTrackerRecord({
         attendanceCourseId: course.id,
+        course,
         occ: course.occ || null,
         status,
         sessionDate: overrideDate || new Date().toISOString(),
@@ -299,7 +411,7 @@ export function ManualAttendanceTracker({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {connectedToSpectrum && onSyncNow && (
+          {!hideSyncButton && connectedToSpectrum && onSyncNow && (
             <Button
               variant="secondary"
               size="sm"
@@ -344,6 +456,46 @@ export function ManualAttendanceTracker({
         </div>
       )}
 
+      {/* Quick Import Enrolled SPeCTRUM Courses not yet in this tracker mode */}
+      {unaddedMoodleCourses.length > 0 && (
+        <div className="rounded-[14px] border border-[var(--green)]/30 bg-[var(--green-light)]/30 px-4 py-3 space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <p className="text-[12.5px] font-semibold text-[var(--ink)]">
+              {isEn
+                ? `${unaddedMoodleCourses.length} SPeCTRUM courses aren't in ${filterSpace === 'tutorial' ? 'Tutorial' : 'Lecture'} tracker yet`
+                : `${unaddedMoodleCourses.length} matkul SPeCTRUM belum masuk pelacak ${filterSpace === 'tutorial' ? 'Tutorial' : 'Lecture'}`}
+            </p>
+            <button
+              type="button"
+              disabled={importingMoodleCourses}
+              onClick={() => void handleImportAllMoodleCourses()}
+              className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-[10px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-60 text-white text-[12px] font-semibold whitespace-nowrap self-start sm:self-center cursor-pointer transition-colors"
+            >
+              {importingMoodleCourses ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <BookPlus className="w-3.5 h-3.5" />
+              )}
+              <span>{isEn ? 'Import All Courses' : 'Impor Semua Matkul'}</span>
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {unaddedMoodleCourses.map((mc) => (
+              <button
+                key={mc.id}
+                type="button"
+                disabled={importingMoodleCourses}
+                onClick={() => void handleQuickImportCourse(mc)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)] text-[12px] font-semibold text-[var(--ink)] cursor-pointer transition-colors"
+              >
+                <Plus className="w-3 h-3 text-[var(--green)]" />
+                <span>{mc.shortname}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Course Cards Grid */}
       {visibleCourses.length === 0 ? (
         <div className="rounded-[16px] border border-dashed border-[var(--line)] bg-[var(--soft)]/45 p-6 text-center space-y-3">
@@ -357,14 +509,24 @@ export function ManualAttendanceTracker({
             <p className="text-[13px] text-[var(--muted)]">
               {connectedToSpectrum
                 ? isEn
-                  ? 'Click "Sync Now" to pull your SPeCTRUM courses automatically, or click "Add Course" to start tracking manually.'
-                  : 'Klik "Sync Sekarang" untuk menarik matkul dari SPeCTRUM, atau klik "Tambah Matkul" untuk mulai secara manual.'
+                  ? 'Import your SPeCTRUM courses above, click "Sync Now", or click "Add Course" to start tracking manually.'
+                  : 'Impor matkul SPeCTRUM di atas, klik "Sync Sekarang", atau klik "Tambah Matkul" untuk mulai secara manual.'
                 : isEn
                   ? 'Click "Add Course" to track class attendance against the 80% threshold, even without connecting SPeCTRUM.'
                   : 'Klik "Tambah Matkul" untuk memantau persentase kehadiran terhadap batas 80% tanpa harus terhubung ke SPeCTRUM.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2">
+            {unaddedMoodleCourses.length > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void handleImportAllMoodleCourses()}
+                disabled={importingMoodleCourses}
+              >
+                {isEn ? 'Import SPeCTRUM Courses' : 'Impor Matkul SPeCTRUM'}
+              </Button>
+            )}
             {connectedToSpectrum && onSyncNow && (
               <Button variant="secondary" size="sm" onClick={() => void onSyncNow()} disabled={syncingNow}>
                 {isEn ? 'Sync Now' : 'Sync Sekarang'}
@@ -528,14 +690,26 @@ export function ManualAttendanceTracker({
                   </div>
                 </div>
 
-                {/* Safe-Miss / Deficit Warning */}
-                <div className={`rounded-[10px] border px-3 py-2 text-[12.5px] font-medium flex items-start gap-2 ${warningPanelCls}`}>
-                  {summary.statusLevel === 'safe' ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                {/* Safe-Miss / Deficit Warning & Latest Fill Status */}
+                <div className={`rounded-[10px] border px-3 py-2 text-[12.5px] font-medium flex flex-col gap-1 ${warningPanelCls}`}>
+                  <div className="flex items-start gap-2">
+                    {summary.statusLevel === 'safe' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    )}
+                    <span>{warningText}</span>
+                  </div>
+                  {courseRecords[0] && (
+                    <span className="text-[11.5px] opacity-85 pl-6 tabular-nums">
+                      {isEn ? 'Last logged:' : 'Terakhir diisi:'}{' '}
+                      <strong>{statusMeta(courseRecords[0].status, isEn).label}</strong> ·{' '}
+                      {new Date(courseRecords[0].sessionDate).toLocaleDateString(
+                        isEn ? 'en-US' : 'id-ID',
+                        { day: 'numeric', month: 'short' }
+                      )}
+                    </span>
                   )}
-                  <span>{warningText}</span>
                 </div>
 
                 {/* 1-Click Session Logging Actions */}
