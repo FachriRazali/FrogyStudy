@@ -35,17 +35,12 @@ interface QuizAnswerRecord {
   estimatedPage: number;
 }
 
-/**
- * Latihan (/arena) — PRD LIT v0.2 §5.6
- * - Hunter Mode hidden behind FEATURE_P2 (not shown here).
- * - Two clean entry cards: Flashcard and Kuis ("dari: [nama materi]").
- * - Results: score ring, Sala/Lumi reaction, "Konsep yang perlu diulang" linking to exact reader page.
- */
 export function ArenaPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { files, firebaseUser, awardArenaReward, showToast } = useApp();
+  const { files, firebaseUser, language, awardArenaReward, showToast } = useApp();
   const { prefs } = useLitWorkspace();
+  const isEn = language === 'en';
 
   const initialFileId = searchParams.get('fileId') || files[0]?.id || '';
   const [selectedFileId, setSelectedFileId] = useState<string>(initialFileId);
@@ -59,7 +54,6 @@ export function ArenaPage() {
   const [mode, setMode] = useState<PracticeMode>('flashcards');
   const [generating, setGenerating] = useState(false);
 
-  // Active decks
   const [deckTitle, setDeckTitle] = useState<string>('');
   const [activeMaterialId, setActiveMaterialId] = useState<string | null>(null);
   const [flashcards, setFlashcards] = useState<ArenaFlashcard[]>(ARENA_STARTER_PACKS[0].flashcards);
@@ -67,14 +61,12 @@ export function ArenaPage() {
     buildRandomizedStarterQuiz(ARENA_STARTER_PACKS[0], 'mcq', 5)
   );
 
-  // Flashcard state
   const [cardIndex, setCardIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [knownIds, setKnownIds] = useState<Set<string>>(new Set());
   const [reviewIds, setReviewIds] = useState<Set<string>>(new Set());
   const [fcDone, setFcDone] = useState(false);
 
-  // Quiz state
   const [qIndex, setQIndex] = useState(0);
   const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
   const [records, setRecords] = useState<QuizAnswerRecord[]>([]);
@@ -91,9 +83,7 @@ export function ArenaPage() {
   );
 
   const currentSourceLabel =
-    sourceKind === 'file' && selectedFile
-      ? selectedFile.title
-      : selectedStarter.title;
+    sourceKind === 'file' && selectedFile ? selectedFile.title : selectedStarter.title;
 
   const mascotName = getMascotDisplayName(prefs.mascotKind, prefs.mascotNickname);
 
@@ -135,7 +125,7 @@ export function ArenaPage() {
             sourceText: contextText,
             questionCount,
             quizFormat: 'mcq',
-            language: 'id',
+            language,
           }),
         });
 
@@ -151,8 +141,10 @@ export function ArenaPage() {
         }
       } catch {
         showToast(
-          'Memakai paket latihan cadangan',
-          'Materi belum bisa diproses AI — latihan tetap siap dijalankan.',
+          isEn ? 'Using fallback practice pack' : 'Memakai paket latihan cadangan',
+          isEn
+            ? 'AI could not process this file yet — practice is still ready to go.'
+            : 'Materi belum bisa diproses AI — latihan tetap siap dijalankan.',
           'sage'
         );
       } finally {
@@ -163,7 +155,6 @@ export function ArenaPage() {
       setDeckTitle(selectedStarter.title);
     }
 
-    // Fallback or starter pack
     setFlashcards(selectedStarter.flashcards);
     setQuizQuestions(buildRandomizedStarterQuiz(selectedStarter, 'mcq', questionCount));
     setView('play');
@@ -183,11 +174,16 @@ export function ArenaPage() {
     } else {
       setFcDone(true);
       const finalKnown = known ? knownIds.size + 1 : knownIds.size;
-      void awardArenaReward(40, 20, 'Sesi Flashcard selesai', {
-        mode: 'flashcards',
-        totalItems: flashcards.length,
-        correctCount: finalKnown,
-      });
+      void awardArenaReward(
+        40,
+        20,
+        isEn ? 'Flashcard session completed' : 'Sesi Flashcard selesai',
+        {
+          mode: 'flashcards',
+          totalItems: flashcards.length,
+          correctCount: finalKnown,
+        }
+      );
     }
   };
 
@@ -208,11 +204,16 @@ export function ArenaPage() {
     } else {
       setQuizDone(true);
       const correctCount = records.filter((r) => r.isCorrect).length;
-      void awardArenaReward(50 + correctCount * 10, 25, 'Kuis Latihan selesai', {
-        mode: 'quiz',
-        totalItems: quizQuestions.length,
-        correctCount,
-      });
+      void awardArenaReward(
+        50 + correctCount * 10,
+        25,
+        isEn ? 'Practice quiz completed' : 'Kuis Latihan selesai',
+        {
+          mode: 'quiz',
+          totalItems: quizQuestions.length,
+          correctCount,
+        }
+      );
     }
   };
 
@@ -221,24 +222,30 @@ export function ArenaPage() {
     return (
       <div className="space-y-6">
         <div className="space-y-1">
-          <h1 className="font-display text-[26px] font-bold text-[var(--ink)]">Latihan</h1>
+          <h1 className="font-display text-[26px] font-bold text-[var(--ink)]">
+            {isEn ? 'Practice' : 'Latihan'}
+          </h1>
           <p className="text-[14px] text-[var(--muted)]">
-            Uji ingatanmu lewat Flashcard atau Kuis singkat langsung dari materi kuliah.
+            {isEn
+              ? 'Test your recall with Flashcards or quick Quizzes built directly from your study materials.'
+              : 'Uji ingatanmu lewat Flashcard atau Kuis singkat langsung dari materi kuliah.'}
           </p>
         </div>
 
         {/* Source picker */}
         <Card padding="md" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-[13.5px] font-semibold text-[var(--ink)]">Sumber materi</span>
+            <span className="text-[13.5px] font-semibold text-[var(--ink)]">
+              {isEn ? 'Material source' : 'Sumber materi'}
+            </span>
             <SegmentedControl<'file' | 'starter'>
               size="sm"
               value={sourceKind}
               onChange={setSourceKind}
-              ariaLabel="Pilih sumber latihan"
+              ariaLabel={isEn ? 'Choose practice source' : 'Pilih sumber latihan'}
               options={[
-                { value: 'file', label: `Materiku (${files.length})` },
-                { value: 'starter', label: 'Contoh bawaan' },
+                { value: 'file', label: isEn ? `My files (${files.length})` : `Materiku (${files.length})` },
+                { value: 'starter', label: isEn ? 'Starter packs' : 'Contoh bawaan' },
               ]}
             />
           </div>
@@ -248,7 +255,7 @@ export function ArenaPage() {
               <select
                 value={selectedFile?.id || ''}
                 onChange={(e) => setSelectedFileId(e.target.value)}
-                aria-label="Pilih file materi"
+                aria-label={isEn ? 'Select study file' : 'Pilih file materi'}
                 className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
               >
                 {files.map((f) => (
@@ -260,10 +267,12 @@ export function ArenaPage() {
             ) : (
               <div className="rounded-[10px] border border-dashed border-[var(--line)] p-4 flex items-center justify-between gap-3">
                 <p className="text-[13px] text-[var(--muted)]">
-                  Kamu belum mengunggah materi. Unggah PDF/slide atau coba paket contoh bawaan.
+                  {isEn
+                    ? 'You have not uploaded any materials yet. Upload a PDF/slide deck or try a starter pack.'
+                    : 'Kamu belum mengunggah materi. Unggah PDF/slide atau coba paket contoh bawaan.'}
                 </p>
                 <Button variant="secondary" size="sm" onClick={() => navigate('/drive')}>
-                  Unggah
+                  {isEn ? 'Upload' : 'Unggah'}
                 </Button>
               </div>
             )
@@ -271,7 +280,7 @@ export function ArenaPage() {
             <select
               value={starterPackId}
               onChange={(e) => setStarterPackId(e.target.value)}
-              aria-label="Pilih paket latihan bawaan"
+              aria-label={isEn ? 'Select starter pack' : 'Pilih paket latihan bawaan'}
               className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
             >
               {ARENA_STARTER_PACKS.map((p) => (
@@ -283,7 +292,9 @@ export function ArenaPage() {
           )}
 
           <div className="flex items-center justify-between gap-3 pt-1">
-            <span className="text-[13px] font-medium text-[var(--muted)]">Jumlah soal kuis</span>
+            <span className="text-[13px] font-medium text-[var(--muted)]">
+              {isEn ? 'Quiz question count' : 'Jumlah soal kuis'}
+            </span>
             <div className="flex items-center gap-1.5">
               {([5, 10, 15] as const).map((cnt) => (
                 <button
@@ -303,7 +314,7 @@ export function ArenaPage() {
           </div>
         </Card>
 
-        {/* Two clean entry cards: Flashcard & Kuis */}
+        {/* Two clean entry cards: Flashcard & Quiz */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Card padding="lg" className="flex flex-col justify-between gap-5">
             <div className="space-y-3">
@@ -311,12 +322,16 @@ export function ArenaPage() {
                 <Layers className="w-5 h-5" />
               </div>
               <div className="space-y-1">
-                <h2 className="font-display text-[20px] font-bold text-[var(--ink)]">Flashcard</h2>
+                <h2 className="font-display text-[20px] font-bold text-[var(--ink)]">
+                  {isEn ? 'Flashcards' : 'Flashcard'}
+                </h2>
                 <p className="text-[12.5px] font-medium text-[var(--brand)] truncate">
-                  dari: {currentSourceLabel}
+                  {isEn ? 'from' : 'dari'}: {currentSourceLabel}
                 </p>
                 <p className="text-[13.5px] text-[var(--muted)] leading-relaxed pt-1">
-                  Balik kartu konsep satu per satu dan tandai mana yang sudah kamu ingat atau perlu diulang.
+                  {isEn
+                    ? 'Flip concept cards one by one and mark which ones you know or need to review.'
+                    : 'Balik kartu konsep satu per satu dan tandai mana yang sudah kamu ingat atau perlu diulang.'}
                 </p>
               </div>
             </div>
@@ -328,7 +343,13 @@ export function ArenaPage() {
               onClick={() => void startSession('flashcards')}
               rightIcon={<ArrowRight className="w-4 h-4" />}
             >
-              {generating && mode === 'flashcards' ? 'Menyiapkan kartu...' : 'Mulai Flashcard'}
+              {generating && mode === 'flashcards'
+                ? isEn
+                  ? 'Preparing cards...'
+                  : 'Menyiapkan kartu...'
+                : isEn
+                  ? 'Start Flashcards'
+                  : 'Mulai Flashcard'}
             </Button>
           </Card>
 
@@ -338,12 +359,16 @@ export function ArenaPage() {
                 <Sparkles className="w-5 h-5" />
               </div>
               <div className="space-y-1">
-                <h2 className="font-display text-[20px] font-bold text-[var(--ink)]">Kuis</h2>
+                <h2 className="font-display text-[20px] font-bold text-[var(--ink)]">
+                  {isEn ? 'Quiz' : 'Kuis'}
+                </h2>
                 <p className="text-[12.5px] font-medium text-[var(--action-deep)] truncate">
-                  dari: {currentSourceLabel}
+                  {isEn ? 'from' : 'dari'}: {currentSourceLabel}
                 </p>
                 <p className="text-[13.5px] text-[var(--muted)] leading-relaxed pt-1">
-                  {questionCount} soal pilihan ganda dengan pembahasan singkat dan tautan langsung ke halaman yang perlu diulang.
+                  {isEn
+                    ? `${questionCount} multiple-choice questions with short explanations and direct links back to the pages to review.`
+                    : `${questionCount} soal pilihan ganda dengan pembahasan singkat dan tautan langsung ke halaman yang perlu diulang.`}
                 </p>
               </div>
             </div>
@@ -355,7 +380,13 @@ export function ArenaPage() {
               onClick={() => void startSession('quiz')}
               rightIcon={<ArrowRight className="w-4 h-4" />}
             >
-              {generating && mode === 'quiz' ? 'Membuat soal...' : 'Mulai Kuis'}
+              {generating && mode === 'quiz'
+                ? isEn
+                  ? 'Generating quiz...'
+                  : 'Membuat soal...'
+                : isEn
+                  ? 'Start Quiz'
+                  : 'Mulai Kuis'}
             </Button>
           </Card>
         </div>
@@ -369,7 +400,7 @@ export function ArenaPage() {
     const card = flashcards[cardIndex];
     const knownCount = knownIds.size;
     const scorePct = total > 0 ? Math.round((knownCount / total) * 100) : 0;
-    const reaction = getQuizReactionLine(prefs.mascotKind, scorePct);
+    const reaction = getQuizReactionLine(prefs.mascotKind, scorePct, language);
 
     if (fcDone) {
       const reviewCards = flashcards.filter((c) => reviewIds.has(c.id));
@@ -392,7 +423,9 @@ export function ArenaPage() {
             {reviewCards.length > 0 && (
               <div className="text-left pt-3 border-t border-[var(--line)] space-y-2.5">
                 <h2 className="text-[13px] font-semibold uppercase tracking-[0.05em] text-[var(--muted)]">
-                  Konsep yang perlu diulang ({reviewCards.length})
+                  {isEn
+                    ? `Concepts to review (${reviewCards.length})`
+                    : `Konsep yang perlu diulang (${reviewCards.length})`}
                 </h2>
                 <div className="space-y-2">
                   {reviewCards.map((c, idx) => (
@@ -409,7 +442,7 @@ export function ArenaPage() {
                           to={`/viewer/${activeMaterialId}?page=${idx + 1}`}
                           className="text-[12px] font-semibold text-[var(--brand)] hover:underline shrink-0"
                         >
-                          Buka hal. {idx + 1}
+                          {isEn ? `Open p. ${idx + 1}` : `Buka hal. ${idx + 1}`}
                         </Link>
                       )}
                     </div>
@@ -420,10 +453,10 @@ export function ArenaPage() {
 
             <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
               <Button variant="secondary" onClick={() => setView('home')}>
-                Kembali ke Latihan
+                {isEn ? 'Back to Practice' : 'Kembali ke Latihan'}
               </Button>
               <Button variant="primary" onClick={() => void startSession('flashcards')}>
-                Ulangi Flashcard
+                {isEn ? 'Retry Flashcards' : 'Ulangi Flashcard'}
               </Button>
             </div>
           </Card>
@@ -440,10 +473,10 @@ export function ArenaPage() {
             className="inline-flex items-center gap-1.5 min-h-[40px] text-[13.5px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Kembali</span>
+            <span>{isEn ? 'Back' : 'Kembali'}</span>
           </button>
           <span className="font-mono text-[13px] font-semibold tabular-nums text-[var(--muted)]">
-            Kartu {cardIndex + 1} / {total}
+            {isEn ? `Card ${cardIndex + 1} / ${total}` : `Kartu ${cardIndex + 1} / ${total}`}
           </span>
           <button
             type="button"
@@ -452,15 +485,17 @@ export function ArenaPage() {
               setCardIndex(0);
               setFlipped(false);
             }}
-            aria-label="Acak kartu"
+            aria-label={isEn ? 'Shuffle cards' : 'Acak kartu'}
             className="inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--brand)] hover:underline cursor-pointer"
           >
             <Shuffle className="w-3.5 h-3.5" />
-            <span>Acak</span>
+            <span>{isEn ? 'Shuffle' : 'Acak'}</span>
           </button>
         </div>
 
-        <p className="text-[12.5px] text-[var(--muted)] truncate">dari: {deckTitle}</p>
+        <p className="text-[12.5px] text-[var(--muted)] truncate">
+          {isEn ? 'from' : 'dari'}: {deckTitle}
+        </p>
 
         {card && (
           <button
@@ -469,24 +504,30 @@ export function ArenaPage() {
             className="w-full min-h-[260px] rounded-[16px] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-card)] p-7 flex flex-col items-center justify-center text-center gap-4 cursor-pointer hover:border-[var(--brand)]/40 transition-colors"
           >
             <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--brand)]">
-              {flipped ? 'Jawaban' : 'Pertanyaan · Ketuk untuk balik'}
+              {flipped
+                ? isEn
+                  ? 'Answer'
+                  : 'Jawaban'
+                : isEn
+                  ? 'Question · Tap to flip'
+                  : 'Pertanyaan · Ketuk untuk balik'}
             </span>
             <p className="font-display text-[20px] sm:text-[22px] font-bold text-[var(--ink)] leading-snug max-w-lg">
               {flipped ? card.back : card.front}
             </p>
             <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--muted)]">
               <RotateCw className="w-3.5 h-3.5" />
-              <span>Ketuk kartu untuk membalik</span>
+              <span>{isEn ? 'Tap card to flip' : 'Ketuk kartu untuk membalik'}</span>
             </span>
           </button>
         )}
 
         <div className="grid grid-cols-2 gap-3">
           <Button variant="secondary" size="lg" onClick={() => handleMarkFlashcard(false)}>
-            Perlu diulang
+            {isEn ? 'Review again' : 'Perlu diulang'}
           </Button>
           <Button variant="primary" size="lg" onClick={() => handleMarkFlashcard(true)}>
-            Sudah paham
+            {isEn ? 'Got it' : 'Sudah paham'}
           </Button>
         </div>
       </div>
@@ -498,7 +539,7 @@ export function ArenaPage() {
   const currentQ = quizQuestions[qIndex];
   const correctTotal = records.filter((r) => r.isCorrect).length;
   const scorePct = totalQ > 0 ? Math.round((correctTotal / totalQ) * 100) : 0;
-  const reaction = getQuizReactionLine(prefs.mascotKind, scorePct);
+  const reaction = getQuizReactionLine(prefs.mascotKind, scorePct, language);
   const missedRecords = records.filter((r) => !r.isCorrect);
 
   if (quizDone) {
@@ -510,7 +551,6 @@ export function ArenaPage() {
       <div className="max-w-[640px] mx-auto space-y-6">
         <Card padding="lg" className="space-y-6">
           <div className="flex flex-col sm:flex-row items-center gap-5">
-            {/* Score ring */}
             <div className="relative w-28 h-28 flex items-center justify-center shrink-0">
               <svg className="w-full h-full -rotate-90" viewBox="0 0 112 112" aria-hidden="true">
                 <circle cx="56" cy="56" r={r} fill="none" stroke="var(--line)" strokeWidth="8" />
@@ -531,12 +571,13 @@ export function ArenaPage() {
               </span>
             </div>
 
-            {/* Mascot reaction */}
             <div className="flex items-center gap-3.5 text-center sm:text-left flex-col sm:flex-row">
               <LitMascot kind={prefs.mascotKind} mood={reaction.mood} size={68} />
               <div className="space-y-1">
                 <p className="font-mono text-[12px] font-semibold text-[var(--muted)] tabular-nums">
-                  {correctTotal} dari {totalQ} benar · {mascotName}
+                  {isEn
+                    ? `${correctTotal} of ${totalQ} correct · ${mascotName}`
+                    : `${correctTotal} dari ${totalQ} benar · ${mascotName}`}
                 </p>
                 <h1 className="font-display text-[22px] font-bold text-[var(--ink)]">
                   {reaction.headline}
@@ -546,11 +587,10 @@ export function ArenaPage() {
             </div>
           </div>
 
-          {/* Konsep yang perlu diulang linking directly to exact reader page */}
           {missedRecords.length > 0 && (
             <div className="pt-4 border-t border-[var(--line)] space-y-3">
               <h2 className="font-display text-[16px] font-bold text-[var(--ink)]">
-                Konsep yang perlu diulang
+                {isEn ? 'Concepts to review' : 'Konsep yang perlu diulang'}
               </h2>
               <div className="space-y-2.5">
                 {missedRecords.map((rec) => (
@@ -562,7 +602,8 @@ export function ArenaPage() {
                       {rec.question.question}
                     </p>
                     <p className="text-[13px] text-[var(--success)] font-medium">
-                      Jawaban benar: {rec.question.options[rec.question.correctIndex]}
+                      {isEn ? 'Correct answer' : 'Jawaban benar'}:{' '}
+                      {rec.question.options[rec.question.correctIndex]}
                     </p>
                     {rec.question.explanation && (
                       <p className="text-[12.5px] text-[var(--muted)] leading-relaxed">
@@ -575,7 +616,11 @@ export function ArenaPage() {
                         className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--brand)] hover:underline pt-1"
                       >
                         <BookOpen className="w-3.5 h-3.5" />
-                        <span>Buka materi halaman {rec.estimatedPage}</span>
+                        <span>
+                          {isEn
+                            ? `Open material page ${rec.estimatedPage}`
+                            : `Buka materi halaman ${rec.estimatedPage}`}
+                        </span>
                       </Link>
                     )}
                   </div>
@@ -586,10 +631,10 @@ export function ArenaPage() {
 
           <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
             <Button variant="secondary" onClick={() => setView('home')}>
-              Kembali ke Latihan
+              {isEn ? 'Back to Practice' : 'Kembali ke Latihan'}
             </Button>
             <Button variant="primary" onClick={() => void startSession('quiz')}>
-              Coba kuis lagi
+              {isEn ? 'Try quiz again' : 'Coba kuis lagi'}
             </Button>
           </div>
         </Card>
@@ -606,14 +651,13 @@ export function ArenaPage() {
           className="inline-flex items-center gap-1.5 min-h-[40px] text-[13.5px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Keluar kuis</span>
+          <span>{isEn ? 'Exit quiz' : 'Keluar kuis'}</span>
         </button>
         <span className="font-mono text-[13px] font-semibold tabular-nums text-[var(--brand)]">
-          Soal {qIndex + 1} / {totalQ}
+          {isEn ? `Question ${qIndex + 1} / ${totalQ}` : `Soal ${qIndex + 1} / ${totalQ}`}
         </span>
       </div>
 
-      {/* Slim progress bar */}
       <div className="h-1.5 w-full rounded-full bg-[var(--brand-50)] overflow-hidden">
         <div
           className="h-full rounded-full bg-[var(--brand)] transition-all duration-300"
@@ -625,7 +669,7 @@ export function ArenaPage() {
         <Card padding="lg" className="space-y-5">
           <div className="space-y-1.5">
             <p className="text-[12px] font-medium text-[var(--muted)] truncate">
-              dari: {deckTitle}
+              {isEn ? 'from' : 'dari'}: {deckTitle}
             </p>
             <h2 className="font-display text-[19px] sm:text-[21px] font-bold text-[var(--ink)] leading-snug">
               {currentQ.question}
@@ -683,7 +727,13 @@ export function ArenaPage() {
                   onClick={handleNextQuestion}
                   rightIcon={<ArrowRight className="w-4 h-4" />}
                 >
-                  {qIndex + 1 < totalQ ? 'Soal berikutnya' : 'Lihat hasil'}
+                  {qIndex + 1 < totalQ
+                    ? isEn
+                      ? 'Next question'
+                      : 'Soal berikutnya'
+                    : isEn
+                      ? 'View results'
+                      : 'Lihat hasil'}
                 </Button>
               </div>
             </div>

@@ -438,34 +438,46 @@ export function getDeadlineUrgency(dueIso: string, isCompleted: boolean): Deadli
   return 'indigo';
 }
 
-export function formatDeadlineCountdown(dueIso: string, isCompleted = false): string {
-  if (isCompleted) return 'Selesai';
+export function formatDeadlineCountdown(
+  dueIso: string,
+  isCompleted = false,
+  lang: 'id' | 'en' = 'id'
+): string {
+  const isEn = lang === 'en';
+  if (isCompleted) return isEn ? 'Done' : 'Selesai';
   const now = new Date();
   const due = new Date(dueIso);
-  if (Number.isNaN(due.getTime())) return 'Tanpa tanggal';
+  if (Number.isNaN(due.getTime())) return isEn ? 'No due date' : 'Tanpa tanggal';
 
   const diffMs = due.getTime() - now.getTime();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startOfDue = new Date(due.getFullYear(), due.getMonth(), due.getDate()).getTime();
   const dayDiff = Math.round((startOfDue - startOfToday) / (24 * 60 * 60 * 1000));
+  const locale = isEn ? 'en-US' : 'id-ID';
 
   if (diffMs < 0) {
     const lateDays = Math.max(1, Math.abs(dayDiff));
+    if (isEn) return dayDiff === 0 ? 'Overdue today' : `${lateDays}d overdue`;
     return dayDiff === 0 ? 'Terlambat hari ini' : `Terlambat ${lateDays} hari`;
   }
   if (dayDiff === 0) {
     const hrs = Math.floor(diffMs / (1000 * 60 * 60));
     const mins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+    if (isEn) {
+      if (hrs <= 0) return `in ${Math.max(1, mins)}m`;
+      return `in ${hrs}h ${mins}m`;
+    }
     if (hrs <= 0) return `${Math.max(1, mins)} mnt lagi`;
     return `${hrs}j ${mins}m lagi`;
   }
   if (dayDiff === 1) {
-    return `Besok · ${due.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`;
+    const timeStr = due.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+    return isEn ? `Tomorrow · ${timeStr}` : `Besok · ${timeStr}`;
   }
   if (dayDiff <= 7) {
-    return `H-${dayDiff}`;
+    return isEn ? `D-${dayDiff}` : `H-${dayDiff}`;
   }
-  return due.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+  return due.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
 }
 
 export function getUrgencyColorClasses(urgency: DeadlineUrgency): {

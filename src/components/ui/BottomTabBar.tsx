@@ -1,27 +1,26 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { Sun, CheckSquare, FolderOpen, Clock, Sparkles } from 'lucide-react';
+import { useApp } from '../../context/AppContext';
 
 const TABS = [
-  { to: '/dashboard', label: 'Hari Ini', icon: Sun },
-  { to: '/tugas', label: 'Tugas', icon: CheckSquare },
-  { to: '/drive', label: 'Materi', icon: FolderOpen },
-  { to: '/lobby', label: 'Fokus', icon: Clock },
-  { to: '/arena', label: 'Latihan', icon: Sparkles },
+  { to: '/dashboard', labelId: 'Hari Ini', labelEn: 'Today', icon: Sun },
+  { to: '/tugas', labelId: 'Tugas', labelEn: 'Tasks', icon: CheckSquare },
+  { to: '/drive', labelId: 'Materi', labelEn: 'Materials', icon: FolderOpen },
+  { to: '/lobby', labelId: 'Fokus', labelEn: 'Focus', icon: Clock },
+  { to: '/arena', labelId: 'Latihan', labelEn: 'Practice', icon: Sparkles },
 ];
 
-/**
- * Mobile Bottom Tab Bar (PRD LIT v0.2 §3):
- * Exactly 5 destinations: Hari Ini, Tugas, Materi, Fokus, Latihan.
- * Touch targets >= 44px; compact 64px height to preserve >= 85% scroll viewport.
- */
 export function BottomTabBar() {
+  const { language } = useApp();
+  const isEn = language === 'en';
+
   return (
     <nav
-      aria-label="Navigasi bawah"
+      aria-label={isEn ? 'Bottom navigation' : 'Navigasi bawah'}
       className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-[64px] bg-[var(--surface)]/95 backdrop-blur-md border-t border-[var(--line)] px-1 pb-[env(safe-area-inset-bottom)] grid grid-cols-5 items-center"
     >
-      {TABS.map(({ to, label, icon: Icon }) => (
+      {TABS.map(({ to, labelId, labelEn, icon: Icon }) => (
         <NavLink
           key={to}
           to={to}
@@ -42,7 +41,9 @@ export function BottomTabBar() {
               >
                 <Icon className="w-[20px] h-[20px] shrink-0" />
               </span>
-              <span className="text-[11px] leading-tight whitespace-nowrap">{label}</span>
+              <span className="text-[11px] leading-tight whitespace-nowrap">
+                {isEn ? labelEn : labelId}
+              </span>
             </>
           )}
         </NavLink>

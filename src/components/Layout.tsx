@@ -15,30 +15,32 @@ import { OfflineIndicator } from './OfflineIndicator';
 import { FocusPill } from './FocusPill';
 import { DeadlineRail } from './DeadlineRail';
 import { LitMascot } from './mascot/LitMascot';
+import { ThemeLangToggle } from './ThemeLangToggle';
 import { Sidebar, BottomTabBar } from './ui';
 
-const ROUTE_TITLES: Record<string, string> = {
-  '/dashboard': 'Hari Ini',
-  '/tugas': 'Tugas',
-  '/drive': 'Materi',
-  '/lobby': 'Fokus',
-  '/arena': 'Latihan',
-  '/settings': 'Profil',
-  '/integrations/lms': 'Kampus / LMS',
-  '/stats': 'Statistik',
-  '/langganan': 'Langganan',
-  '/privasi': 'Kebijakan Privasi',
-  '/syarat': 'Syarat Layanan',
+const ROUTE_TITLES: Record<string, { id: string; en: string }> = {
+  '/dashboard': { id: 'Hari Ini', en: 'Today' },
+  '/tugas': { id: 'Tugas', en: 'Tasks' },
+  '/drive': { id: 'Materi', en: 'Materials' },
+  '/lobby': { id: 'Fokus', en: 'Focus' },
+  '/arena': { id: 'Latihan', en: 'Practice' },
+  '/settings': { id: 'Profil', en: 'Profile' },
+  '/integrations/lms': { id: 'Kampus / LMS', en: 'Campus / LMS' },
+  '/stats': { id: 'Statistik', en: 'Statistics' },
+  '/langganan': { id: 'Langganan', en: 'Plans' },
+  '/privasi': { id: 'Kebijakan Privasi', en: 'Privacy Policy' },
+  '/syarat': { id: 'Syarat Layanan', en: 'Terms of Service' },
 };
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const { user, toast, dismissToast } = useApp();
+  const { user, toast, dismissToast, language } = useApp();
   const { prefs } = useLitWorkspace();
   const reducedMotion = useReducedMotionPref();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+  const isEn = language === 'en';
 
   const isStandalone =
     location.pathname === '/' || location.pathname.startsWith('/onboarding');
@@ -55,7 +57,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
     setMobileSidebarOpen(false);
   }, [location.pathname]);
 
-  const pageTitle = ROUTE_TITLES[location.pathname] || 'LIT';
+  const matchedTitle = ROUTE_TITLES[location.pathname];
+  const pageTitle = matchedTitle ? (isEn ? matchedTitle.en : matchedTitle.id) : 'LIT';
 
   const sharedOverlays = (
     <>
@@ -89,7 +92,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={dismissToast}
               className="p-1.5 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
-              aria-label="Tutup notifikasi"
+              aria-label={isEn ? 'Close notification' : 'Tutup notifikasi'}
             >
               <X className="w-4 h-4" />
             </button>
@@ -126,14 +129,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
       {/* Center Desk + Right Deadline Rail */}
       <div className="flex-1 min-w-0 flex flex-col min-h-screen lg:pl-[240px]">
         {/* Mobile Top Bar (<1024px): compact 56px height */}
-        <header className="lg:hidden sticky top-0 z-30 h-14 px-4 border-b border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-md flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="lg:hidden sticky top-0 z-30 h-14 px-3 sm:px-4 border-b border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-md flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
-              aria-label="Buka menu"
+              aria-label={isEn ? 'Open menu' : 'Buka menu'}
               aria-expanded={mobileSidebarOpen}
-              className="inline-flex items-center justify-center w-11 h-11 -ml-1.5 rounded-full text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center w-10 h-10 -ml-1 rounded-full text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -142,10 +145,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Small streak + coin counts live on Hari Ini only */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Small streak + coin counts live on Today only */}
             {isTodayPage && user && (
-              <div className="flex items-center gap-2.5 text-[12px] font-mono font-semibold tabular-nums text-[var(--muted)] mr-1">
+              <div className="hidden sm:flex items-center gap-2 text-[12px] font-mono font-semibold tabular-nums text-[var(--muted)] mr-1">
                 <span className="inline-flex items-center gap-1 text-[var(--action-deep)]">
                   <Flame className="w-3.5 h-3.5 text-[var(--action)]" />
                   {user.streakCount}
@@ -157,15 +160,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
               </div>
             )}
 
+            <ThemeLangToggle variant="compact" />
+
             <button
               type="button"
               onClick={() => navigate('/settings')}
-              aria-label="Buka Profil"
-              className={`inline-flex items-center justify-center w-10 h-10 rounded-full border border-[var(--line)] cursor-pointer shrink-0 ${
+              aria-label={isEn ? 'Open Profile' : 'Buka Profil'}
+              className={`inline-flex items-center justify-center w-9 h-9 rounded-full border border-[var(--line)] cursor-pointer shrink-0 ${
                 prefs.mascotKind === 'sala' ? 'bg-[var(--action-50)]' : 'bg-[var(--brand-50)]'
               }`}
             >
-              <LitMascot kind={prefs.mascotKind} mood="happy" size={28} animate={false} />
+              <LitMascot kind={prefs.mascotKind} mood="happy" size={26} animate={false} />
             </button>
           </div>
         </header>

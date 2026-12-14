@@ -38,16 +38,12 @@ function getFileIcon(fileType: string) {
   }
 }
 
-/**
- * Materi (/drive) — PRD LIT v0.2 §5.4
- * Course folders with color strips (from LMS + manual folders), search + status filter,
- * PDF/DOCX/PPTX/image/Markdown upload with visible size limit, quick note creator.
- */
 export function DrivePage() {
   const {
     folders,
     files: allFiles,
     loadingUser,
+    language,
     showToast,
     createFolder,
     deleteFolder,
@@ -57,6 +53,7 @@ export function DrivePage() {
     deleteStudyFile,
   } = useApp();
   const { courses } = useLitWorkspace();
+  const isEn = language === 'en';
 
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -74,10 +71,11 @@ export function DrivePage() {
   const [savingNote, setSavingNote] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Synced LMS courses that don't yet have a folder can be created with one click
   const unsyncedLmsCourses = useMemo(() => {
     const existingNames = new Set(folders.map((f) => f.name.toLowerCase()));
-    return courses.filter((c) => !existingNames.has(c.code.toLowerCase()) && !existingNames.has(c.name.toLowerCase()));
+    return courses.filter(
+      (c) => !existingNames.has(c.code.toLowerCase()) && !existingNames.has(c.name.toLowerCase())
+    );
   }, [courses, folders]);
 
   const files = useMemo(() => {
@@ -109,18 +107,26 @@ export function DrivePage() {
       await createFolder(newFolderName.trim(), newFolderColor);
       setNewFolderName('');
       setAddingFolder(false);
-      showToast('Folder mata kuliah dibuat', newFolderName.trim(), 'sage');
+      showToast(
+        isEn ? 'Course folder created' : 'Folder mata kuliah dibuat',
+        newFolderName.trim(),
+        'sage'
+      );
     } catch (err: any) {
-      showToast('Gagal membuat folder', err?.message, 'error');
+      showToast(isEn ? 'Failed to create folder' : 'Gagal membuat folder', err?.message, 'error');
     }
   };
 
   const handleCreateLmsFolder = async (courseLabel: string) => {
     try {
       await createFolder(courseLabel, getCourseColor(courseLabel));
-      showToast('Folder mata kuliah dibuat', courseLabel, 'sage');
+      showToast(
+        isEn ? 'Course folder created' : 'Folder mata kuliah dibuat',
+        courseLabel,
+        'sage'
+      );
     } catch (err: any) {
-      showToast('Gagal membuat folder', err?.message, 'error');
+      showToast(isEn ? 'Failed to create folder' : 'Gagal membuat folder', err?.message, 'error');
     }
   };
 
@@ -133,8 +139,10 @@ export function DrivePage() {
         const file = fileList[i];
         if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
           showToast(
-            'File terlalu besar',
-            `${file.name} melebihi batas ${MAX_UPLOAD_MB} MB.`,
+            isEn ? 'File too large' : 'File terlalu besar',
+            isEn
+              ? `${file.name} exceeds the ${MAX_UPLOAD_MB} MB limit.`
+              : `${file.name} melebihi batas ${MAX_UPLOAD_MB} MB.`,
             'error'
           );
           continue;
@@ -142,7 +150,7 @@ export function DrivePage() {
         await uploadStudyFile(file, file.name.replace(/\.[^/.]+$/, ''), targetFolderId);
       }
     } catch (err: any) {
-      showToast('Gagal mengunggah materi', err?.message, 'error');
+      showToast(isEn ? 'Upload failed' : 'Gagal mengunggah materi', err?.message, 'error');
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -164,7 +172,7 @@ export function DrivePage() {
       setNoteContent('');
       if (created) navigate(`/viewer/${created.id}`);
     } catch (err: any) {
-      showToast('Gagal membuat catatan', err?.message, 'error');
+      showToast(isEn ? 'Failed to create note' : 'Gagal membuat catatan', err?.message, 'error');
     } finally {
       setSavingNote(false);
     }
@@ -194,9 +202,13 @@ export function DrivePage() {
       {/* Header + Single Coral CTA */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="font-display text-[26px] font-bold text-[var(--ink)]">Materi</h1>
+          <h1 className="font-display text-[26px] font-bold text-[var(--ink)]">
+            {isEn ? 'Materials' : 'Materi'}
+          </h1>
           <p className="text-[13.5px] text-[var(--muted)] mt-0.5">
-            PDF, DOCX, PPTX, gambar, dan catatan kuliahmu. Maks. {MAX_UPLOAD_MB} MB per file.
+            {isEn
+              ? `PDF, DOCX, PPTX, images, and your lecture notes. Max ${MAX_UPLOAD_MB} MB per file.`
+              : `PDF, DOCX, PPTX, gambar, dan catatan kuliahmu. Maks. ${MAX_UPLOAD_MB} MB per file.`}
           </p>
         </div>
 
@@ -215,7 +227,7 @@ export function DrivePage() {
             onClick={() => setCreatingNote((v) => !v)}
             leftIcon={<FilePlus2 className="w-4 h-4" />}
           >
-            Catatan baru
+            {isEn ? 'New note' : 'Catatan baru'}
           </Button>
           <Button
             variant="primary"
@@ -224,7 +236,13 @@ export function DrivePage() {
             onClick={() => fileInputRef.current?.click()}
             leftIcon={<UploadCloud className="w-4 h-4" />}
           >
-            {uploading ? 'Mengunggah...' : 'Unggah materi'}
+            {uploading
+              ? isEn
+                ? 'Uploading...'
+                : 'Mengunggah...'
+              : isEn
+                ? 'Upload material'
+                : 'Unggah materi'}
           </Button>
         </div>
       </div>
@@ -234,13 +252,13 @@ export function DrivePage() {
         <Card padding="md" className="space-y-3 border-[var(--brand)]/30">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-[16px] font-bold text-[var(--ink)]">
-              Buat catatan Markdown baru
+              {isEn ? 'Create new Markdown note' : 'Buat catatan Markdown baru'}
             </h2>
             <button
               type="button"
               onClick={() => setCreatingNote(false)}
               className="p-1.5 rounded-full text-[var(--muted)] hover:bg-[var(--soft)] cursor-pointer"
-              aria-label="Tutup"
+              aria-label={isEn ? 'Close' : 'Tutup'}
             >
               <X className="w-4 h-4" />
             </button>
@@ -251,33 +269,47 @@ export function DrivePage() {
               required
               value={noteTitle}
               onChange={(e) => setNoteTitle(e.target.value)}
-              placeholder="Judul catatan, mis. Ringkasan Bab 4 Graf"
+              placeholder={
+                isEn
+                  ? 'Note title, e.g., Chapter 4 Graph Summary'
+                  : 'Judul catatan, mis. Ringkasan Bab 4 Graf'
+              }
               className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
             />
             <textarea
               rows={3}
               value={noteContent}
               onChange={(e) => setNoteContent(e.target.value)}
-              placeholder="Tulis catatan awal atau biarkan kosong untuk langsung mengetik di Pembaca..."
+              placeholder={
+                isEn
+                  ? 'Write initial notes or leave blank to type directly in the Reader...'
+                  : 'Tulis catatan awal atau biarkan kosong untuk langsung mengetik di Pembaca...'
+              }
               className="w-full p-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)] resize-none"
             />
             <div className="flex justify-end gap-2">
               <Button variant="ghost" size="sm" onClick={() => setCreatingNote(false)}>
-                Batal
+                {isEn ? 'Cancel' : 'Batal'}
               </Button>
               <Button variant="brand" size="sm" type="submit" disabled={savingNote}>
-                {savingNote ? 'Menyimpan...' : 'Buat & buka'}
+                {savingNote
+                  ? isEn
+                    ? 'Saving...'
+                    : 'Menyimpan...'
+                  : isEn
+                    ? 'Create & open'
+                    : 'Buat & buka'}
               </Button>
             </div>
           </form>
         </Card>
       )}
 
-      {/* Course Folders with color strips */}
+      {/* Course Folders */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-[16px] font-bold text-[var(--ink)]">
-            Folder mata kuliah
+            {isEn ? 'Course folders' : 'Folder mata kuliah'}
           </h2>
           <button
             type="button"
@@ -285,7 +317,7 @@ export function DrivePage() {
             className="inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--brand)] hover:underline cursor-pointer"
           >
             <FolderPlus className="w-4 h-4" />
-            <span>Folder baru</span>
+            <span>{isEn ? 'New folder' : 'Folder baru'}</span>
           </button>
         </div>
 
@@ -297,7 +329,9 @@ export function DrivePage() {
                 required
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
-                placeholder="Nama mata kuliah (mis. Struktur Data)"
+                placeholder={
+                  isEn ? 'Course name (e.g., Data Structures)' : 'Nama mata kuliah (mis. Struktur Data)'
+                }
                 className="flex-1 min-w-[200px] min-h-[42px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
               />
               <div className="flex items-center gap-1.5">
@@ -306,7 +340,7 @@ export function DrivePage() {
                     key={col}
                     type="button"
                     onClick={() => setNewFolderColor(col)}
-                    aria-label={`Pilih warna ${col}`}
+                    aria-label={isEn ? `Select color ${col}` : `Pilih warna ${col}`}
                     className={`w-7 h-7 rounded-full cursor-pointer transition-transform ${
                       newFolderColor === col ? 'ring-2 ring-offset-2 ring-[var(--brand)] scale-105' : ''
                     }`}
@@ -315,14 +349,13 @@ export function DrivePage() {
                 ))}
               </div>
               <Button variant="brand" size="sm" type="submit">
-                Simpan
+                {isEn ? 'Save' : 'Simpan'}
               </Button>
             </form>
           </Card>
         )}
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {/* "Semua materi" card */}
           <button
             type="button"
             onClick={() => selectFolder('all')}
@@ -340,10 +373,10 @@ export function DrivePage() {
               </span>
             </div>
             <p className="text-[14px] font-semibold text-[var(--ink)] mt-2 truncate">
-              Semua materi
+              {isEn ? 'All materials' : 'Semua materi'}
             </p>
             <p className="text-[12px] text-[var(--muted)] mt-0.5">
-              {allFiles.length} file tersimpan
+              {isEn ? `${allFiles.length} files saved` : `${allFiles.length} file tersimpan`}
             </p>
           </button>
 
@@ -372,12 +405,12 @@ export function DrivePage() {
                 />
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <span className="font-mono text-[12px] font-semibold tabular-nums text-[var(--muted)]">
-                    {folderFiles.length} file
+                    {folderFiles.length} {isEn ? (folderFiles.length === 1 ? 'file' : 'files') : 'file'}
                   </span>
                   <button
                     type="button"
                     onClick={(e) => void handleDeleteFolder(folder, e)}
-                    aria-label={`Hapus folder ${folder.name}`}
+                    aria-label={isEn ? `Delete folder ${folder.name}` : `Hapus folder ${folder.name}`}
                     className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-full text-[var(--muted)] hover:text-[var(--urgent)] hover:bg-[var(--urgent-50)] transition-all cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -387,17 +420,22 @@ export function DrivePage() {
                   {folder.name}
                 </p>
                 <p className="text-[11.5px] text-[var(--muted)] mt-0.5 truncate">
-                  {latest ? `Dibuka ${formatRelativeDate(latest)}` : 'Belum ada file'}
+                  {latest
+                    ? `${isEn ? 'Opened' : 'Dibuka'} ${formatRelativeDate(latest, language)}`
+                    : isEn
+                      ? 'No files yet'
+                      : 'Belum ada file'}
                 </p>
               </div>
             );
           })}
         </div>
 
-        {/* One-click auto-create folder for synced LMS courses */}
         {unsyncedLmsCourses.length > 0 && (
           <div className="flex items-center gap-2 flex-wrap pt-1">
-            <span className="text-[12px] text-[var(--muted)]">Buat folder dari LMS:</span>
+            <span className="text-[12px] text-[var(--muted)]">
+              {isEn ? 'Create folder from LMS:' : 'Buat folder dari LMS:'}
+            </span>
             {unsyncedLmsCourses.slice(0, 4).map((c) => (
               <button
                 key={c.id}
@@ -420,7 +458,9 @@ export function DrivePage() {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari judul materi atau jenis file..."
+            placeholder={
+              isEn ? 'Search material title or file type...' : 'Cari judul materi atau jenis file...'
+            }
             className="w-full min-h-[44px] pl-10 pr-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[14px] text-[var(--ink)]"
           />
         </div>
@@ -429,11 +469,11 @@ export function DrivePage() {
           size="sm"
           value={statusFilter}
           onChange={setStatusFilter}
-          ariaLabel="Filter status materi"
+          ariaLabel={isEn ? 'Filter material status' : 'Filter status materi'}
           options={[
-            { value: 'ALL', label: 'Semua' },
-            { value: 'IN_PROGRESS', label: 'Dibaca' },
-            { value: 'COMPLETED', label: 'Selesai' },
+            { value: 'ALL', label: isEn ? 'All' : 'Semua' },
+            { value: 'IN_PROGRESS', label: isEn ? 'Reading' : 'Dibaca' },
+            { value: 'COMPLETED', label: isEn ? 'Done' : 'Selesai' },
           ]}
         />
       </div>
@@ -442,10 +482,12 @@ export function DrivePage() {
       {files.length === 0 ? (
         <Card padding="lg" className="text-center space-y-3">
           <p className="font-display text-[18px] font-bold text-[var(--ink)]">
-            Belum ada materi di sini
+            {isEn ? 'No materials here yet' : 'Belum ada materi di sini'}
           </p>
           <p className="text-[14px] text-[var(--muted)] max-w-sm mx-auto">
-            Unggah slide kuliah (PDF/PPTX/DOCX) atau buat catatan baru untuk mulai membaca bersama pembantu AI.
+            {isEn
+              ? 'Upload lecture slides (PDF/PPTX/DOCX) or create a new note to start studying with AI summaries.'
+              : 'Unggah slide kuliah (PDF/PPTX/DOCX) atau buat catatan baru untuk mulai membaca bersama pembantu AI.'}
           </p>
           <div className="pt-1">
             <Button
@@ -454,7 +496,7 @@ export function DrivePage() {
               onClick={() => fileInputRef.current?.click()}
               leftIcon={<UploadCloud className="w-4 h-4" />}
             >
-              Pilih file dari perangkat
+              {isEn ? 'Choose file from device' : 'Pilih file dari perangkat'}
             </Button>
           </div>
         </Card>
@@ -487,7 +529,7 @@ export function DrivePage() {
                   <p className="text-[12px] text-[var(--muted)] font-mono tabular-nums truncate">
                     {file.fileType} · {formatFileSize(file.fileSize)}
                     {file.folderName ? ` · ${file.folderName}` : ''} ·{' '}
-                    {formatRelativeDate(file.updatedAt)}
+                    {formatRelativeDate(file.updatedAt, language)}
                   </p>
                 </div>
 
@@ -498,8 +540,16 @@ export function DrivePage() {
                   <button
                     type="button"
                     onClick={() => void toggleFileComplete(file)}
-                    title={file.status === 'COMPLETED' ? 'Selesai dibaca' : 'Tandai selesai'}
-                    aria-label="Ubah status selesai"
+                    title={
+                      file.status === 'COMPLETED'
+                        ? isEn
+                          ? 'Completed'
+                          : 'Selesai dibaca'
+                        : isEn
+                          ? 'Mark done'
+                          : 'Tandai selesai'
+                    }
+                    aria-label={isEn ? 'Toggle completed' : 'Ubah status selesai'}
                     className={`inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors cursor-pointer ${
                       file.status === 'COMPLETED'
                         ? 'text-[var(--success)] bg-[var(--success-50)]'
@@ -515,8 +565,8 @@ export function DrivePage() {
                   <button
                     type="button"
                     onClick={() => void deleteStudyFile(file)}
-                    title="Hapus materi"
-                    aria-label="Hapus materi"
+                    title={isEn ? 'Delete material' : 'Hapus materi'}
+                    aria-label={isEn ? 'Delete material' : 'Hapus materi'}
                     className="inline-flex items-center justify-center w-9 h-9 rounded-full text-[var(--muted)] hover:text-[var(--urgent)] hover:bg-[var(--urgent-50)] transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />

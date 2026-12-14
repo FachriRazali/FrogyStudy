@@ -16,7 +16,7 @@ import { useLofiAudio } from '../context/AudioContext';
 import { useFocusTimer } from '../context/FocusTimerContext';
 import { useLitWorkspace } from '../hooks/useLitWorkspace';
 import { LitMascot } from '../components/mascot/LitMascot';
-import { MASCOT_PROFILES, getMascotDisplayName } from '../lib/mascotCopy';
+import { getMascotDisplayName, getMascotProfile } from '../lib/mascotCopy';
 import { Button, Card } from '../components/ui';
 
 type AudioOptionId = 'lofi' | 'rain' | 'cafe' | 'silent';
@@ -25,23 +25,19 @@ const DURATION_CHIPS = [15, 25, 45];
 
 const AUDIO_OPTIONS: Array<{
   id: AudioOptionId;
-  label: string;
+  labelId: string;
+  labelEn: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'lofi', label: 'Lofi', icon: Music },
-  { id: 'rain', label: 'Hujan', icon: CloudRain },
-  { id: 'cafe', label: 'Kafe', icon: Coffee },
-  { id: 'silent', label: 'Hening', icon: VolumeX },
+  { id: 'lofi', labelId: 'Lofi', labelEn: 'Lofi', icon: Music },
+  { id: 'rain', labelId: 'Hujan', labelEn: 'Rain', icon: CloudRain },
+  { id: 'cafe', labelId: 'Kafe', labelEn: 'Cafe', icon: Coffee },
+  { id: 'silent', labelId: 'Hening', labelEn: 'Silent', icon: VolumeX },
 ];
 
-/**
- * Fokus (/lobby) — PRD LIT v0.2 §5.5
- * Calm full-screen focus timer synced with global FocusTimerContext & Focus Pill.
- * Big JetBrains Mono timer, Coral progress ring, active task name, Sala/Lumi focus pose,
- * duration chips (15 · 25 · 45), audio selector (Lofi · Hujan · Kafe · Hening).
- */
 export function LobbyPage() {
-  const { files } = useApp();
+  const { files, language } = useApp();
+  const isEn = language === 'en';
   const {
     isPlaying,
     muted,
@@ -71,7 +67,7 @@ export function LobbyPage() {
   });
   const [taskMenuOpen, setTaskMenuOpen] = useState(false);
 
-  const mascotMeta = MASCOT_PROFILES[prefs.mascotKind];
+  const mascotMeta = getMascotProfile(prefs.mascotKind, language);
   const mascotName = getMascotDisplayName(prefs.mascotKind, prefs.mascotNickname);
 
   const taskChoices = useMemo(() => {
@@ -88,15 +84,18 @@ export function LobbyPage() {
       list.push({
         id: `file_${f.id}`,
         title: f.title,
-        courseName: f.folderName || 'Materi',
+        courseName: f.folderName || (isEn ? 'Materials' : 'Materi'),
         fileId: f.id,
       });
     });
     return list;
-  }, [upcomingDeadlines, files]);
+  }, [upcomingDeadlines, files, isEn]);
 
   const currentTaskTitle =
-    activeTask?.title || upcomingDeadlines[0]?.title || files[0]?.title || 'Sesi belajar fokus';
+    activeTask?.title ||
+    upcomingDeadlines[0]?.title ||
+    files[0]?.title ||
+    (isEn ? 'Focus study session' : 'Sesi belajar fokus');
 
   const handleSelectAudio = (id: AudioOptionId) => {
     setAudioMode(id);
@@ -115,7 +114,6 @@ export function LobbyPage() {
     }
   };
 
-  // SVG Ring math
   const radius = 114;
   const circumference = 2 * Math.PI * radius;
   const strokeOffset = circumference * (1 - progressPercent / 100);
@@ -125,7 +123,7 @@ export function LobbyPage() {
       {/* Active task selector */}
       <div className="w-full flex flex-col items-center gap-2 relative">
         <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
-          Mengerjakan
+          {isEn ? 'Working on' : 'Mengerjakan'}
         </p>
         <button
           type="button"
@@ -140,7 +138,9 @@ export function LobbyPage() {
           <div className="absolute top-[78px] z-30 w-full max-w-md rounded-[14px] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-soft)] p-2 space-y-1 max-h-[260px] overflow-y-auto">
             {taskChoices.length === 0 ? (
               <p className="px-3 py-2 text-[13px] text-[var(--muted)]">
-                Belum ada tugas atau materi. Langsung fokus saja!
+                {isEn
+                  ? 'No tasks or materials yet. Jump straight into focus!'
+                  : 'Belum ada tugas atau materi. Langsung fokus saja!'}
               </p>
             ) : (
               taskChoices.map((choice) => {
@@ -204,7 +204,11 @@ export function LobbyPage() {
             {formattedTime}
           </span>
           <span className="text-[12.5px] font-medium text-[var(--muted)] mt-2.5">
-            {isRunning ? mascotMeta.focusPoseLabel : `Siap fokus ${durationMinutes} menit`}
+            {isRunning
+              ? mascotMeta.focusPoseLabel
+              : isEn
+                ? `Ready for ${durationMinutes} min focus`
+                : `Siap fokus ${durationMinutes} menit`}
           </span>
         </div>
       </div>
@@ -212,11 +216,7 @@ export function LobbyPage() {
       {/* Mascot in focus pose */}
       {!prefs.minimalMode && (
         <div className="flex items-center gap-3 px-4 py-2.5 rounded-full bg-[var(--surface)] border border-[var(--line)]">
-          <LitMascot
-            kind={prefs.mascotKind}
-            mood={isRunning ? 'focus' : 'happy'}
-            size={42}
-          />
+          <LitMascot kind={prefs.mascotKind} mood={isRunning ? 'focus' : 'happy'} size={42} />
           <p className="text-[13px] text-[var(--muted)] pr-1">
             <span className="font-semibold text-[var(--ink)]">{mascotName}:</span>{' '}
             {isRunning ? mascotMeta.sampleLines.focus : mascotMeta.sampleLines.happy}
@@ -224,7 +224,7 @@ export function LobbyPage() {
         </div>
       )}
 
-      {/* Primary Action Controls (1 Coral CTA) */}
+      {/* Primary Action Controls */}
       <div className="flex items-center gap-3">
         <Button
           variant="primary"
@@ -240,24 +240,26 @@ export function LobbyPage() {
           }
           className="min-w-[168px]"
         >
-          {isRunning ? 'Jeda' : 'Mulai fokus'}
+          {isRunning ? (isEn ? 'Pause' : 'Jeda') : isEn ? 'Start focus' : 'Mulai fokus'}
         </Button>
 
         <Button
           variant="secondary"
           size="lg"
           onClick={resetFocus}
-          aria-label="Ulang timer"
+          aria-label={isEn ? 'Reset timer' : 'Ulang timer'}
           className="!px-4"
         >
           <RotateCcw className="w-4 h-4" />
         </Button>
       </div>
 
-      {/* Duration Chips (15 · 25 · 45) & Audio Selector (Lofi · Hujan · Kafe) */}
+      {/* Duration & Audio Selector */}
       <Card padding="md" className="w-full space-y-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <span className="text-[13px] font-semibold text-[var(--ink)]">Durasi</span>
+          <span className="text-[13px] font-semibold text-[var(--ink)]">
+            {isEn ? 'Duration' : 'Durasi'}
+          </span>
           <div className="flex items-center gap-2">
             {DURATION_CHIPS.map((mins) => {
               const active = durationMinutes === mins;
@@ -281,12 +283,22 @@ export function LobbyPage() {
 
         <div className="border-t border-[var(--line)] pt-4 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
-            <span className="text-[13px] font-semibold text-[var(--ink)]">Suara latar</span>
+            <span className="text-[13px] font-semibold text-[var(--ink)]">
+              {isEn ? 'Ambience' : 'Suara latar'}
+            </span>
             {audioMode !== 'silent' && (
               <button
                 type="button"
                 onClick={toggleMute}
-                aria-label={muted ? 'Nyalakan suara' : 'Bisukan suara'}
+                aria-label={
+                  muted
+                    ? isEn
+                      ? 'Unmute audio'
+                      : 'Nyalakan suara'
+                    : isEn
+                      ? 'Mute audio'
+                      : 'Bisukan suara'
+                }
                 className="inline-flex items-center justify-center w-8 h-8 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
               >
                 {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -295,7 +307,7 @@ export function LobbyPage() {
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
-            {AUDIO_OPTIONS.map(({ id, label, icon: Icon }) => {
+            {AUDIO_OPTIONS.map(({ id, labelId, labelEn, icon: Icon }) => {
               const active = audioMode === id;
               return (
                 <button
@@ -309,7 +321,7 @@ export function LobbyPage() {
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
-                  <span>{label}</span>
+                  <span>{isEn ? labelEn : labelId}</span>
                 </button>
               );
             })}

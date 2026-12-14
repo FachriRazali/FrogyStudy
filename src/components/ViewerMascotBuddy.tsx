@@ -64,7 +64,7 @@ interface ViewerMascotBuddyProps {
   onPendingPromptConsumed?: () => void;
 }
 
-const QUICK_PROMPTS = [
+const QUICK_PROMPTS_ID = [
   {
     id: 'summary',
     label: 'Ringkas materi',
@@ -79,6 +79,24 @@ const QUICK_PROMPTS = [
     id: 'questions',
     label: 'Contoh soal',
     prompt: 'Buatkan 3 contoh soal latihan singkat beserta kunci jawaban dan pembahasannya dari materi ini.',
+  },
+];
+
+const QUICK_PROMPTS_EN = [
+  {
+    id: 'summary',
+    label: 'Summarize',
+    prompt: 'Summarize this material into concise, easy-to-study bullet points in English.',
+  },
+  {
+    id: 'concepts',
+    label: 'Key concepts',
+    prompt: 'Explain the 5 most important concepts or terms from this material clearly and concisely.',
+  },
+  {
+    id: 'questions',
+    label: 'Practice Qs',
+    prompt: 'Create 3 short practice questions with answers and brief explanations from this material.',
   },
 ];
 
@@ -99,12 +117,14 @@ export function ViewerMascotBuddy({
   pendingPrompt = null,
   onPendingPromptConsumed,
 }: ViewerMascotBuddyProps) {
-  const { user, firebaseUser } = useApp();
+  const { user, firebaseUser, language } = useApp();
   const { prefs } = useLitWorkspace();
+  const isEn = language === 'en';
   const activeUid = firebaseUser?.uid || user?.id || 'guest';
 
   const mascotName = getMascotDisplayName(prefs.mascotKind, prefs.mascotNickname);
-  const askLabel = getAskMascotLabel(prefs.mascotKind, prefs.mascotNickname);
+  const askLabel = getAskMascotLabel(prefs.mascotKind, prefs.mascotNickname, language);
+  const quickPrompts = isEn ? QUICK_PROMPTS_EN : QUICK_PROMPTS_ID;
 
   const [internalOpen, setInternalOpen] = useState(false);
   const chatOpen = open !== undefined ? open : internalOpen;
@@ -140,10 +160,12 @@ export function ViewerMascotBuddy({
     return {
       id: `welcome-${fileId}`,
       role: 'model',
-      text: `Halo${firstName}! Aku ${mascotName}. Tanya apa saja tentang **${fileTitle}** atau klik **Ringkas materi** di bawah.`,
+      text: isEn
+        ? `Hi${firstName}! I am ${mascotName}. Ask me anything about **${fileTitle}** or click **Summarize** below.`
+        : `Halo${firstName}! Aku ${mascotName}. Tanya apa saja tentang **${fileTitle}** atau klik **Ringkas materi** di bawah.`,
       createdAt: Date.now(),
     };
-  }, [fileId, fileTitle, mascotName, userName]);
+  }, [fileId, fileTitle, mascotName, userName, isEn]);
 
   useEffect(() => {
     let cancelled = false;
@@ -203,15 +225,17 @@ export function ViewerMascotBuddy({
       const trimmed = (overrideText ?? inputText).trim();
       if (!trimmed || sending) return;
 
-      // Smart mode requires Pro plan (inform nicely without blocking)
       if (aiMode === 'smart') {
-        setChatError('Mode Smart (analisis mendalam) tersedia di LIT Pro. Kamu tetap bisa pakai mode Fast (Gratis).');
+        setChatError(
+          isEn
+            ? 'Smart mode (deep analysis) is available in LIT Pro. You can still use Fast mode (Free).'
+            : 'Mode Smart (analisis mendalam) tersedia di LIT Pro. Kamu tetap bisa pakai mode Fast (Gratis).'
+        );
         return;
       }
 
-      // If user asks for summary and we already have a cached summary, serve instantly without consuming quota!
       const wantsSummary =
-        isSummaryRequest || /ringkas|rangkum|summary/i.test(trimmed);
+        isSummaryRequest || /ringkas|rangkum|summary|summarize/i.test(trimmed);
       if (wantsSummary && cachedSummary) {
         if (!overrideText) setInputText('');
         setMessages((prev) => [
@@ -228,7 +252,6 @@ export function ViewerMascotBuddy({
         return;
       }
 
-      // Check daily quota before calling API
       const currentQuota = getAiQuotaState(activeUid);
       if (currentQuota.fastRemaining <= 0) {
         setQuota(currentQuota);
@@ -270,7 +293,7 @@ export function ViewerMascotBuddy({
               materialImage: materialImage || undefined,
               isCompleted,
               activityHint,
-              preferredLanguage: 'id',
+              preferredLanguage: language,
             },
           }),
         });
@@ -300,7 +323,10 @@ export function ViewerMascotBuddy({
         ]);
       } catch (err: any) {
         setChatError(
-          err?.message || `Gagal menghubungi ${mascotName} saat ini. Coba beberapa saat lagi.`
+          err?.message ||
+            (isEn
+              ? `Could not reach ${mascotName} right now. Please try again in a moment.`
+              : `Gagal menghubungi ${mascotName} saat ini. Coba beberapa saat lagi.`)
         );
       } finally {
         setSending(false);
@@ -310,6 +336,7 @@ export function ViewerMascotBuddy({
       inputText,
       sending,
       aiMode,
+      isEn,
       cachedSummary,
       activeUid,
       messages,
@@ -322,6 +349,7 @@ export function ViewerMascotBuddy({
       materialImage,
       isCompleted,
       activityHint,
+      language,
       fileId,
       mascotName,
     ]
@@ -405,7 +433,6 @@ export function ViewerMascotBuddy({
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
-                  {/* Fast (Gratis) / Smart (Pro) switcher */}
                   <div className="inline-flex items-center p-0.5 rounded-full bg-[var(--soft)] border border-[var(--line)]">
                     <button
                       type="button"
@@ -439,7 +466,15 @@ export function ViewerMascotBuddy({
                     type="button"
                     onClick={() => setWideMode((w) => !w)}
                     className="hidden sm:inline-flex p-2 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
-                    aria-label={wideMode ? 'Ukuran normal' : 'Perlebar panel'}
+                    aria-label={
+                      wideMode
+                        ? isEn
+                          ? 'Normal width'
+                          : 'Ukuran normal'
+                        : isEn
+                          ? 'Expand panel'
+                          : 'Perlebar panel'
+                    }
                   >
                     {wideMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                   </button>
@@ -447,7 +482,7 @@ export function ViewerMascotBuddy({
                     type="button"
                     onClick={handleResetChat}
                     className="p-2 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
-                    aria-label="Ulang percakapan"
+                    aria-label={isEn ? 'Reset chat' : 'Ulang percakapan'}
                   >
                     <RotateCcw className="w-4 h-4" />
                   </button>
@@ -455,7 +490,7 @@ export function ViewerMascotBuddy({
                     type="button"
                     onClick={() => setChatOpen(false)}
                     className="p-2 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
-                    aria-label="Tutup panel"
+                    aria-label={isEn ? 'Close panel' : 'Tutup panel'}
                   >
                     <PanelRightClose className="w-4 h-4" />
                   </button>
@@ -465,17 +500,28 @@ export function ViewerMascotBuddy({
               {/* Daily Quota Bar + Cached Summary indicator */}
               <div className="px-4 py-2.5 border-b border-[var(--line)] bg-[var(--bg)] flex items-center justify-between gap-2 text-[12px]">
                 <span className="font-mono tabular-nums font-medium text-[var(--muted)]">
-                  Sisa{' '}
-                  <strong className={quotaExhausted ? 'text-[var(--urgent)]' : 'text-[var(--ink)]'}>
-                    {quota.fastRemaining} dari {quota.fastLimit}
-                  </strong>{' '}
-                  ringkasan hari ini
+                  {isEn ? (
+                    <>
+                      <strong className={quotaExhausted ? 'text-[var(--urgent)]' : 'text-[var(--ink)]'}>
+                        {quota.fastRemaining} of {quota.fastLimit}
+                      </strong>{' '}
+                      summaries left today
+                    </>
+                  ) : (
+                    <>
+                      Sisa{' '}
+                      <strong className={quotaExhausted ? 'text-[var(--urgent)]' : 'text-[var(--ink)]'}>
+                        {quota.fastRemaining} dari {quota.fastLimit}
+                      </strong>{' '}
+                      ringkasan hari ini
+                    </>
+                  )}
                 </span>
 
                 {cachedSummary && (
                   <span className="inline-flex items-center gap-1 font-semibold text-[var(--success)] shrink-0">
                     <BookmarkCheck className="w-3.5 h-3.5" />
-                    <span>Ringkasan tersimpan</span>
+                    <span>{isEn ? 'Saved summary' : 'Ringkasan tersimpan'}</span>
                   </span>
                 )}
               </div>
@@ -499,7 +545,11 @@ export function ViewerMascotBuddy({
                         {msg.cached && (
                           <p className="text-[11px] font-semibold text-[var(--success)] mb-1 flex items-center gap-1">
                             <BookmarkCheck className="w-3 h-3" />
-                            <span>Dari ringkasan tersimpan (tidak kurangi kuota)</span>
+                            <span>
+                              {isEn
+                                ? 'From saved summary (no quota used)'
+                                : 'Dari ringkasan tersimpan (tidak kurangi kuota)'}
+                            </span>
                           </p>
                         )}
                         {isUser ? (
@@ -517,12 +567,12 @@ export function ViewerMascotBuddy({
                               {copiedId === msg.id ? (
                                 <>
                                   <Check className="w-3 h-3 text-[var(--success)]" />
-                                  <span>Tersalin</span>
+                                  <span>{isEn ? 'Copied' : 'Tersalin'}</span>
                                 </>
                               ) : (
                                 <>
                                   <Copy className="w-3 h-3" />
-                                  <span>Salin</span>
+                                  <span>{isEn ? 'Copy' : 'Salin'}</span>
                                 </>
                               )}
                             </button>
@@ -536,7 +586,11 @@ export function ViewerMascotBuddy({
                 {sending && (
                   <div className="flex items-center gap-2 text-[13px] text-[var(--muted)] px-1">
                     <Sparkles className="w-4 h-4 text-[var(--brand)] animate-pulse" />
-                    <span>{mascotName} sedang membaca materi...</span>
+                    <span>
+                      {isEn
+                        ? `${mascotName} is reading your material...`
+                        : `${mascotName} sedang membaca materi...`}
+                    </span>
                   </div>
                 )}
 
@@ -547,23 +601,26 @@ export function ViewerMascotBuddy({
                   </div>
                 )}
 
-                {/* Friendly Quota Exhausted Card (never blocks reading/notes) */}
                 {quotaExhausted && (
                   <div className="rounded-[12px] border border-[var(--action)]/30 bg-[var(--action-50)] p-4 flex items-start gap-3">
                     <LitMascot kind={prefs.mascotKind} mood="remind" size={44} animate={false} />
                     <div className="space-y-1.5">
                       <p className="text-[13.5px] font-bold text-[var(--ink)]">
-                        Kuota harian habis, reset besok
+                        {isEn
+                          ? 'Daily quota used — resets tomorrow'
+                          : 'Kuota harian habis, reset besok'}
                       </p>
                       <p className="text-[12.5px] text-[var(--muted)] leading-relaxed">
-                        Kamu tetap bisa membaca dokumen, mencatat, dan membuka ringkasan yang sudah tersimpan. Butuh kuota lebih besar untuk persiapan ujian?
+                        {isEn
+                          ? 'You can still read files, take notes, and open saved summaries. Need higher limits for exam prep?'
+                          : 'Kamu tetap bisa membaca dokumen, mencatat, dan membuka ringkasan yang sudah tersimpan. Butuh kuota lebih besar untuk persiapan ujian?'}
                       </p>
                       <Link
                         to="/langganan"
                         onClick={() => setChatOpen(false)}
                         className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-full bg-[var(--brand)] text-white dark:text-[#13122B] text-[12.5px] font-semibold mt-1"
                       >
-                        Lihat LIT Pro
+                        {isEn ? 'View LIT Pro' : 'Lihat LIT Pro'}
                       </Link>
                     </div>
                   </div>
@@ -574,7 +631,7 @@ export function ViewerMascotBuddy({
 
               {/* Quick Prompts */}
               <div className="px-4 py-2 border-t border-[var(--line)] bg-[var(--surface)] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-                {QUICK_PROMPTS.map((qp) => (
+                {quickPrompts.map((qp) => (
                   <button
                     key={qp.id}
                     type="button"
@@ -610,15 +667,19 @@ export function ViewerMascotBuddy({
                   }}
                   placeholder={
                     quotaExhausted
-                      ? 'Kuota habis untuk hari ini — reset besok.'
-                      : `Tanya ${mascotName} tentang materi ini...`
+                      ? isEn
+                        ? 'Daily quota used — resets tomorrow.'
+                        : 'Kuota habis untuk hari ini — reset besok.'
+                      : isEn
+                        ? `Ask ${mascotName} about this material...`
+                        : `Tanya ${mascotName} tentang materi ini...`
                   }
                   className="flex-1 min-h-[44px] max-h-[110px] px-3.5 py-2.5 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)] resize-none disabled:opacity-60"
                 />
                 <button
                   type="submit"
                   disabled={!inputText.trim() || sending || quotaExhausted}
-                  aria-label="Kirim pertanyaan"
+                  aria-label={isEn ? 'Send question' : 'Kirim pertanyaan'}
                   className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-[var(--action)] hover:bg-[var(--action-hover)] text-[var(--ink-on-action)] disabled:opacity-40 transition-colors cursor-pointer shrink-0"
                 >
                   <Send className="w-4 h-4" />
@@ -629,7 +690,6 @@ export function ViewerMascotBuddy({
         )}
       </AnimatePresence>
 
-      {/* 32px corner mascot trigger (only when hideFloatingButton is false & panel closed) */}
       {!hideFloatingButton && !chatOpen && (
         <button
           type="button"

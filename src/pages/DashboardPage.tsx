@@ -26,8 +26,8 @@ import {
 } from '../lib/litStore';
 import { Button, Card, Skeleton } from '../components/ui';
 
-function formatTodayDateId(): string {
-  return new Date().toLocaleDateString('id-ID', {
+function formatTodayDate(lang: 'id' | 'en'): string {
+  return new Date().toLocaleDateString(lang === 'en' ? 'en-US' : 'id-ID', {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
@@ -43,19 +43,9 @@ function getTodayMinutes(studyLogs: Array<{ date: string; minutes: number }>): n
   return found?.minutes ?? 0;
 }
 
-/**
- * Hari Ini (/dashboard) — PRD LIT v0.2 §5.2
- * Fixed top-to-bottom order:
- * 1. Greeting band (Mascot + 1 line + mono date; small streak + coin top-right)
- * 2. "Kerjakan sekarang" hero card (single most urgent task + single Coral CTA)
- * 3. Tenggat terdekat (max 3 cards, horizontal scroll on mobile)
- * 4. Jadwal hari ini (mini vertical timeline)
- * 5. Lanjutkan belajar (last opened material + page progress)
- * 6. Target harian (slim focus minutes progress bar)
- */
 export function DashboardPage() {
   const navigate = useNavigate();
-  const { user, files, studyLogs, loadingUser, showToast } = useApp();
+  const { user, files, studyLogs, loadingUser, language, showToast } = useApp();
   const { startFocus } = useFocusTimer();
   const {
     prefs,
@@ -67,6 +57,8 @@ export function DashboardPage() {
     weekDeadlines,
     toggleDeadlineDone,
   } = useLitWorkspace();
+  const isEn = language === 'en';
+  const locale = isEn ? 'en-US' : 'id-ID';
 
   const todayFocusMinutes = useMemo(() => getTodayMinutes(studyLogs), [studyLogs]);
   const targetMinutes = prefs.dailyFocusTargetMinutes || 50;
@@ -78,7 +70,6 @@ export function DashboardPage() {
     return upcomingDeadlines.slice(1, 4);
   }, [upcomingDeadlines, heroTask]);
 
-  // Mini schedule for today from LMS calendar events or weekly schedules
   const todaySchedule = useMemo(() => {
     const now = new Date();
     const todayStr = now.toISOString().slice(0, 10);
@@ -90,7 +81,13 @@ export function DashboardPage() {
         items.push({
           id: `sch_${s.id}`,
           time: `${s.startTime}–${s.endTime}`,
-          title: `${s.sessionType === 'tutorial' ? 'Tutorial' : 'Kuliah'} ${s.courseName}`,
+          title: `${
+            s.sessionType === 'tutorial'
+              ? 'Tutorial'
+              : isEn
+                ? 'Lecture'
+                : 'Kuliah'
+          } ${s.courseName}`,
           course: s.courseCode,
         });
       }
@@ -101,7 +98,7 @@ export function DashboardPage() {
         const dt = new Date(ev.startAt);
         items.push({
           id: `cal_${ev.id}`,
-          time: dt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+          time: dt.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }),
           title: ev.title,
           course: ev.courseShortname || 'LMS',
         });
@@ -109,23 +106,23 @@ export function DashboardPage() {
     });
 
     return items.sort((a, b) => a.time.localeCompare(b.time)).slice(0, 4);
-  }, [lmsSnapshot]);
+  }, [lmsSnapshot, isEn, locale]);
 
-  // Nearest active exam for Mode UTS/UAS card
   const nearestExam = useMemo(() => {
     const todayMs = new Date().setHours(0, 0, 0, 0);
-    return exams
-      .map((ex) => {
-        const diffDays = Math.ceil(
-          (new Date(ex.examDate).getTime() - todayMs) / (24 * 60 * 60 * 1000)
-        );
-        return { ...ex, diffDays };
-      })
-      .filter((ex) => ex.diffDays >= 0 && ex.diffDays <= 21)
-      .sort((a, b) => a.diffDays - b.diffDays)[0] || null;
+    return (
+      exams
+        .map((ex) => {
+          const diffDays = Math.ceil(
+            (new Date(ex.examDate).getTime() - todayMs) / (24 * 60 * 60 * 1000)
+          );
+          return { ...ex, diffDays };
+        })
+        .filter((ex) => ex.diffDays >= 0 && ex.diffDays <= 21)
+        .sort((a, b) => a.diffDays - b.diffDays)[0] || null
+    );
   }, [exams]);
 
-  // Last opened material fallback to most recent file
   const continueMaterial = useMemo(() => {
     if (lastMaterial) {
       const exists = files.find((f) => f.id === lastMaterial.fileId);
@@ -148,11 +145,11 @@ export function DashboardPage() {
     return {
       fileId: fallbackFile.id,
       title: fallbackFile.title,
-      courseName: fallbackFile.folderName || 'Materi',
+      courseName: fallbackFile.folderName || (isEn ? 'Materials' : 'Materi'),
       currentPage: estPage,
       totalPages: estTotal,
     };
-  }, [lastMaterial, files]);
+  }, [lastMaterial, files, isEn]);
 
   if (loadingUser || !user) {
     return (
@@ -168,14 +165,13 @@ export function DashboardPage() {
     );
   }
 
-  const firstName = user.name?.split(' ')[0] || 'Teman';
+  const firstName = user.name?.split(' ')[0] || (isEn ? 'Friend' : 'Teman');
   const mascotName = getMascotDisplayName(prefs.mascotKind, prefs.mascotNickname);
   const heroUrgency = heroTask ? getDeadlineUrgency(heroTask.dueDate, heroTask.isCompleted) : 'indigo';
   const heroColors = getUrgencyColorClasses(heroUrgency);
 
   const handleWorkOnHero = () => {
     if (!heroTask) return;
-    // Match a study material by course shortname if available
     const matchedFile =
       files.find((f) => f.id === heroTask.linkedFileId) ||
       files.find(
@@ -201,7 +197,7 @@ export function DashboardPage() {
   const handleMarkHeroDone = async () => {
     if (!heroTask) return;
     await toggleDeadlineDone(heroTask);
-    showToast('Tugas ditandai selesai', heroTask.title, 'sage');
+    showToast(isEn ? 'Task marked done' : 'Tugas ditandai selesai', heroTask.title, 'sage');
   };
 
   return (
@@ -222,55 +218,59 @@ export function DashboardPage() {
           </div>
           <div className="min-w-0 space-y-0.5">
             <p className="font-mono text-[12px] font-medium text-[var(--muted)] tabular-nums">
-              {formatTodayDateId()}
+              {formatTodayDate(language)}
             </p>
             <h1 className="font-display text-[22px] sm:text-[26px] font-bold text-[var(--ink)] leading-snug">
-              {getTimeOfDayGreeting(firstName, weekDeadlines.length)}
+              {getTimeOfDayGreeting(firstName, weekDeadlines.length, language)}
             </h1>
           </div>
         </div>
 
-        {/* Small streak + coin count: desktop only (mobile shows in top bar), Hari Ini ONLY */}
         <div className="hidden lg:flex items-center gap-3 pt-1 shrink-0 font-mono text-[13px] font-semibold tabular-nums">
           <span
             className="inline-flex items-center gap-1.5 text-[var(--action-deep)]"
-            title="Streak harian"
+            title={isEn ? 'Daily streak' : 'Streak harian'}
           >
             <Flame className="w-4 h-4 text-[var(--action)]" />
-            <span>{user.streakCount} hari</span>
+            <span>
+              {user.streakCount} {isEn ? 'days' : 'hari'}
+            </span>
           </span>
           <span className="text-[var(--line)]" aria-hidden="true">
             ·
           </span>
-          <span className="inline-flex items-center gap-1.5 text-[var(--brand)]" title="Koin belajar">
+          <span
+            className="inline-flex items-center gap-1.5 text-[var(--brand)]"
+            title={isEn ? 'Study coins' : 'Koin belajar'}
+          >
             <Coins className="w-4 h-4" />
             <span>{user.coins}</span>
           </span>
         </div>
       </section>
 
-      {/* Optional Mode UTS/UAS Banner when exam dates exist */}
+      {/* Optional Exam Mode Banner */}
       {nearestExam && (
         <div className="rounded-[12px] border border-[var(--urgent)]/25 bg-[var(--urgent-50)] px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="font-mono text-[12px] font-bold px-2 py-0.5 rounded-full bg-[var(--urgent)] text-white shrink-0 tabular-nums">
-              {nearestExam.examType} · H-{nearestExam.diffDays}
+              {nearestExam.examType} · {isEn ? 'D' : 'H'}-{nearestExam.diffDays}
             </span>
             <p className="text-[13.5px] font-semibold text-[var(--ink)] truncate">
-              Mode Ujian aktif: {nearestExam.courseName}
+              {isEn ? 'Exam Mode active' : 'Mode Ujian aktif'}: {nearestExam.courseName}
             </p>
           </div>
           <Link
             to="/settings?tab=exam"
             className="text-[12.5px] font-semibold text-[var(--urgent)] hover:underline shrink-0"
           >
-            Rencana
+            {isEn ? 'Plan' : 'Rencana'}
           </Link>
         </div>
       )}
 
-      {/* 2. "KERJAKAN SEKARANG" HERO CARD (MAX 1 CORAL PRIMARY CTA ON THIS SCREEN) */}
-      <section aria-label="Kerjakan sekarang">
+      {/* 2. "WORK ON NOW" HERO CARD */}
+      <section aria-label={isEn ? 'Do this now' : 'Kerjakan sekarang'}>
         {heroTask ? (
           <Card padding="lg" className="relative overflow-hidden border-[var(--brand)]/20">
             <div
@@ -281,7 +281,7 @@ export function DashboardPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-[12px] font-semibold">
                   <span className="uppercase tracking-[0.06em] text-[var(--muted)]">
-                    Kerjakan sekarang
+                    {isEn ? 'Do this now' : 'Kerjakan sekarang'}
                   </span>
                   <span className="text-[var(--line)]">·</span>
                   <span className="inline-flex items-center gap-1.5 text-[var(--brand)]">
@@ -296,7 +296,7 @@ export function DashboardPage() {
                 <span
                   className={`font-mono text-[13px] font-semibold tabular-nums px-2.5 py-0.5 rounded-full ${heroColors.badge}`}
                 >
-                  {formatDeadlineCountdown(heroTask.dueDate, heroTask.isCompleted)}
+                  {formatDeadlineCountdown(heroTask.dueDate, heroTask.isCompleted, language)}
                 </span>
               </div>
 
@@ -318,7 +318,7 @@ export function DashboardPage() {
                   onClick={handleWorkOnHero}
                   leftIcon={<Play className="w-4 h-4 fill-current" />}
                 >
-                  Kerjakan
+                  {isEn ? 'Start now' : 'Kerjakan'}
                 </Button>
                 <Button
                   variant="secondary"
@@ -326,7 +326,7 @@ export function DashboardPage() {
                   onClick={handleMarkHeroDone}
                   leftIcon={<Check className="w-4 h-4 text-[var(--success)]" />}
                 >
-                  Tandai selesai
+                  {isEn ? 'Mark done' : 'Tandai selesai'}
                 </Button>
               </div>
             </div>
@@ -335,13 +335,17 @@ export function DashboardPage() {
           <Card padding="lg" className="space-y-4 border-[var(--brand)]/20">
             <div className="space-y-1.5">
               <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--brand)]">
-                Mulai dalam 2 menit
+                {isEn ? 'Ready in 2 minutes' : 'Mulai dalam 2 menit'}
               </p>
               <h2 className="font-display text-[22px] font-bold text-[var(--ink)] leading-snug">
-                Hubungkan LMS untuk melihat tenggatmu
+                {isEn
+                  ? 'Connect your LMS to see your deadlines'
+                  : 'Hubungkan LMS untuk melihat tenggatmu'}
               </h2>
               <p className="text-[14px] text-[var(--muted)] leading-relaxed">
-                Tugas dan jadwal kuliah langsung masuk otomatis tanpa ketik satu-satu. Atau tambah tugas manual kalau kampusmu belum didukung.
+                {isEn
+                  ? 'Assignments and class schedules sync automatically without manual typing. Or add tasks manually if your campus is not supported yet.'
+                  : 'Tugas dan jadwal kuliah langsung masuk otomatis tanpa ketik satu-satu. Atau tambah tugas manual kalau kampusmu belum didukung.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -351,7 +355,7 @@ export function DashboardPage() {
                 onClick={() => navigate('/integrations/lms')}
                 leftIcon={<GraduationCap className="w-4 h-4" />}
               >
-                Hubungkan LMS
+                {isEn ? 'Connect LMS' : 'Hubungkan LMS'}
               </Button>
               <Button
                 variant="secondary"
@@ -359,7 +363,7 @@ export function DashboardPage() {
                 onClick={() => navigate('/tugas?new=1')}
                 leftIcon={<Plus className="w-4 h-4" />}
               >
-                Tambah tugas manual
+                {isEn ? 'Add manual task' : 'Tambah tugas manual'}
               </Button>
             </div>
           </Card>
@@ -367,13 +371,15 @@ export function DashboardPage() {
           <Card padding="lg" className="space-y-3">
             <div className="space-y-1">
               <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--success)]">
-                Semua tenggat beres
+                {isEn ? 'All caught up' : 'Semua tenggat beres'}
               </p>
               <h2 className="font-display text-[21px] font-bold text-[var(--ink)]">
-                Tidak ada tugas mendesak hari ini
+                {isEn ? 'No urgent tasks today' : 'Tidak ada tugas mendesak hari ini'}
               </h2>
               <p className="text-[14px] text-[var(--muted)]">
-                {mascotName} bilang kamu bisa pakai waktu ini untuk cicil baca materi atau latihan kuis ringan.
+                {isEn
+                  ? `${mascotName} says you can use this calm window to review notes or run a quick quiz.`
+                  : `${mascotName} bilang kamu bisa pakai waktu ini untuk cicil baca materi atau latihan kuis ringan.`}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -383,7 +389,7 @@ export function DashboardPage() {
                 onClick={() => navigate('/lobby')}
                 leftIcon={<Clock className="w-4 h-4" />}
               >
-                Mulai fokus 25 menit
+                {isEn ? 'Start 25-min focus' : 'Mulai fokus 25 menit'}
               </Button>
               <Button
                 variant="secondary"
@@ -391,24 +397,24 @@ export function DashboardPage() {
                 onClick={() => navigate('/tugas?new=1')}
                 leftIcon={<Plus className="w-4 h-4" />}
               >
-                Tambah tugas
+                {isEn ? 'Add task' : 'Tambah tugas'}
               </Button>
             </div>
           </Card>
         )}
       </section>
 
-      {/* 3. TENGGAT TERDEKAT (Max 3 cards; horizontal scroll on mobile) */}
-      <section aria-label="Tenggat terdekat" className="space-y-3">
+      {/* 3. UPCOMING DEADLINES */}
+      <section aria-label={isEn ? 'Upcoming deadlines' : 'Tenggat terdekat'} className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-[17px] font-bold text-[var(--ink)]">
-            Tenggat terdekat
+            {isEn ? 'Upcoming deadlines' : 'Tenggat terdekat'}
           </h2>
           <Link
             to="/tugas"
             className="inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--brand)] hover:underline"
           >
-            <span>Semua tugas</span>
+            <span>{isEn ? 'All tasks' : 'Semua tugas'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>
@@ -417,14 +423,18 @@ export function DashboardPage() {
           <div className="rounded-[12px] border border-dashed border-[var(--line)] px-4 py-4 flex items-center justify-between gap-3">
             <p className="text-[13.5px] text-[var(--muted)]">
               {heroTask
-                ? 'Hanya ada satu tenggat aktif saat ini.'
-                : 'Belum ada tenggat lain yang masuk.'}
+                ? isEn
+                  ? 'Only one active deadline right now.'
+                  : 'Hanya ada satu tenggat aktif saat ini.'
+                : isEn
+                  ? 'No other deadlines recorded yet.'
+                  : 'Belum ada tenggat lain yang masuk.'}
             </p>
             <Link
               to="/tugas?new=1"
               className="text-[13px] font-semibold text-[var(--brand)] hover:underline shrink-0"
             >
-              + Tambah
+              {isEn ? '+ Add' : '+ Tambah'}
             </Link>
           </div>
         ) : (
@@ -432,7 +442,7 @@ export function DashboardPage() {
             {nextThree.map((item) => {
               const urgency = getDeadlineUrgency(item.dueDate, item.isCompleted);
               const colors = getUrgencyColorClasses(urgency);
-              const countdown = formatDeadlineCountdown(item.dueDate, item.isCompleted);
+              const countdown = formatDeadlineCountdown(item.dueDate, item.isCompleted, language);
               return (
                 <button
                   key={item.id}
@@ -466,17 +476,23 @@ export function DashboardPage() {
         )}
       </section>
 
-      {/* 4. JADWAL HARI INI (Mini vertical timeline) */}
-      <section aria-label="Jadwal hari ini" className="space-y-3">
+      {/* 4. TODAY'S SCHEDULE */}
+      <section aria-label={isEn ? "Today's schedule" : 'Jadwal hari ini'} className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-[17px] font-bold text-[var(--ink)]">
-            Jadwal hari ini
+            {isEn ? "Today's schedule" : 'Jadwal hari ini'}
           </h2>
           <Link
             to="/integrations/lms"
             className="text-[13px] font-semibold text-[var(--brand)] hover:underline"
           >
-            {lmsConnected ? 'Sinkron LMS' : 'Atur jadwal'}
+            {lmsConnected
+              ? isEn
+                ? 'Sync LMS'
+                : 'Sinkron LMS'
+              : isEn
+                ? 'Set schedule'
+                : 'Atur jadwal'}
           </Link>
         </div>
 
@@ -486,14 +502,16 @@ export function DashboardPage() {
               <div className="flex items-center gap-3 min-w-0">
                 <CalendarClock className="w-5 h-5 text-[var(--muted)] shrink-0" />
                 <p className="text-[13.5px] text-[var(--muted)]">
-                  Tidak ada kelas atau agenda terjadwal hari ini.
+                  {isEn
+                    ? 'No classes or scheduled events today.'
+                    : 'Tidak ada kelas atau agenda terjadwal hari ini.'}
                 </p>
               </div>
               <Link
                 to="/tugas?import=ical"
                 className="text-[13px] font-semibold text-[var(--brand)] hover:underline shrink-0"
               >
-                Impor iCal
+                {isEn ? 'Import iCal' : 'Impor iCal'}
               </Link>
             </div>
           ) : (
@@ -518,17 +536,17 @@ export function DashboardPage() {
         </Card>
       </section>
 
-      {/* 5. LANJUTKAN BELAJAR (Last opened material + page progress) */}
-      <section aria-label="Lanjutkan belajar" className="space-y-3">
+      {/* 5. CONTINUE STUDYING */}
+      <section aria-label={isEn ? 'Continue studying' : 'Lanjutkan belajar'} className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-[17px] font-bold text-[var(--ink)]">
-            Lanjutkan belajar
+            {isEn ? 'Continue studying' : 'Lanjutkan belajar'}
           </h2>
           <Link
             to="/drive"
             className="text-[13px] font-semibold text-[var(--brand)] hover:underline"
           >
-            Semua materi
+            {isEn ? 'All materials' : 'Semua materi'}
           </Link>
         </div>
 
@@ -548,13 +566,15 @@ export function DashboardPage() {
                   {continueMaterial.title}
                 </p>
                 <p className="text-[12.5px] text-[var(--muted)] font-mono tabular-nums">
-                  {continueMaterial.courseName} · hal. {continueMaterial.currentPage} dari{' '}
-                  {continueMaterial.totalPages}
+                  {continueMaterial.courseName} ·{' '}
+                  {isEn
+                    ? `p. ${continueMaterial.currentPage} of ${continueMaterial.totalPages}`
+                    : `hal. ${continueMaterial.currentPage} dari ${continueMaterial.totalPages}`}
                 </p>
               </div>
             </div>
             <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--brand)] shrink-0">
-              <span className="hidden sm:inline">Lanjut baca</span>
+              <span className="hidden sm:inline">{isEn ? 'Keep reading' : 'Lanjut baca'}</span>
               <ArrowRight className="w-4 h-4" />
             </span>
           </Card>
@@ -563,25 +583,27 @@ export function DashboardPage() {
             <div className="flex items-center gap-3 min-w-0">
               <Sparkles className="w-5 h-5 text-[var(--brand)] shrink-0" />
               <p className="text-[13.5px] text-[var(--muted)]">
-                Unggah PDF, slide, atau catatan kuliah pertamamu untuk mulai membaca.
+                {isEn
+                  ? 'Upload your first PDF, lecture slides, or notes to start reading.'
+                  : 'Unggah PDF, slide, atau catatan kuliah pertamamu untuk mulai membaca.'}
               </p>
             </div>
             <Button variant="secondary" size="sm" onClick={() => navigate('/drive')}>
-              Buka Materi
+              {isEn ? 'Open Materials' : 'Buka Materi'}
             </Button>
           </Card>
         )}
       </section>
 
-      {/* 6. TARGET HARIAN (Slim progress bar) */}
-      <section aria-label="Target harian">
+      {/* 6. DAILY TARGET */}
+      <section aria-label={isEn ? 'Daily focus goal' : 'Target harian'}>
         <Card padding="md" className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[13.5px] font-semibold text-[var(--ink)]">
-              Target fokus harian
+              {isEn ? 'Daily focus goal' : 'Target fokus harian'}
             </span>
             <span className="font-mono text-[13px] font-semibold tabular-nums text-[var(--brand)]">
-              {todayFocusMinutes} / {targetMinutes} menit fokus
+              {todayFocusMinutes} / {targetMinutes} {isEn ? 'focus mins' : 'menit fokus'}
             </span>
           </div>
           <div

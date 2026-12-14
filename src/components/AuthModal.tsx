@@ -15,11 +15,13 @@ export function AuthModal() {
     user,
     isFirebaseMode,
     firebaseUser,
+    language,
     signInWithGoogle,
     signOutFirebase,
   } = useApp();
   const { prefs } = useLitWorkspace();
   const [busy, setBusy] = useState(false);
+  const isEn = language === 'en';
 
   const handleGoogleLogin = async () => {
     setBusy(true);
@@ -67,19 +69,29 @@ export function AuthModal() {
                   id="auth-modal-title"
                   className="font-display text-[20px] font-bold text-[var(--ink)]"
                 >
-                  {isFirebaseMode ? 'Akun Google terhubung' : 'Masuk ke LIT'}
+                  {isFirebaseMode
+                    ? isEn
+                      ? 'Google account connected'
+                      : 'Akun Google terhubung'
+                    : isEn
+                      ? 'Sign in to LIT'
+                      : 'Masuk ke LIT'}
                 </h2>
                 <p className="text-[14px] text-[var(--muted)] leading-relaxed">
                   {isFirebaseMode
-                    ? 'Tugas, materi, dan catatanmu tersimpan aman di akun Google-mu.'
-                    : 'Masuk dengan Google supaya tenggat LMS, materi, dan catatanmu aman tersinkron.'}
+                    ? isEn
+                      ? 'Your tasks, materials, and notes are safely synced to your Google account.'
+                      : 'Tugas, materi, dan catatanmu tersimpan aman di akun Google-mu.'
+                    : isEn
+                      ? 'Sign in with Google to keep your LMS deadlines, materials, and notes synced.'
+                      : 'Masuk dengan Google supaya tenggat LMS, materi, dan catatanmu aman tersinkron.'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setAuthModalOpen(false)}
                 className="p-2 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
-                aria-label="Tutup"
+                aria-label={isEn ? 'Close' : 'Tutup'}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -99,17 +111,23 @@ export function AuthModal() {
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-[15px] font-semibold text-[var(--ink)] truncate">
-                  {isFirebaseMode ? firebaseUser?.displayName || user?.name : 'Tamu LIT'}
+                  {isFirebaseMode
+                    ? firebaseUser?.displayName || user?.name
+                    : isEn
+                      ? 'LIT Guest'
+                      : 'Tamu LIT'}
                 </p>
                 <p className="text-[13px] text-[var(--muted)] truncate">
                   {isFirebaseMode
                     ? firebaseUser?.email
-                    : 'Mode pratinjau lokal — data belum tersinkron'}
+                    : isEn
+                      ? 'Local preview mode — not synced yet'
+                      : 'Mode pratinjau lokal — data belum tersinkron'}
                 </p>
                 {isFirebaseMode && (
                   <p className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--success)] mt-1">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Sinkronisasi aktif</span>
+                    <span>{isEn ? 'Sync active' : 'Sinkronisasi aktif'}</span>
                   </p>
                 )}
               </div>
@@ -124,7 +142,13 @@ export function AuthModal() {
                 onClick={handleSignOut}
                 leftIcon={<LogOut className="w-4 h-4" />}
               >
-                {busy ? 'Memproses...' : 'Keluar dari akun'}
+                {busy
+                  ? isEn
+                    ? 'Processing...'
+                    : 'Memproses...'
+                  : isEn
+                    ? 'Sign out'
+                    : 'Keluar dari akun'}
               </Button>
             ) : (
               <div className="space-y-3">
@@ -143,16 +167,22 @@ export function AuthModal() {
                     </svg>
                   }
                 >
-                  {busy ? 'Menghubungkan...' : 'Lanjut dengan Google'}
+                  {busy
+                    ? isEn
+                      ? 'Connecting...'
+                      : 'Menghubungkan...'
+                    : isEn
+                      ? 'Continue with Google'
+                      : 'Lanjut dengan Google'}
                 </Button>
                 <p className="text-center text-[12px] text-[var(--muted)]">
-                  Dengan melanjutkan, kamu menyetujui{' '}
+                  {isEn ? 'By continuing, you agree to our ' : 'Dengan melanjutkan, kamu menyetujui '}
                   <Link
                     to="/privasi"
                     onClick={() => setAuthModalOpen(false)}
                     className="font-semibold text-[var(--brand)] hover:underline"
                   >
-                    Kebijakan Privasi
+                    {isEn ? 'Privacy Policy' : 'Kebijakan Privasi'}
                   </Link>
                   .
                 </p>

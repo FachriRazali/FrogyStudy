@@ -32,21 +32,25 @@ import { Button, Card, SegmentedControl } from '../components/ui';
 
 type TaskSegment = 'week' | 'all' | 'done';
 
-function getDayGroupLabel(dueIso: string): { key: string; label: string; sortKey: number } {
+function getDayGroupLabel(
+  dueIso: string,
+  lang: 'id' | 'en'
+): { key: string; label: string; sortKey: number } {
+  const isEn = lang === 'en';
   const now = new Date();
   const due = new Date(dueIso);
   if (Number.isNaN(due.getTime())) {
-    return { key: 'unknown', label: 'Tanpa tanggal', sortKey: 9999999999999 };
+    return { key: 'unknown', label: isEn ? 'No due date' : 'Tanpa tanggal', sortKey: 9999999999999 };
   }
   const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startDue = new Date(due.getFullYear(), due.getMonth(), due.getDate()).getTime();
   const dayDiff = Math.round((startDue - startToday) / (24 * 60 * 60 * 1000));
 
-  if (dayDiff < 0) return { key: 'overdue', label: 'Terlambat', sortKey: startDue - 1000 };
-  if (dayDiff === 0) return { key: 'today', label: 'Hari ini', sortKey: startDue };
-  if (dayDiff === 1) return { key: 'tomorrow', label: 'Besok', sortKey: startDue };
+  if (dayDiff < 0) return { key: 'overdue', label: isEn ? 'Overdue' : 'Terlambat', sortKey: startDue - 1000 };
+  if (dayDiff === 0) return { key: 'today', label: isEn ? 'Today' : 'Hari ini', sortKey: startDue };
+  if (dayDiff === 1) return { key: 'tomorrow', label: isEn ? 'Tomorrow' : 'Besok', sortKey: startDue };
 
-  const label = due.toLocaleDateString('id-ID', {
+  const label = due.toLocaleDateString(isEn ? 'en-US' : 'id-ID', {
     weekday: 'long',
     day: 'numeric',
     month: 'short',
@@ -57,7 +61,8 @@ function getDayGroupLabel(dueIso: string): { key: string; label: string; sortKey
 export function TasksPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { files, addReminder, showToast } = useApp();
+  const { files, language, addReminder, showToast } = useApp();
+  const isEn = language === 'en';
   const { startFocus } = useFocusTimer();
   const {
     uid,
@@ -75,7 +80,6 @@ export function TasksPage() {
   const [sheetOpen, setSheetOpen] = useState(searchParams.get('new') === '1');
   const [icalOpen, setIcalOpen] = useState(searchParams.get('import') === 'ical');
 
-  // Add Task bottom sheet form
   const [title, setTitle] = useState('');
   const [courseName, setCourseName] = useState(courses[0]?.code || '');
   const [dueDate, setDueDate] = useState(() => {
@@ -89,13 +93,11 @@ export function TasksPage() {
   const [linkedFileId, setLinkedFileId] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // iCal import modal state
   const [icalUrl, setIcalUrl] = useState('');
   const [icalRawText, setIcalRawText] = useState('');
   const [icalError, setIcalError] = useState<string | null>(null);
   const icalFileRef = useRef<HTMLInputElement | null>(null);
 
-  // Touch swipe tracking per row
   const touchStartXRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
@@ -130,7 +132,7 @@ export function TasksPage() {
   const grouped = useMemo(() => {
     const map = new Map<string, { label: string; sortKey: number; items: UnifiedDeadline[] }>();
     filtered.forEach((item) => {
-      const grp = getDayGroupLabel(item.dueDate);
+      const grp = getDayGroupLabel(item.dueDate, language);
       const existing = map.get(grp.key);
       if (existing) {
         existing.items.push(item);
@@ -139,7 +141,7 @@ export function TasksPage() {
       }
     });
     return Array.from(map.values()).sort((a, b) => a.sortKey - b.sortKey);
-  }, [filtered]);
+  }, [filtered, language]);
 
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -152,7 +154,7 @@ export function TasksPage() {
         : notes.trim();
       await addReminder({
         title: title.trim(),
-        courseShortname: courseName.trim() || 'Umum',
+        courseShortname: courseName.trim() || (isEn ? 'General' : 'Umum'),
         dueDate: isoDue,
         notes: noteWithFile || undefined,
       });
@@ -164,9 +166,17 @@ export function TasksPage() {
         searchParams.delete('new');
         setSearchParams(searchParams, { replace: true });
       }
-      showToast('Tugas ditambahkan', 'Sudah masuk ke daftar tenggatmu.', 'sage');
+      showToast(
+        isEn ? 'Task added' : 'Tugas ditambahkan',
+        isEn ? 'Added to your deadline list.' : 'Sudah masuk ke daftar tenggatmu.',
+        'sage'
+      );
     } catch (err: any) {
-      showToast('Gagal menyimpan tugas', err?.message || 'Coba lagi sebentar.', 'error');
+      showToast(
+        isEn ? 'Failed to save task' : 'Gagal menyimpan tugas',
+        err?.message || (isEn ? 'Please try again.' : 'Coba lagi sebentar.'),
+        'error'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -175,7 +185,11 @@ export function TasksPage() {
   const handleImportIcsText = (rawText: string) => {
     const parsed = parseIcsContent(rawText);
     if (parsed.length === 0) {
-      setIcalError('Tidak ditemukan jadwal (VEVENT) di file atau teks iCal tersebut.');
+      setIcalError(
+        isEn
+          ? 'No calendar events (VEVENT) found in that iCal file or text.'
+          : 'Tidak ditemukan jadwal (VEVENT) di file atau teks iCal tersebut.'
+      );
       return;
     }
     const existing = loadIcalEvents(uid);
@@ -187,7 +201,13 @@ export function TasksPage() {
     setIcalRawText('');
     setIcalUrl('');
     setIcalError(null);
-    showToast(`${parsed.length} jadwal diimpor`, 'Tenggat dari kalender sudah tampil di Tugas.', 'sage');
+    showToast(
+      isEn ? `${parsed.length} events imported` : `${parsed.length} jadwal diimpor`,
+      isEn
+        ? 'Calendar deadlines are now shown in Tasks.'
+        : 'Tenggat dari kalender sudah tampil di Tugas.',
+      'sage'
+    );
   };
 
   const handleIcalFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -208,22 +228,28 @@ export function TasksPage() {
     if (icalUrl.trim()) {
       const check = validateSafeLmsUrl(icalUrl);
       if (!check.ok) {
-        setIcalError(check.error || 'Tautan tidak valid.');
+        setIcalError(check.error || (isEn ? 'Invalid URL.' : 'Tautan tidak valid.'));
         return;
       }
       try {
         const res = await fetch(icalUrl.trim());
-        if (!res.ok) throw new Error('Portal memblokir unduhan langsung (CORS).');
+        if (!res.ok) throw new Error('CORS blocked');
         const text = await res.text();
         handleImportIcsText(text);
       } catch {
         setIcalError(
-          'Browser memblokir ambil tautan lintas-domain. Unduh file .ics dari kalender LMS lalu unggah di atas.'
+          isEn
+            ? 'Your browser blocked cross-origin fetch. Download the .ics file from your LMS calendar and upload it above.'
+            : 'Browser memblokir ambil tautan lintas-domain. Unduh file .ics dari kalender LMS lalu unggah di atas.'
         );
       }
       return;
     }
-    setIcalError('Unggah file .ics atau tempel isi kalender iCal terlebih dahulu.');
+    setIcalError(
+      isEn
+        ? 'Upload an .ics file or paste iCal text first.'
+        : 'Unggah file .ics atau tempel isi kalender iCal terlebih dahulu.'
+    );
   };
 
   const handleFocusTask = (item: UnifiedDeadline) => {
@@ -241,9 +267,13 @@ export function TasksPage() {
       {/* Header + Segmented Control */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-[26px] font-bold text-[var(--ink)]">Tugas</h1>
+          <h1 className="font-display text-[26px] font-bold text-[var(--ink)]">
+            {isEn ? 'Tasks' : 'Tugas'}
+          </h1>
           <p className="text-[13.5px] text-[var(--muted)] mt-0.5">
-            Semua tenggat dari LMS, kalender, dan catatan manualmu.
+            {isEn
+              ? 'All deadlines from your LMS, calendar, and manual entries.'
+              : 'Semua tenggat dari LMS, kalender, dan catatan manualmu.'}
           </p>
         </div>
 
@@ -251,11 +281,11 @@ export function TasksPage() {
           size="sm"
           value={segment}
           onChange={setSegment}
-          ariaLabel="Filter daftar tugas"
+          ariaLabel={isEn ? 'Filter tasks' : 'Filter daftar tugas'}
           options={[
-            { value: 'week', label: 'Minggu ini' },
-            { value: 'all', label: 'Semua' },
-            { value: 'done', label: 'Selesai' },
+            { value: 'week', label: isEn ? 'This week' : 'Minggu ini' },
+            { value: 'all', label: isEn ? 'All' : 'Semua' },
+            { value: 'done', label: isEn ? 'Done' : 'Selesai' },
           ]}
         />
       </div>
@@ -272,7 +302,7 @@ export function TasksPage() {
                 : 'bg-[var(--surface)] border border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)]'
             }`}
           >
-            Semua mata kuliah
+            {isEn ? 'All courses' : 'Semua mata kuliah'}
           </button>
           {courseChips.map((code) => {
             const active = selectedCourse === code;
@@ -303,20 +333,28 @@ export function TasksPage() {
         <Card padding="lg" className="text-center space-y-3">
           <p className="font-display text-[18px] font-bold text-[var(--ink)]">
             {segment === 'done'
-              ? 'Belum ada tugas selesai'
+              ? isEn
+                ? 'No completed tasks yet'
+                : 'Belum ada tugas selesai'
               : segment === 'week'
-                ? 'Minggu ini belum ada tugas tersisa'
-                : 'Belum ada tugas tercatat'}
+                ? isEn
+                  ? 'No remaining tasks this week'
+                  : 'Minggu ini belum ada tugas tersisa'
+                : isEn
+                  ? 'No tasks recorded yet'
+                  : 'Belum ada tugas tercatat'}
           </p>
           <p className="text-[14px] text-[var(--muted)] max-w-sm mx-auto">
-            Tambahkan tugas manual, impor file kalender .ics, atau hubungkan LMS kampusmu.
+            {isEn
+              ? 'Add a manual task, import an .ics calendar file, or connect your campus LMS.'
+              : 'Tambahkan tugas manual, impor file kalender .ics, atau hubungkan LMS kampusmu.'}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
             <Button variant="secondary" size="sm" onClick={() => setSheetOpen(true)}>
-              + Tambah tugas
+              {isEn ? '+ Add task' : '+ Tambah tugas'}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => navigate('/integrations/lms')}>
-              Hubungkan LMS
+              {isEn ? 'Connect LMS' : 'Hubungkan LMS'}
             </Button>
           </div>
         </Card>
@@ -331,7 +369,7 @@ export function TasksPage() {
                 {group.items.map((item) => {
                   const urgency = getDeadlineUrgency(item.dueDate, item.isCompleted);
                   const colors = getUrgencyColorClasses(urgency);
-                  const countdown = formatDeadlineCountdown(item.dueDate, item.isCompleted);
+                  const countdown = formatDeadlineCountdown(item.dueDate, item.isCompleted, language);
 
                   return (
                     <div
@@ -346,22 +384,35 @@ export function TasksPage() {
                         if (delta > 65) {
                           void toggleDeadlineDone(item);
                           showToast(
-                            item.isCompleted ? 'Tugas dibuka lagi' : 'Tugas selesai!',
+                            item.isCompleted
+                              ? isEn
+                                ? 'Task reopened'
+                                : 'Tugas dibuka lagi'
+                              : isEn
+                                ? 'Task completed!'
+                                : 'Tugas selesai!',
                             item.title,
                             'sage'
                           );
                         } else if (delta < -65 && !item.isCompleted) {
                           snoozeDeadline(item);
-                          showToast('Ditunda 1 hari', item.title, 'sage');
+                          showToast(isEn ? 'Snoozed 1 day' : 'Ditunda 1 hari', item.title, 'sage');
                         }
                       }}
                       className="flex items-center gap-3 px-3.5 py-3 hover:bg-[var(--bg)]/60 transition-colors"
                     >
-                      {/* 44px touch hitbox checkbox */}
                       <button
                         type="button"
                         onClick={() => void toggleDeadlineDone(item)}
-                        aria-label={item.isCompleted ? 'Batalkan selesai' : 'Tandai selesai'}
+                        aria-label={
+                          item.isCompleted
+                            ? isEn
+                              ? 'Mark incomplete'
+                              : 'Batalkan selesai'
+                            : isEn
+                              ? 'Mark done'
+                              : 'Tandai selesai'
+                        }
                         className="inline-flex items-center justify-center w-11 h-11 -ml-1.5 rounded-full hover:bg-[var(--soft)] shrink-0 cursor-pointer"
                       >
                         <span
@@ -375,7 +426,6 @@ export function TasksPage() {
                         </span>
                       </button>
 
-                      {/* Main title + course + source */}
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <p
                           className={`text-[14.5px] font-semibold leading-snug ${
@@ -404,7 +454,7 @@ export function TasksPage() {
                             ) : item.source === 'ical' ? (
                               <>
                                 <Calendar className="w-3 h-3" />
-                                <span>Kalender</span>
+                                <span>{isEn ? 'Calendar' : 'Kalender'}</span>
                               </>
                             ) : (
                               <>
@@ -416,7 +466,6 @@ export function TasksPage() {
                         </div>
                       </div>
 
-                      {/* Countdown + quick actions */}
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span
                           className={`font-mono text-[12px] font-semibold tabular-nums mr-1 ${colors.text}`}
@@ -429,8 +478,8 @@ export function TasksPage() {
                             <button
                               type="button"
                               onClick={() => handleFocusTask(item)}
-                              title="Kerjakan dengan timer fokus"
-                              aria-label="Kerjakan tugas ini"
+                              title={isEn ? 'Start focus timer' : 'Kerjakan dengan timer fokus'}
+                              aria-label={isEn ? 'Focus on this task' : 'Kerjakan tugas ini'}
                               className="inline-flex items-center justify-center w-9 h-9 rounded-full text-[var(--brand)] hover:bg-[var(--brand-50)] transition-colors cursor-pointer"
                             >
                               <Play className="w-4 h-4" />
@@ -439,10 +488,10 @@ export function TasksPage() {
                               type="button"
                               onClick={() => {
                                 snoozeDeadline(item);
-                                showToast('Ditunda 1 hari', item.title, 'sage');
+                                showToast(isEn ? 'Snoozed 1 day' : 'Ditunda 1 hari', item.title, 'sage');
                               }}
-                              title="Tunda 1 hari"
-                              aria-label="Tunda 1 hari"
+                              title={isEn ? 'Snooze 1 day' : 'Tunda 1 hari'}
+                              aria-label={isEn ? 'Snooze 1 day' : 'Tunda 1 hari'}
                               className="hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
                             >
                               <Clock className="w-4 h-4" />
@@ -454,8 +503,8 @@ export function TasksPage() {
                           <button
                             type="button"
                             onClick={() => void removeDeadline(item)}
-                            title="Hapus tugas"
-                            aria-label="Hapus tugas"
+                            title={isEn ? 'Delete task' : 'Hapus tugas'}
+                            aria-label={isEn ? 'Delete task' : 'Hapus tugas'}
                             className="inline-flex items-center justify-center w-9 h-9 rounded-full text-[var(--muted)] hover:text-[var(--urgent)] hover:bg-[var(--urgent-50)] transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -471,10 +520,12 @@ export function TasksPage() {
         </div>
       )}
 
-      {/* Footer link: Impor tautan kalender (iCal) */}
+      {/* Footer link: Import iCal */}
       <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--muted)]">
         <p className="text-[12px]">
-          Tips sentuh: geser kanan untuk selesai, geser kiri untuk tunda 1 hari.
+          {isEn
+            ? 'Touch tip: swipe right to complete, swipe left to snooze 1 day.'
+            : 'Tips sentuh: geser kanan untuk selesai, geser kiri untuk tunda 1 hari.'}
         </p>
         <button
           type="button"
@@ -482,21 +533,21 @@ export function TasksPage() {
           className="inline-flex items-center gap-1.5 font-semibold text-[var(--brand)] hover:underline cursor-pointer"
         >
           <CalendarPlus className="w-4 h-4" />
-          <span>Impor tautan kalender (iCal)</span>
+          <span>{isEn ? 'Import calendar link (iCal)' : 'Impor tautan kalender (iCal)'}</span>
         </button>
       </div>
 
-      {/* Single Coral FAB "+ Tugas" */}
+      {/* Single Coral FAB "+ Task" */}
       <button
         type="button"
         onClick={() => setSheetOpen(true)}
         className="fixed bottom-[82px] lg:bottom-8 right-5 lg:right-8 z-30 inline-flex items-center gap-2 min-h-[50px] px-5 rounded-full bg-[var(--action)] hover:bg-[var(--action-hover)] text-[var(--ink-on-action)] font-semibold text-[14.5px] shadow-[var(--shadow-soft)] transition-transform active:scale-95 cursor-pointer"
       >
         <Plus className="w-5 h-5" />
-        <span>Tugas</span>
+        <span>{isEn ? 'Task' : 'Tugas'}</span>
       </button>
 
-      {/* Bottom Sheet (20px radius): Tambah Tugas */}
+      {/* Bottom Sheet: Add Task */}
       <AnimatePresence>
         {sheetOpen && (
           <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
@@ -523,12 +574,12 @@ export function TasksPage() {
                   id="add-task-title"
                   className="font-display text-[20px] font-bold text-[var(--ink)]"
                 >
-                  Tambah tugas baru
+                  {isEn ? 'Add new task' : 'Tambah tugas baru'}
                 </h2>
                 <button
                   type="button"
                   onClick={() => setSheetOpen(false)}
-                  aria-label="Tutup"
+                  aria-label={isEn ? 'Close' : 'Tutup'}
                   className="p-2 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
                 >
                   <X className="w-5 h-5" />
@@ -538,7 +589,7 @@ export function TasksPage() {
               <form onSubmit={handleAddTask} className="space-y-4">
                 <div>
                   <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1">
-                    Judul tugas
+                    {isEn ? 'Task title' : 'Judul tugas'}
                   </label>
                   <input
                     type="text"
@@ -546,7 +597,9 @@ export function TasksPage() {
                     maxLength={140}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Contoh: Laporan Praktikum Modul 3"
+                    placeholder={
+                      isEn ? 'e.g., Module 3 Lab Report' : 'Contoh: Laporan Praktikum Modul 3'
+                    }
                     className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
                   />
                 </div>
@@ -554,20 +607,20 @@ export function TasksPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1">
-                      Mata kuliah
+                      {isEn ? 'Course' : 'Mata kuliah'}
                     </label>
                     <input
                       type="text"
                       maxLength={40}
                       value={courseName}
                       onChange={(e) => setCourseName(e.target.value)}
-                      placeholder="Contoh: WIA2001 / Kalkulus"
+                      placeholder={isEn ? 'e.g., WIA2001 / Calculus' : 'Contoh: WIA2001 / Kalkulus'}
                       className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
                     />
                   </div>
                   <div>
                     <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1">
-                      Tenggat
+                      {isEn ? 'Due date' : 'Tenggat'}
                     </label>
                     <input
                       type="datetime-local"
@@ -582,14 +635,16 @@ export function TasksPage() {
                 {files.length > 0 && (
                   <div>
                     <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1">
-                      Tautkan materi (opsional)
+                      {isEn ? 'Link study material (optional)' : 'Tautkan materi (opsional)'}
                     </label>
                     <select
                       value={linkedFileId}
                       onChange={(e) => setLinkedFileId(e.target.value)}
                       className="w-full min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
                     >
-                      <option value="">Tidak ada materi ditautkan</option>
+                      <option value="">
+                        {isEn ? 'No material linked' : 'Tidak ada materi ditautkan'}
+                      </option>
                       {files.map((f) => (
                         <option key={f.id} value={f.id}>
                           {f.title}
@@ -601,24 +656,34 @@ export function TasksPage() {
 
                 <div>
                   <label className="block text-[13px] font-semibold text-[var(--ink)] mb-1">
-                    Catatan (opsional)
+                    {isEn ? 'Notes (optional)' : 'Catatan (opsional)'}
                   </label>
                   <textarea
                     rows={3}
                     maxLength={450}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Poin penting, format pengumpulan, atau pembagian kelompok..."
+                    placeholder={
+                      isEn
+                        ? 'Key requirements, submission format, or group roles...'
+                        : 'Poin penting, format pengumpulan, atau pembagian kelompok...'
+                    }
                     className="w-full p-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)] resize-none"
                   />
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <Button variant="ghost" onClick={() => setSheetOpen(false)}>
-                    Batal
+                    {isEn ? 'Cancel' : 'Batal'}
                   </Button>
                   <Button variant="primary" size="lg" type="submit" disabled={submitting}>
-                    {submitting ? 'Menyimpan...' : 'Simpan tugas'}
+                    {submitting
+                      ? isEn
+                        ? 'Saving...'
+                        : 'Menyimpan...'
+                      : isEn
+                        ? 'Save task'
+                        : 'Simpan tugas'}
                   </Button>
                 </div>
               </form>
@@ -627,7 +692,7 @@ export function TasksPage() {
         )}
       </AnimatePresence>
 
-      {/* Modal: Impor Kalender iCal (.ics) */}
+      {/* Modal: Import Calendar iCal (.ics) */}
       <AnimatePresence>
         {icalOpen && (
           <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
@@ -652,12 +717,12 @@ export function TasksPage() {
                   id="ical-modal-title"
                   className="font-display text-[20px] font-bold text-[var(--ink)]"
                 >
-                  Impor kalender (iCal / .ics)
+                  {isEn ? 'Import calendar (iCal / .ics)' : 'Impor kalender (iCal / .ics)'}
                 </h2>
                 <button
                   type="button"
                   onClick={() => setIcalOpen(false)}
-                  aria-label="Tutup"
+                  aria-label={isEn ? 'Close' : 'Tutup'}
                   className="p-2 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
                 >
                   <X className="w-5 h-5" />
@@ -665,7 +730,9 @@ export function TasksPage() {
               </div>
 
               <p className="text-[13.5px] text-[var(--muted)] leading-relaxed">
-                Cocok kalau LMS kampusmu belum didukung langsung. Ekspor kalender Moodle / Google Calendar ke format <span className="font-mono">.ics</span> lalu unggah di sini.
+                {isEn
+                  ? 'Handy if your campus LMS is not directly supported yet. Export your Moodle / Google Calendar as an .ics file and upload it here.'
+                  : 'Cocok kalau LMS kampusmu belum didukung langsung. Ekspor kalender Moodle / Google Calendar ke format .ics lalu unggah di sini.'}
               </p>
 
               <div>
@@ -683,26 +750,26 @@ export function TasksPage() {
                   onClick={() => icalFileRef.current?.click()}
                   leftIcon={<Upload className="w-4 h-4" />}
                 >
-                  Pilih file .ics dari perangkat
+                  {isEn ? 'Choose .ics file from device' : 'Pilih file .ics dari perangkat'}
                 </Button>
               </div>
 
               <form onSubmit={handleImportIcalSubmit} className="space-y-3">
                 <div>
                   <label className="block text-[12.5px] font-semibold text-[var(--ink)] mb-1">
-                    Atau masukkan tautan HTTPS .ics
+                    {isEn ? 'Or enter an HTTPS .ics URL' : 'Atau masukkan tautan HTTPS .ics'}
                   </label>
                   <input
                     type="url"
                     value={icalUrl}
                     onChange={(e) => setIcalUrl(e.target.value)}
-                    placeholder="https://portal-kampus.ac.id/calendar/export.ics"
+                    placeholder="https://campus-portal.edu/calendar/export.ics"
                     className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[13.5px] text-[var(--ink)]"
                   />
                 </div>
                 <div>
                   <label className="block text-[12.5px] font-semibold text-[var(--ink)] mb-1">
-                    Atau tempel isi teks VCALENDAR
+                    {isEn ? 'Or paste VCALENDAR text' : 'Atau tempel isi teks VCALENDAR'}
                   </label>
                   <textarea
                     rows={3}
@@ -719,10 +786,10 @@ export function TasksPage() {
 
                 <div className="flex justify-end gap-2 pt-1">
                   <Button variant="ghost" onClick={() => setIcalOpen(false)}>
-                    Batal
+                    {isEn ? 'Cancel' : 'Batal'}
                   </Button>
                   <Button variant="primary" type="submit">
-                    Impor sekarang
+                    {isEn ? 'Import now' : 'Impor sekarang'}
                   </Button>
                 </div>
               </form>

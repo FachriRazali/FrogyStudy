@@ -377,8 +377,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') root.classList.add('dark');
-    else root.classList.remove('dark');
+    if (theme === 'dark') {
+      root.classList.add('dark');
+      root.style.colorScheme = 'dark';
+    } else {
+      root.classList.remove('dark');
+      root.style.colorScheme = 'light';
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#13122B' : '#FAF8F5');
+    }
     try {
       localStorage.setItem('animalstudy_theme_v1', theme);
     } catch {
@@ -399,6 +408,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     return 'id';
   });
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
 
   const setLanguage = useCallback((lang: AppLanguage) => {
     setLanguageState(lang);

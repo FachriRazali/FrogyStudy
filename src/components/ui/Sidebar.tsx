@@ -23,6 +23,7 @@ import { useLitWorkspace } from '../../hooks/useLitWorkspace';
 import { getCourseColor } from '../../lib/litStore';
 import { LitLogo } from '../LitLogo';
 import { LitMascot } from '../mascot/LitMascot';
+import { ThemeLangToggle } from '../ThemeLangToggle';
 
 export interface SidebarProps {
   mobileOpen?: boolean;
@@ -30,25 +31,19 @@ export interface SidebarProps {
 }
 
 const MAIN_NAV = [
-  { to: '/dashboard', label: 'Hari Ini', icon: Sun },
-  { to: '/tugas', label: 'Tugas', icon: CheckSquare },
-  { to: '/drive', label: 'Materi', icon: FolderOpen },
-  { to: '/lobby', label: 'Fokus', icon: Clock },
-  { to: '/arena', label: 'Latihan', icon: Sparkles },
+  { to: '/dashboard', labelId: 'Hari Ini', labelEn: 'Today', icon: Sun },
+  { to: '/tugas', labelId: 'Tugas', labelEn: 'Tasks', icon: CheckSquare },
+  { to: '/drive', labelId: 'Materi', labelEn: 'Materials', icon: FolderOpen },
+  { to: '/lobby', labelId: 'Fokus', labelEn: 'Focus', icon: Clock },
+  { to: '/arena', labelId: 'Latihan', labelEn: 'Practice', icon: Sparkles },
 ];
 
-/**
- * LIT v0.2 Desktop 240px Sidebar + Mobile Drawer:
- * - Wordmark LIT + "learn it"
- * - Exact 5 main nav items: Hari Ini, Tugas, Materi, Fokus, Latihan
- * - "Mata kuliah" auto-filled from synced LMS (or folders fallback)
- * - Bottom LMS status chip + Profile Avatar Menu (Profil, Kampus/LMS, Statistik, Langganan, Privasi, Keluar)
- */
 export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
-  const { user, folders, isFirebaseMode, setAuthModalOpen, signOutFirebase } = useApp();
+  const { user, folders, isFirebaseMode, language, setAuthModalOpen, signOutFirebase } = useApp();
   const { prefs, courses, lmsConnected, lmsSnapshot } = useLitWorkspace();
   const navigate = useNavigate();
   const location = useLocation();
+  const isEn = language === 'en';
 
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -121,7 +116,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
           <button
             type="button"
             onClick={onCloseMobile}
-            aria-label="Tutup menu"
+            aria-label={isEn ? 'Close menu' : 'Tutup menu'}
             className="inline-flex items-center justify-center w-10 h-10 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -129,10 +124,13 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
         )}
       </div>
 
-      {/* Main 5 Nav Items + Mata Kuliah */}
-      <nav className="flex-1 px-3 pb-4 overflow-y-auto space-y-6" aria-label="Navigasi utama">
+      {/* Main 5 Nav Items + Courses */}
+      <nav
+        className="flex-1 px-3 pb-4 overflow-y-auto space-y-6"
+        aria-label={isEn ? 'Main navigation' : 'Navigasi utama'}
+      >
         <div className="space-y-1">
-          {MAIN_NAV.map(({ to, label, icon: Icon }) => (
+          {MAIN_NAV.map(({ to, labelId, labelEn, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
@@ -152,20 +150,23 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
                       isActive ? 'text-[var(--brand)]' : 'text-[var(--muted)]'
                     }`}
                   />
-                  <span className="truncate">{label}</span>
+                  <span className="truncate">{isEn ? labelEn : labelId}</span>
                 </>
               )}
             </NavLink>
           ))}
         </div>
 
-        {/* Mata kuliah section */}
+        {/* Courses section */}
         <div className="pt-4 border-t border-[var(--line)] space-y-1.5">
           <div className="px-3.5 flex items-center justify-between">
             <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
-              Mata kuliah
+              {isEn ? 'Courses' : 'Mata kuliah'}
             </p>
-            <LinkButton onClick={() => handleNav('/integrations/lms')} label="Atur" />
+            <LinkButton
+              onClick={() => handleNav('/integrations/lms')}
+              label={isEn ? 'Manage' : 'Atur'}
+            />
           </div>
 
           {courseEntries.length === 0 ? (
@@ -174,7 +175,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
               onClick={() => handleNav('/integrations/lms')}
               className="w-full text-left px-3.5 py-2 rounded-[10px] text-[13px] text-[var(--muted)] hover:bg-[var(--soft)] hover:text-[var(--ink)] transition-colors cursor-pointer"
             >
-              Belum ada mata kuliah · Hubungkan LMS
+              {isEn ? 'No courses yet · Connect LMS' : 'Belum ada mata kuliah · Hubungkan LMS'}
             </button>
           ) : (
             <div className="space-y-0.5">
@@ -198,8 +199,10 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
         </div>
       </nav>
 
-      {/* Bottom: LMS status chip + Profile Avatar Menu */}
+      {/* Bottom: Theme & Language toggle + LMS status chip + Profile Avatar Menu */}
       <div className="p-3 border-t border-[var(--line)] space-y-2.5 relative" ref={menuRef}>
+        <ThemeLangToggle variant="full" />
+
         {/* LMS status chip */}
         <button
           type="button"
@@ -218,8 +221,12 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
             )}
             <span className="truncate">
               {lmsConnected
-                ? `${lmsSnapshot?.universityName?.includes('Malaya') ? 'SPeCTRUM' : 'LMS'} terhubung`
-                : 'Hubungkan LMS kampus'}
+                ? `${lmsSnapshot?.universityName?.includes('Malaya') ? 'SPeCTRUM' : 'LMS'} ${
+                    isEn ? 'connected' : 'terhubung'
+                  }`
+                : isEn
+                  ? 'Connect campus LMS'
+                  : 'Hubungkan LMS kampus'}
             </span>
           </span>
         </button>
@@ -235,16 +242,36 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
               role="menu"
               className="absolute bottom-[74px] left-3 right-3 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-soft)] p-1.5 z-50 space-y-0.5"
             >
-              <MenuAction icon={User} label="Profil & Pengingat" onClick={() => handleNav('/settings')} />
-              <MenuAction icon={GraduationCap} label="Kampus / LMS" onClick={() => handleNav('/integrations/lms')} />
-              <MenuAction icon={BarChart3} label="Statistik" onClick={() => handleNav('/stats')} />
-              <MenuAction icon={CreditCard} label="Langganan" onClick={() => handleNav('/langganan')} />
-              <MenuAction icon={ShieldCheck} label="Kebijakan Privasi" onClick={() => handleNav('/privasi')} />
+              <MenuAction
+                icon={User}
+                label={isEn ? 'Profile & Reminders' : 'Profil & Pengingat'}
+                onClick={() => handleNav('/settings')}
+              />
+              <MenuAction
+                icon={GraduationCap}
+                label={isEn ? 'Campus / LMS' : 'Kampus / LMS'}
+                onClick={() => handleNav('/integrations/lms')}
+              />
+              <MenuAction
+                icon={BarChart3}
+                label={isEn ? 'Statistics' : 'Statistik'}
+                onClick={() => handleNav('/stats')}
+              />
+              <MenuAction
+                icon={CreditCard}
+                label={isEn ? 'Plans & Pricing' : 'Langganan'}
+                onClick={() => handleNav('/langganan')}
+              />
+              <MenuAction
+                icon={ShieldCheck}
+                label={isEn ? 'Privacy Policy' : 'Kebijakan Privasi'}
+                onClick={() => handleNav('/privasi')}
+              />
               <div className="my-1 border-t border-[var(--line)]" />
               {isFirebaseMode ? (
                 <MenuAction
                   icon={LogOut}
-                  label="Keluar"
+                  label={isEn ? 'Sign out' : 'Keluar'}
                   danger
                   onClick={() => {
                     setAvatarMenuOpen(false);
@@ -255,7 +282,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
               ) : (
                 <MenuAction
                   icon={LogIn}
-                  label="Masuk dengan Google"
+                  label={isEn ? 'Sign in with Google' : 'Masuk dengan Google'}
                   onClick={() => {
                     setAvatarMenuOpen(false);
                     onCloseMobile?.();
@@ -284,10 +311,16 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-semibold text-[var(--ink)] truncate">
-              {user?.name || 'Tamu LIT'}
+              {user?.name || (isEn ? 'LIT Guest' : 'Tamu LIT')}
             </p>
             <p className="text-[11px] text-[var(--muted)] truncate">
-              {isFirebaseMode ? 'Akun Google aktif' : 'Mode pratinjau'}
+              {isFirebaseMode
+                ? isEn
+                  ? 'Google account active'
+                  : 'Akun Google aktif'
+                : isEn
+                  ? 'Preview mode'
+                  : 'Mode pratinjau'}
             </p>
           </div>
           <ChevronUp
@@ -303,7 +336,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
   return (
     <>
       <aside
-        aria-label="Navigasi samping"
+        aria-label={isEn ? 'Sidebar navigation' : 'Navigasi samping'}
         className="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 lg:w-[240px] lg:h-screen bg-[var(--surface)] border-r border-[var(--line)] z-30"
       >
         {renderBody(false)}
@@ -326,7 +359,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ duration: 0.2, ease: 'easeOut' }}
-              aria-label="Menu navigasi"
+              aria-label={isEn ? 'Navigation menu' : 'Menu navigasi'}
               className="relative z-10 w-[272px] max-w-[84vw] h-full bg-[var(--surface)] border-r border-[var(--line)] shadow-xl"
             >
               {renderBody(true)}

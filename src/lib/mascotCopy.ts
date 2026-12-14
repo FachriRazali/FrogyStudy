@@ -1,5 +1,7 @@
 import { LitMascotKind, LitMascotMood } from '../components/mascot/LitMascot';
 
+export type LitLang = 'id' | 'en';
+
 export interface MascotProfileMeta {
   kind: LitMascotKind;
   defaultName: string;
@@ -67,22 +69,99 @@ export const MASCOT_PROFILES: Record<LitMascotKind, MascotProfileMeta> = {
   },
 };
 
+export const MASCOT_PROFILES_EN: Record<LitMascotKind, MascotProfileMeta> = {
+  sala: {
+    ...MASCOT_PROFILES.sala,
+    species: 'the Salamander',
+    tagline: 'Calm, warm, never frantic.',
+    personality: 'Great if you like studying steadily at your own pace.',
+    focusPoseLabel: 'Basking calmly on a warm stone',
+    streakPoseLabel: 'Tail glowing warmly',
+    sampleLines: {
+      happy: 'One task first, the rest can wait.',
+      focus: 'Take it steady. I am right here with you.',
+      proud: 'One done! Feels lighter already, right?',
+      remind: 'Hey, a deadline is getting closer.',
+      sad: 'Missing yesterday is okay. Let us start fresh today.',
+      sleep: 'Getting late — get some rest so tomorrow feels clear.',
+    },
+    tips: [
+      'One task first, the rest can wait. Even 15 minutes is enough to start.',
+      'Jot down key ideas in your own words right beside your slides.',
+      'Stuck on a section? Highlight it and ask me for a quick summary.',
+      'Take a short breath before moving on to the next chapter.',
+    ],
+  },
+  lumi: {
+    ...MASCOT_PROFILES.lumi,
+    species: 'the Dolphin',
+    tagline: 'Bright, upbeat, supportive.',
+    personality: 'Great if you love an encouraging burst of energy.',
+    focusPoseLabel: 'Diving deep into focus',
+    streakPoseLabel: 'Leaping out of the water',
+    sampleLines: {
+      happy: 'Three more questions — you got this!',
+      focus: 'Let us dive in and crush this focus sprint together!',
+      proud: 'Awesome work! Your progress today is solid!',
+      remind: 'Time to check this week’s deadlines before they sneak up!',
+      sad: 'Broken streak is no big deal — let us start a new one right now!',
+      sleep: 'Time to recharge. See you bright and early tomorrow!',
+    },
+    tips: [
+      'Three more questions — you got this! Quick practice makes concepts stick.',
+      'Try a 25-minute timer with rain ambience for deeper focus.',
+      'Test your recall with Flashcards right after finishing a chapter.',
+      'Knock out the nearest deadline first so your week feels lighter!',
+    ],
+  },
+};
+
+export function getMascotProfile(kind: LitMascotKind, lang: LitLang = 'id'): MascotProfileMeta {
+  return lang === 'en' ? MASCOT_PROFILES_EN[kind] : MASCOT_PROFILES[kind];
+}
+
 export function getMascotDisplayName(kind: LitMascotKind, nickname?: string | null): string {
   const trimmed = nickname?.trim();
   if (trimmed && trimmed.length > 0) return trimmed;
   return MASCOT_PROFILES[kind].defaultName;
 }
 
-export function getAskMascotLabel(kind: LitMascotKind, nickname?: string | null): string {
-  return `Tanya ${getMascotDisplayName(kind, nickname)}`;
+export function getAskMascotLabel(
+  kind: LitMascotKind,
+  nickname?: string | null,
+  lang: LitLang = 'id'
+): string {
+  const name = getMascotDisplayName(kind, nickname);
+  return lang === 'en' ? `Ask ${name}` : `Tanya ${name}`;
 }
 
-export function getMascotTipHeading(kind: LitMascotKind, nickname?: string | null): string {
-  return `Tips dari ${getMascotDisplayName(kind, nickname)}`;
+export function getMascotTipHeading(
+  kind: LitMascotKind,
+  nickname?: string | null,
+  lang: LitLang = 'id'
+): string {
+  const name = getMascotDisplayName(kind, nickname);
+  return lang === 'en' ? `Tip from ${name}` : `Tips dari ${name}`;
 }
 
-export function getTimeOfDayGreeting(firstName: string, weekDeadlineCount: number): string {
+export function getTimeOfDayGreeting(
+  firstName: string,
+  weekDeadlineCount: number,
+  lang: LitLang = 'id'
+): string {
   const hour = new Date().getHours();
+  if (lang === 'en') {
+    const salutation =
+      hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    const cleanName = firstName.trim() || 'Friend';
+    if (weekDeadlineCount === 0) {
+      return `${salutation}, ${cleanName}! No urgent deadlines this week.`;
+    }
+    return `${salutation}, ${cleanName}! You have ${weekDeadlineCount} deadline${
+      weekDeadlineCount === 1 ? '' : 's'
+    } this week.`;
+  }
+
   const salutation =
     hour < 11 ? 'Pagi' : hour < 15 ? 'Siang' : hour < 19 ? 'Sore' : 'Malam';
   const cleanName = firstName.trim() || 'Teman';
@@ -94,8 +173,40 @@ export function getTimeOfDayGreeting(firstName: string, weekDeadlineCount: numbe
 
 export function getQuizReactionLine(
   kind: LitMascotKind,
-  scorePct: number
+  scorePct: number,
+  lang: LitLang = 'id'
 ): { mood: LitMascotMood; headline: string; body: string } {
+  if (lang === 'en') {
+    if (scorePct >= 80) {
+      return {
+        mood: 'proud',
+        headline: kind === 'sala' ? 'Solid work, you really know this!' : 'Awesome! High score!',
+        body:
+          kind === 'sala'
+            ? 'You have mastered most of the concepts in this material.'
+            : 'Amazing job! You are ready for the next topic!',
+      };
+    }
+    if (scorePct >= 50) {
+      return {
+        mood: 'happy',
+        headline: kind === 'sala' ? 'Good progress — just a bit more polish.' : 'Nice! Almost perfect!',
+        body:
+          kind === 'sala'
+            ? 'Review the concepts below to lock them in.'
+            : 'Check the missed concepts below and you will ace it next time!',
+      };
+    }
+    return {
+      mood: 'remind',
+      headline: kind === 'sala' ? 'That is okay — learning takes reps.' : 'Let us give it another go!',
+      body:
+        kind === 'sala'
+          ? 'Re-open the highlighted pages below and take it step by step.'
+          : 'Review the marked pages below and watch your score jump!',
+    };
+  }
+
   if (scorePct >= 80) {
     return {
       mood: 'proud',

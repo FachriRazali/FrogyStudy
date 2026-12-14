@@ -88,16 +88,97 @@ export const LIT_PLANS: LitPlan[] = [
   },
 ];
 
+export const LIT_PLANS_EN: LitPlan[] = [
+  {
+    id: 'gratis',
+    name: 'Free',
+    price: 'Rp0',
+    period: 'forever',
+    description: 'All core university study tools at no cost — ready from day one.',
+    features: [
+      'Campus LMS sync (SPeCTRUM) & iCal import',
+      'D-3 & D-1 deadline reminders (Web)',
+      'PDF/DOCX/PPTX reader & auto-saved notes',
+      'Focus Timer + Focus Pill + Lofi/Rain/Cafe ambience',
+      'Flashcards & Quizzes from your materials',
+      'Fast AI assistant (5 summaries/day quota)',
+    ],
+  },
+  {
+    id: 'pro-bulanan',
+    name: 'Pro monthly',
+    price: 'Rp19,000',
+    period: '/month',
+    description: 'For steady study weeks with higher Smart AI quota & Midterm/Final Exam Mode.',
+    features: [
+      'Everything in Free',
+      'Smart AI assistant (larger daily quota)',
+      'Exam Mode & automatic countdown study plans',
+      'Saved summaries for all study files',
+      'Manual renewal via QRIS / e-wallet (no auto-debit)',
+    ],
+  },
+  {
+    id: 'pro-semester',
+    name: 'Pro semester',
+    price: 'Rp89,000',
+    period: '/6 months',
+    badge: 'Save ~22%',
+    highlight: true,
+    description: 'One calm payment covering a full semester from week 1 through finals.',
+    features: [
+      'All Pro monthly features for 6 full months',
+      'Midterm & Final Exam Mode for every course this semester',
+      'Priority support for new campus LMS integrations',
+      'Manual renewal — we remind you before it expires',
+    ],
+  },
+  {
+    id: 'pass-ujian',
+    name: 'Exam pass',
+    price: 'Rp9,000',
+    period: '/7 days',
+    badge: 'Most flexible',
+    description: 'Grab it only during midterm or finals week without a monthly commitment.',
+    features: [
+      'Full Exam Mode access for 7 days',
+      'Higher Smart AI quota for summaries & exam practice',
+      'One-time payment via QRIS / GoPay / OVO / DANA',
+    ],
+  },
+  {
+    id: 'paket-4',
+    name: '4-person bundle',
+    price: 'Rp60,000',
+    period: '/month',
+    badge: 'Rp15,000/person',
+    description: 'Split with 3 study group friends — each member keeps their own private account.',
+    features: [
+      '4 separate LIT Pro accounts (private data & LMS per person)',
+      'All Pro monthly features for every member',
+      'Only Rp15,000/person per month',
+    ],
+  },
+];
+
+export function getLitPlans(lang: 'id' | 'en' = 'id'): LitPlan[] {
+  return lang === 'en' ? LIT_PLANS_EN : LIT_PLANS;
+}
+
 export function SubscriptionPage() {
-  const { showToast } = useApp();
+  const { language, showToast } = useApp();
+  const isEn = language === 'en';
+  const plans = getLitPlans(language);
   const [selectedPlan, setSelectedPlan] = useState<LitPlan | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<'qris' | 'ewallet'>('qris');
 
   const handleConfirmIntent = () => {
     if (!selectedPlan) return;
     showToast(
-      `Permintaan ${selectedPlan.name} dicatat`,
-      'Pembayaran QRIS / e-wallet segera dibuka setelah fase uji coba kampus selesai.',
+      isEn ? `${selectedPlan.name} request saved` : `Permintaan ${selectedPlan.name} dicatat`,
+      isEn
+        ? 'QRIS / e-wallet checkout will open once the campus pilot wraps up.'
+        : 'Pembayaran QRIS / e-wallet segera dibuka setelah fase uji coba kampus selesai.',
       'sage'
     );
     setSelectedPlan(null);
@@ -107,16 +188,28 @@ export function SubscriptionPage() {
     <div className="space-y-6">
       <div className="space-y-1.5">
         <h1 className="font-display text-[26px] sm:text-[30px] font-bold text-[var(--ink)]">
-          Langganan LIT
+          {isEn ? 'LIT Subscription' : 'Langganan LIT'}
         </h1>
         <p className="text-[14.5px] text-[var(--muted)] max-w-2xl">
-          Sinkronisasi LMS kampus dan Pengingat tenggat <strong className="text-[var(--ink)]">selalu Gratis</strong>. Pilih Pro atau Pass Ujian hanya kalau kamu butuh kuota AI Smart lebih besar dan Mode UTS/UAS.
+          {isEn ? (
+            <>
+              Campus LMS sync and deadline reminders are{' '}
+              <strong className="text-[var(--ink)]">always Free</strong>. Choose Pro or Exam Pass
+              only when you want higher Smart AI quota and Exam Mode.
+            </>
+          ) : (
+            <>
+              Sinkronisasi LMS kampus dan Pengingat tenggat{' '}
+              <strong className="text-[var(--ink)]">selalu Gratis</strong>. Pilih Pro atau Pass
+              Ujian hanya kalau kamu butuh kuota AI Smart lebih besar dan Mode UTS/UAS.
+            </>
+          )}
         </p>
       </div>
 
       {/* Pricing Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {LIT_PLANS.map((plan) => (
+        {plans.map((plan) => (
           <Card
             key={plan.id}
             padding="lg"
@@ -165,7 +258,7 @@ export function SubscriptionPage() {
 
             {plan.id === 'gratis' ? (
               <Button variant="secondary" size="md" fullWidth disabled>
-                Paket aktif saat ini
+                {isEn ? 'Current active plan' : 'Paket aktif saat ini'}
               </Button>
             ) : (
               <Button
@@ -174,7 +267,7 @@ export function SubscriptionPage() {
                 fullWidth
                 onClick={() => setSelectedPlan(plan)}
               >
-                Pilih {plan.name}
+                {isEn ? `Choose ${plan.name}` : `Pilih ${plan.name}`}
               </Button>
             )}
           </Card>
@@ -187,10 +280,14 @@ export function SubscriptionPage() {
           <ShieldCheck className="w-5 h-5 text-[var(--brand)] shrink-0 mt-0.5" />
           <div className="space-y-0.5">
             <p className="text-[14px] font-semibold text-[var(--ink)]">
-              Bayar lewat QRIS & e-wallet — tanpa kartu kredit, tanpa autodebet diam-diam
+              {isEn
+                ? 'Pay via QRIS & e-wallet — no credit card, no silent auto-debit'
+                : 'Bayar lewat QRIS & e-wallet — tanpa kartu kredit, tanpa autodebet diam-diam'}
             </p>
             <p className="text-[13px] text-[var(--muted)]">
-              Perpanjangan bersifat manual dan kami ingatkan 3 hari sebelum masa aktif berakhir.
+              {isEn
+                ? 'Renewals are manual and we remind you 3 days before your plan expires.'
+                : 'Perpanjangan bersifat manual dan kami ingatkan 3 hari sebelum masa aktif berakhir.'}
             </p>
           </div>
         </div>
@@ -241,7 +338,7 @@ export function SubscriptionPage() {
                 <button
                   type="button"
                   onClick={() => setSelectedPlan(null)}
-                  aria-label="Tutup"
+                  aria-label={isEn ? 'Close' : 'Tutup'}
                   className="p-2 rounded-full text-[var(--muted)] hover:bg-[var(--soft)] cursor-pointer"
                 >
                   <X className="w-5 h-5" />
@@ -260,7 +357,9 @@ export function SubscriptionPage() {
                 >
                   <QrCode className="w-4 h-4 text-[var(--brand)] mb-1" />
                   <p className="text-[13.5px] font-semibold text-[var(--ink)]">QRIS</p>
-                  <p className="text-[11.5px] text-[var(--muted)]">Semua bank & e-wallet</p>
+                  <p className="text-[11.5px] text-[var(--muted)]">
+                    {isEn ? 'All banks & e-wallets' : 'Semua bank & e-wallet'}
+                  </p>
                 </button>
                 <button
                   type="button"
@@ -280,20 +379,26 @@ export function SubscriptionPage() {
               {selectedPlan.id === 'paket-4' && (
                 <div className="rounded-[10px] bg-[var(--bg)] border border-[var(--line)] p-3 flex items-center gap-2.5 text-[12.5px] text-[var(--muted)]">
                   <Users className="w-4 h-4 text-[var(--brand)] shrink-0" />
-                  <span>Setelah aktif, kamu mendapat 3 tautan undangan untuk teman kelompokmu.</span>
+                  <span>
+                    {isEn
+                      ? 'Once active, you get 3 invite links for your study group friends.'
+                      : 'Setelah aktif, kamu mendapat 3 tautan undangan untuk teman kelompokmu.'}
+                  </span>
                 </div>
               )}
 
               <p className="text-[12.5px] text-[var(--muted)] leading-relaxed">
-                Saat ini LIT masih dalam tahap uji coba kampus sehingga pembayaran belum ditagihkan. Klik tombol di bawah untuk masuk daftar prioritas aktivasi.
+                {isEn
+                  ? 'LIT is currently in campus pilot testing so no payment is charged yet. Click below to join the priority activation list.'
+                  : 'Saat ini LIT masih dalam tahap uji coba kampus sehingga pembayaran belum ditagihkan. Klik tombol di bawah untuk masuk daftar prioritas aktivasi.'}
               </p>
 
               <div className="flex justify-end gap-2">
                 <Button variant="ghost" onClick={() => setSelectedPlan(null)}>
-                  Batal
+                  {isEn ? 'Cancel' : 'Batal'}
                 </Button>
                 <Button variant="primary" onClick={handleConfirmIntent}>
-                  Konfirmasi pilihan
+                  {isEn ? 'Confirm choice' : 'Konfirmasi pilihan'}
                 </Button>
               </div>
             </motion.div>

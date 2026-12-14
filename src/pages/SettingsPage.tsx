@@ -20,7 +20,7 @@ import { apiRequest } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { useLitWorkspace } from '../hooks/useLitWorkspace';
 import { LitMascot, LitMascotKind } from '../components/mascot/LitMascot';
-import { MASCOT_PROFILES } from '../lib/mascotCopy';
+import { getMascotProfile } from '../lib/mascotCopy';
 import { ExamPlanItem } from '../lib/litStore';
 import {
   getNotificationPermission,
@@ -31,12 +31,23 @@ import { Button, Card, SegmentedControl } from '../components/ui';
 
 type ProfileTab = 'profil' | 'pengingat' | 'exam';
 
-function buildExamCountdownPlan(exam: ExamPlanItem): Array<{ dayLabel: string; task: string }> {
+function buildExamCountdownPlan(
+  exam: ExamPlanItem,
+  lang: 'id' | 'en'
+): Array<{ dayLabel: string; task: string }> {
+  const isEn = lang === 'en';
   const todayMs = new Date().setHours(0, 0, 0, 0);
   const examMs = new Date(exam.examDate).getTime();
   const daysLeft = Math.max(0, Math.ceil((examMs - todayMs) / (24 * 60 * 60 * 1000)));
   if (daysLeft === 0) {
-    return [{ dayLabel: 'Hari H', task: `Review ringkasan & istirahat sebelum ${exam.examType} ${exam.courseName}.` }];
+    return [
+      {
+        dayLabel: isEn ? 'Exam Day' : 'Hari H',
+        task: isEn
+          ? `Review summary & rest before ${exam.examType} ${exam.courseName}.`
+          : `Review ringkasan & istirahat sebelum ${exam.examType} ${exam.courseName}.`,
+      },
+    ];
   }
   const steps: Array<{ dayLabel: string; task: string }> = [];
   const totalDays = Math.min(daysLeft, 5);
@@ -45,10 +56,14 @@ function buildExamCountdownPlan(exam: ExamPlanItem): Array<{ dayLabel: string; t
       exam.topics.length > 0
         ? exam.topics[(totalDays - i) % exam.topics.length]
         : i === 1
-          ? 'Latihan soal & review bagian sulit'
-          : `Ringkas & baca ulang materi bagian ${totalDays - i + 1}`;
+          ? isEn
+            ? 'Practice questions & review weak spots'
+            : 'Latihan soal & review bagian sulit'
+          : isEn
+            ? `Summarize & reread section ${totalDays - i + 1}`
+            : `Ringkas & baca ulang materi bagian ${totalDays - i + 1}`;
     steps.push({
-      dayLabel: `H-${i}`,
+      dayLabel: isEn ? `D-${i}` : `H-${i}`,
       task: topic,
     });
   }
@@ -73,6 +88,7 @@ export function SettingsPage() {
     exportAccountData,
     deleteAccountData,
   } = useApp();
+  const isEn = language === 'en';
   const { prefs, updatePrefs, exams, updateExams, lmsConnected, lmsSnapshot, refreshLitState } =
     useLitWorkspace();
 
@@ -95,16 +111,21 @@ export function SettingsPage() {
   });
   const [examTopicsRaw, setExamTopicsRaw] = useState('');
 
-  // Delete account modal (requires typing "HAPUS")
+  // Delete account modal (accepts HAPUS or DELETE)
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteWord, setDeleteWord] = useState('');
   const [deleting, setDeleting] = useState(false);
 
+  const confirmKeyword = isEn ? 'DELETE' : 'HAPUS';
+  const isDeleteWordValid =
+    deleteWord.trim().toUpperCase() === 'HAPUS' || deleteWord.trim().toUpperCase() === 'DELETE';
+
   const handleSelectMascot = (kind: LitMascotKind) => {
     updatePrefs({ mascotKind: kind });
+    const name = getMascotProfile(kind, language).defaultName;
     showToast(
-      `Teman belajar diganti ke ${MASCOT_PROFILES[kind].defaultName}`,
-      'Streak dan koinmu tetap aman.',
+      isEn ? `Study buddy switched to ${name}` : `Teman belajar diganti ke ${name}`,
+      isEn ? 'Your streak and coins stay safe.' : 'Streak dan koinmu tetap aman.',
       'sage'
     );
   };
@@ -112,7 +133,11 @@ export function SettingsPage() {
   const handleSaveNickname = (e: React.FormEvent) => {
     e.preventDefault();
     updatePrefs({ mascotNickname: nickname.trim() });
-    showToast('Nama panggilan disimpan', nickname.trim() || 'Kembali ke nama bawaan.', 'sage');
+    showToast(
+      isEn ? 'Nickname saved' : 'Nama panggilan disimpan',
+      nickname.trim() || (isEn ? 'Reset to default name.' : 'Kembali ke nama bawaan.'),
+      'sage'
+    );
   };
 
   const handleDisconnectLms = async () => {
@@ -124,9 +149,15 @@ export function SettingsPage() {
     try {
       await apiRequest('/api/lms/connection', { method: 'DELETE' });
       refreshLitState();
-      showToast('Koneksi LMS diputus', 'Token sesi LMS telah dihapus permanen.', 'sage');
+      showToast(
+        isEn ? 'LMS disconnected' : 'Koneksi LMS diputus',
+        isEn
+          ? 'Your LMS session token has been permanently deleted.'
+          : 'Token sesi LMS telah dihapus permanen.',
+        'sage'
+      );
     } catch (err: any) {
-      showToast('Gagal memutus LMS', err?.message, 'error');
+      showToast(isEn ? 'Failed to disconnect LMS' : 'Gagal memutus LMS', err?.message, 'error');
     } finally {
       setDisconnectingLms(false);
     }
@@ -141,15 +172,23 @@ export function SettingsPage() {
           reminderPrefs: { ...prefs.reminderPrefs, webNotifEnabled: true },
         });
         await showPwaNotification(
-          'Pengingat LIT aktif',
-          'Kamu akan menerima notifikasi H-3 dan H-1 sebelum tenggat.',
+          isEn ? 'LIT reminders enabled' : 'Pengingat LIT aktif',
+          isEn
+            ? 'You will receive D-3 and D-1 reminders before deadlines.'
+            : 'Kamu akan menerima notifikasi H-3 dan H-1 sebelum tenggat.',
           'lit-enable-notif'
         );
-        showToast('Notifikasi Web diaktifkan', undefined, 'sage');
+        showToast(
+          isEn ? 'Web notifications enabled' : 'Notifikasi Web diaktifkan',
+          undefined,
+          'sage'
+        );
       } else {
         showToast(
-          'Izin notifikasi ditolak browser',
-          'Aktifkan izin notifikasi di pengaturan browsermu.',
+          isEn ? 'Browser blocked notifications' : 'Izin notifikasi ditolak browser',
+          isEn
+            ? 'Allow notifications in your browser settings.'
+            : 'Aktifkan izin notifikasi di pengaturan browsermu.',
           'error'
         );
       }
@@ -178,7 +217,13 @@ export function SettingsPage() {
     updateExams([...exams, nextItem]);
     setExamCourse('');
     setExamTopicsRaw('');
-    showToast('Jadwal ujian ditambahkan', 'Rencana belajar harian muncul di Hari Ini.', 'sage');
+    showToast(
+      isEn ? 'Exam schedule added' : 'Jadwal ujian ditambahkan',
+      isEn
+        ? 'Your daily countdown study plan now appears on Today.'
+        : 'Rencana belajar harian muncul di Hari Ini.',
+      'sage'
+    );
   };
 
   const handleRemoveExam = (id: string) => {
@@ -196,7 +241,7 @@ export function SettingsPage() {
 
   const handleConfirmDelete = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (deleteWord.trim().toUpperCase() !== 'HAPUS') return;
+    if (!isDeleteWordValid) return;
     setDeleting(true);
     try {
       await deleteAccountData();
@@ -204,7 +249,7 @@ export function SettingsPage() {
       setDeleteWord('');
       navigate('/');
     } catch (err: any) {
-      showToast('Gagal menghapus akun', err?.message, 'error');
+      showToast(isEn ? 'Failed to delete account' : 'Gagal menghapus akun', err?.message, 'error');
     } finally {
       setDeleting(false);
     }
@@ -220,9 +265,13 @@ export function SettingsPage() {
       {/* Header + Tabs */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-[26px] font-bold text-[var(--ink)]">Profil</h1>
+          <h1 className="font-display text-[26px] font-bold text-[var(--ink)]">
+            {isEn ? 'Profile' : 'Profil'}
+          </h1>
           <p className="text-[13.5px] text-[var(--muted)] mt-0.5">
-            Atur teman belajar, koneksi LMS, pengingat tenggat, Mode UTS/UAS, dan privasi datamu.
+            {isEn
+              ? 'Manage your study buddy, LMS connection, reminders, Exam Mode, appearance, and privacy.'
+              : 'Atur teman belajar, koneksi LMS, pengingat tenggat, Mode UTS/UAS, dan privasi datamu.'}
           </p>
         </div>
 
@@ -230,11 +279,11 @@ export function SettingsPage() {
           size="sm"
           value={activeTab}
           onChange={setActiveTab}
-          ariaLabel="Bagian Profil"
+          ariaLabel={isEn ? 'Profile sections' : 'Bagian Profil'}
           options={[
-            { value: 'profil', label: 'Umum' },
-            { value: 'pengingat', label: 'Pengingat' },
-            { value: 'exam', label: 'Mode Ujian' },
+            { value: 'profil', label: isEn ? 'General' : 'Umum' },
+            { value: 'pengingat', label: isEn ? 'Reminders' : 'Pengingat' },
+            { value: 'exam', label: isEn ? 'Exam Mode' : 'Mode Ujian' },
           ]}
         />
       </div>
@@ -246,16 +295,18 @@ export function SettingsPage() {
           <Card padding="lg" className="space-y-5">
             <div className="space-y-1">
               <h2 className="font-display text-[18px] font-bold text-[var(--ink)]">
-                Teman belajarmu
+                {isEn ? 'Your study buddy' : 'Teman belajarmu'}
               </h2>
               <p className="text-[13.5px] text-[var(--muted)]">
-                Ganti kapan saja antara Sala dan Lumi tanpa kehilangan streak maupun koinmu.
+                {isEn
+                  ? 'Switch between Sala and Lumi anytime without losing your streak or coins.'
+                  : 'Ganti kapan saja antara Sala dan Lumi tanpa kehilangan streak maupun koinmu.'}
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {(['sala', 'lumi'] as LitMascotKind[]).map((kind) => {
-                const meta = MASCOT_PROFILES[kind];
+                const meta = getMascotProfile(kind, language);
                 const active = prefs.mascotKind === kind;
                 return (
                   <button
@@ -288,28 +339,32 @@ export function SettingsPage() {
             <form onSubmit={handleSaveNickname} className="flex flex-wrap items-end gap-2.5">
               <div className="flex-1 min-w-[200px]">
                 <label className="block text-[12.5px] font-semibold text-[var(--ink)] mb-1">
-                  Nama panggilan (opsional)
+                  {isEn ? 'Nickname (optional)' : 'Nama panggilan (opsional)'}
                 </label>
                 <input
                   type="text"
                   maxLength={24}
                   value={nickname}
                   onChange={(e) => setNickname(e.target.value)}
-                  placeholder={MASCOT_PROFILES[prefs.mascotKind].defaultName}
+                  placeholder={getMascotProfile(prefs.mascotKind, language).defaultName}
                   className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
                 />
               </div>
               <Button variant="secondary" type="submit">
-                Simpan nama
+                {isEn ? 'Save name' : 'Simpan nama'}
               </Button>
             </form>
 
             {/* Minimal Mode Toggle */}
             <div className="pt-4 border-t border-[var(--line)] flex items-center justify-between gap-4">
               <div>
-                <p className="text-[14px] font-semibold text-[var(--ink)]">Tampilan minimal</p>
+                <p className="text-[14px] font-semibold text-[var(--ink)]">
+                  {isEn ? 'Minimal view' : 'Tampilan minimal'}
+                </p>
                 <p className="text-[13px] text-[var(--muted)]">
-                  Perkecil ukuran maskot agar tampilan lebih ringkas dan tenang.
+                  {isEn
+                    ? 'Shrink the mascot size for an extra-compact, distraction-free workspace.'
+                    : 'Perkecil ukuran maskot agar tampilan lebih ringkas dan tenang.'}
                 </p>
               </div>
               <button
@@ -336,15 +391,17 @@ export function SettingsPage() {
               <div className="space-y-1">
                 <h2 className="font-display text-[18px] font-bold text-[var(--ink)] flex items-center gap-2">
                   <GraduationCap className="w-5 h-5 text-[var(--brand)]" />
-                  <span>Kampus & LMS</span>
+                  <span>{isEn ? 'Campus & LMS' : 'Kampus & LMS'}</span>
                 </h2>
                 <p className="text-[13.5px] text-[var(--muted)]">
                   {lmsConnected
-                    ? `Terhubung ke ${lmsSnapshot?.universityName || 'SPeCTRUM'}${
+                    ? `${isEn ? 'Connected to' : 'Terhubung ke'} ${
+                        lmsSnapshot?.universityName || 'SPeCTRUM'
+                      }${
                         lmsSnapshot?.lastSyncedAt
-                          ? ` · Terakhir sinkron ${new Date(
+                          ? ` · ${isEn ? 'Last synced' : 'Terakhir sinkron'} ${new Date(
                               lmsSnapshot.lastSyncedAt
-                            ).toLocaleString('id-ID', {
+                            ).toLocaleString(isEn ? 'en-US' : 'id-ID', {
                               day: 'numeric',
                               month: 'short',
                               hour: '2-digit',
@@ -352,20 +409,28 @@ export function SettingsPage() {
                             })}`
                           : ''
                       }`
-                    : 'Belum terhubung ke portal LMS kampus.'}
+                    : isEn
+                      ? 'Not connected to a campus LMS portal yet.'
+                      : 'Belum terhubung ke portal LMS kampus.'}
                 </p>
               </div>
               {lmsConnected && (
                 <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--success)]">
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Aktif</span>
+                  <span>{isEn ? 'Active' : 'Aktif'}</span>
                 </span>
               )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
               <Button variant="brand" size="sm" onClick={() => navigate('/integrations/lms')}>
-                {lmsConnected ? 'Kelola & Sinkron LMS' : 'Hubungkan LMS'}
+                {lmsConnected
+                  ? isEn
+                    ? 'Manage & Sync LMS'
+                    : 'Kelola & Sinkron LMS'
+                  : isEn
+                    ? 'Connect LMS'
+                    : 'Hubungkan LMS'}
               </Button>
               {lmsConnected && (
                 <Button
@@ -375,7 +440,13 @@ export function SettingsPage() {
                   onClick={() => void handleDisconnectLms()}
                   leftIcon={<Unlink className="w-4 h-4" />}
                 >
-                  {disconnectingLms ? 'Memutus...' : 'Putuskan sambungan'}
+                  {disconnectingLms
+                    ? isEn
+                      ? 'Disconnecting...'
+                      : 'Memutus...'
+                    : isEn
+                      ? 'Disconnect'
+                      : 'Putuskan sambungan'}
                 </Button>
               )}
             </div>
@@ -384,37 +455,53 @@ export function SettingsPage() {
           {/* Theme & Language */}
           <Card padding="lg" className="space-y-4">
             <h2 className="font-display text-[18px] font-bold text-[var(--ink)]">
-              Tampilan & Bahasa
+              {isEn ? 'Appearance & Language' : 'Tampilan & Bahasa'}
             </h2>
             <div className="flex flex-wrap items-center justify-between gap-3 py-1">
               <div>
-                <p className="text-[14px] font-semibold text-[var(--ink)]">Tema warna</p>
+                <p className="text-[14px] font-semibold text-[var(--ink)]">
+                  {isEn ? 'Color theme' : 'Tema warna'}
+                </p>
                 <p className="text-[13px] text-[var(--muted)]">
-                  Pilih kertas hangat (Terang) atau mode malam (Gelap).
+                  {isEn
+                    ? 'Choose Warm Paper (Light) or Night mode (Dark).'
+                    : 'Pilih kertas hangat (Terang) atau mode malam (Gelap).'}
                 </p>
               </div>
               <Button
                 variant="secondary"
                 size="sm"
                 onClick={toggleTheme}
-                leftIcon={theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+                leftIcon={
+                  theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />
+                }
               >
-                {theme === 'light' ? 'Beralih ke Gelap' : 'Beralih ke Terang'}
+                {theme === 'light'
+                  ? isEn
+                    ? 'Switch to Dark'
+                    : 'Beralih ke Gelap'
+                  : isEn
+                    ? 'Switch to Light'
+                    : 'Beralih ke Terang'}
               </Button>
             </div>
 
             <div className="pt-3 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-[14px] font-semibold text-[var(--ink)]">Bahasa antarmuka</p>
+                <p className="text-[14px] font-semibold text-[var(--ink)]">
+                  {isEn ? 'Interface language' : 'Bahasa antarmuka'}
+                </p>
                 <p className="text-[13px] text-[var(--muted)]">
-                  Bahasa Indonesia adalah bahasa utama LIT.
+                  {isEn
+                    ? 'Switch smoothly between Bahasa Indonesia and English anytime.'
+                    : 'Beralih cepat antara Bahasa Indonesia dan English kapan saja.'}
                 </p>
               </div>
               <SegmentedControl<'id' | 'en'>
                 size="sm"
                 value={language}
                 onChange={setLanguage}
-                ariaLabel="Pilih bahasa"
+                ariaLabel={isEn ? 'Choose language' : 'Pilih bahasa'}
                 options={[
                   { value: 'id', label: 'Indonesia' },
                   { value: 'en', label: 'English' },
@@ -428,10 +515,13 @@ export function SettingsPage() {
             <div className="space-y-1">
               <h2 className="font-display text-[18px] font-bold text-[var(--ink)] flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-[var(--brand)]" />
-                <span>Data & Privasi</span>
+                <span>{isEn ? 'Data & Privacy' : 'Data & Privasi'}</span>
               </h2>
               <p className="text-[13.5px] text-[var(--muted)]">
-                Akun: <strong className="text-[var(--ink)]">{user?.name || 'Tamu LIT'}</strong>
+                {isEn ? 'Account: ' : 'Akun: '}
+                <strong className="text-[var(--ink)]">
+                  {user?.name || (isEn ? 'LIT Guest' : 'Tamu LIT')}
+                </strong>
                 {user?.email ? ` (${user.email})` : ''}
               </p>
             </div>
@@ -444,29 +534,37 @@ export function SettingsPage() {
                 onClick={() => void handleExport()}
                 leftIcon={<Download className="w-4 h-4" />}
               >
-                {exportingData ? 'Mengekspor...' : 'Ekspor data (JSON)'}
+                {exportingData
+                  ? isEn
+                    ? 'Exporting...'
+                    : 'Mengekspor...'
+                  : isEn
+                    ? 'Export data (JSON)'
+                    : 'Ekspor data (JSON)'}
               </Button>
               <Link
                 to="/privasi"
                 className="inline-flex items-center min-h-[44px] px-4 rounded-full border border-[var(--line)] text-[13.5px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)]"
               >
-                Kebijakan Privasi
+                {isEn ? 'Privacy Policy' : 'Kebijakan Privasi'}
               </Link>
               <Link
                 to="/syarat"
                 className="inline-flex items-center min-h-[44px] px-4 rounded-full border border-[var(--line)] text-[13.5px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)]"
               >
-                Syarat Layanan
+                {isEn ? 'Terms of Service' : 'Syarat Layanan'}
               </Link>
             </div>
 
             <div className="pt-4 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-[14px] font-semibold text-[var(--urgent)]">
-                  Hapus akun & semua data
+                  {isEn ? 'Delete account & all data' : 'Hapus akun & semua data'}
                 </p>
                 <p className="text-[13px] text-[var(--muted)]">
-                  Menghapus permanen profil, materi, catatan, dan token LMS dari LIT.
+                  {isEn
+                    ? 'Permanently removes your profile, materials, notes, and LMS tokens from LIT.'
+                    : 'Menghapus permanen profil, materi, catatan, dan token LMS dari LIT.'}
                 </p>
               </div>
               <Button
@@ -475,7 +573,7 @@ export function SettingsPage() {
                 onClick={() => setDeleteModalOpen(true)}
                 leftIcon={<Trash2 className="w-4 h-4" />}
               >
-                Hapus akun & semua data
+                {isEn ? 'Delete account & all data' : 'Hapus akun & semua data'}
               </Button>
             </div>
           </Card>
@@ -489,21 +587,27 @@ export function SettingsPage() {
             <div className="flex items-center gap-2">
               <Bell className="w-5 h-5 text-[var(--brand)]" />
               <h2 className="font-display text-[19px] font-bold text-[var(--ink)]">
-                Pengingat tenggat
+                {isEn ? 'Deadline reminders' : 'Pengingat tenggat'}
               </h2>
               <span className="text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--success-50)] text-[var(--success)]">
-                Selalu Gratis
+                {isEn ? 'Always Free' : 'Selalu Gratis'}
               </span>
             </div>
             <p className="text-[13.5px] text-[var(--muted)]">
-              Atur kapan kamu mau diingatkan sebelum tugas dari LMS maupun manual jatuh tempo.
+              {isEn
+                ? 'Choose when you want to be nudged before LMS or manual tasks are due.'
+                : 'Atur kapan kamu mau diingatkan sebelum tugas dari LMS maupun manual jatuh tempo.'}
             </p>
           </div>
 
           <div className="divide-y divide-[var(--line)]">
             <ToggleRow
-              title="Pengingat H-3 (3 hari sebelum tenggat)"
-              desc="Waktu aman untuk mulai mencicil tugas besar."
+              title={isEn ? 'D-3 reminder (3 days before due)' : 'Pengingat H-3 (3 hari sebelum tenggat)'}
+              desc={
+                isEn
+                  ? 'Safe head-start for bigger lab reports and assignments.'
+                  : 'Waktu aman untuk mulai mencicil tugas besar.'
+              }
               checked={prefs.reminderPrefs.h3Enabled}
               onChange={() =>
                 updatePrefs({
@@ -515,8 +619,12 @@ export function SettingsPage() {
               }
             />
             <ToggleRow
-              title="Pengingat H-1 (1 hari sebelum tenggat)"
-              desc="Pengingat terakhir supaya tidak lupa mengumpulkan."
+              title={isEn ? 'D-1 reminder (1 day before due)' : 'Pengingat H-1 (1 hari sebelum tenggat)'}
+              desc={
+                isEn
+                  ? 'Final nudge so you never miss a submission.'
+                  : 'Pengingat terakhir supaya tidak lupa mengumpulkan.'
+              }
               checked={prefs.reminderPrefs.h1Enabled}
               onChange={() =>
                 updatePrefs({
@@ -528,11 +636,15 @@ export function SettingsPage() {
               }
             />
             <ToggleRow
-              title="Notifikasi Web (Browser)"
+              title={isEn ? 'Web notifications (Browser)' : 'Notifikasi Web (Browser)'}
               desc={
                 notifPerm === 'granted'
-                  ? 'Izin browser aktif — pengingat muncul langsung di perangkatmu.'
-                  : 'Aktifkan notifikasi browser agar pengingat tampil meski tab tidak dibuka.'
+                  ? isEn
+                    ? 'Browser permission granted — reminders show directly on your device.'
+                    : 'Izin browser aktif — pengingat muncul langsung di perangkatmu.'
+                  : isEn
+                    ? 'Enable browser notifications so reminders appear even when the tab is closed.'
+                    : 'Aktifkan notifikasi browser agar pengingat tampil meski tab tidak dibuka.'
               }
               checked={prefs.reminderPrefs.webNotifEnabled}
               onChange={() => void handleToggleWebNotif()}
@@ -540,16 +652,20 @@ export function SettingsPage() {
             <div className="py-4 flex items-center justify-between gap-4 opacity-75">
               <div>
                 <p className="text-[14px] font-semibold text-[var(--ink)]">
-                  Pengingat via Email{' '}
+                  {isEn ? 'Email reminders' : 'Pengingat via Email'}{' '}
                   <span className="ml-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--soft)] text-[var(--muted)]">
-                    Segera
+                    {isEn ? 'Soon' : 'Segera'}
                   </span>
                 </p>
                 <p className="text-[13px] text-[var(--muted)]">
-                  Ringkasan tenggat harian ke email Google-mu sedang disiapkan.
+                  {isEn
+                    ? 'Daily deadline digest to your Google email is on the way.'
+                    : 'Ringkasan tenggat harian ke email Google-mu sedang disiapkan.'}
                 </p>
               </div>
-              <span className="text-[12px] font-semibold text-[var(--muted)]">Segera</span>
+              <span className="text-[12px] font-semibold text-[var(--muted)]">
+                {isEn ? 'Soon' : 'Segera'}
+              </span>
             </div>
           </div>
         </Card>
@@ -564,54 +680,56 @@ export function SettingsPage() {
                 <div className="flex items-center gap-2">
                   <Calendar className="w-5 h-5 text-[var(--urgent)]" />
                   <h2 className="font-display text-[19px] font-bold text-[var(--ink)]">
-                    Mode UTS / UAS
+                    {isEn ? 'Midterm / Final Exam Mode' : 'Mode UTS / UAS'}
                   </h2>
                   <span className="text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--action-50)] text-[var(--action-deep)]">
-                    Pro / Pass Ujian
+                    {isEn ? 'Pro / Exam Pass' : 'Pro / Pass Ujian'}
                   </span>
                 </div>
                 <p className="text-[13.5px] text-[var(--muted)]">
-                  Masukkan tanggal ujian tiap mata kuliah — LIT otomatis membuat rencana belajar mundur harian dan menampilkan kartu ujian di Hari Ini.
+                  {isEn
+                    ? 'Enter your exam dates — LIT builds a daily countdown study plan and highlights your upcoming exam on Today.'
+                    : 'Masukkan tanggal ujian tiap mata kuliah — LIT otomatis membuat rencana belajar mundur harian dan menampilkan kartu ujian di Hari Ini.'}
                 </p>
               </div>
               <Link
                 to="/langganan"
                 className="text-[13px] font-semibold text-[var(--brand)] hover:underline shrink-0"
               >
-                Lihat Pass Ujian Rp9.000
+                {isEn ? 'See Exam Pass Rp9,000' : 'Lihat Pass Ujian Rp9.000'}
               </Link>
             </div>
 
             <form onSubmit={handleAddExam} className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-2">
               <div className="sm:col-span-5">
                 <label className="block text-[12px] font-semibold text-[var(--ink)] mb-1">
-                  Mata kuliah
+                  {isEn ? 'Course' : 'Mata kuliah'}
                 </label>
                 <input
                   type="text"
                   required
                   value={examCourse}
                   onChange={(e) => setExamCourse(e.target.value)}
-                  placeholder="Contoh: Kalkulus Lanjut"
+                  placeholder={isEn ? 'e.g. Advanced Calculus' : 'Contoh: Kalkulus Lanjut'}
                   className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
                 />
               </div>
               <div className="sm:col-span-3">
                 <label className="block text-[12px] font-semibold text-[var(--ink)] mb-1">
-                  Jenis
+                  {isEn ? 'Type' : 'Jenis'}
                 </label>
                 <select
                   value={examType}
                   onChange={(e) => setExamType(e.target.value as 'UTS' | 'UAS')}
                   className="w-full min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
                 >
-                  <option value="UTS">UTS</option>
-                  <option value="UAS">UAS</option>
+                  <option value="UTS">{isEn ? 'Midterm (UTS)' : 'UTS'}</option>
+                  <option value="UAS">{isEn ? 'Final (UAS)' : 'UAS'}</option>
                 </select>
               </div>
               <div className="sm:col-span-4">
                 <label className="block text-[12px] font-semibold text-[var(--ink)] mb-1">
-                  Tanggal ujian
+                  {isEn ? 'Exam date' : 'Tanggal ujian'}
                 </label>
                 <input
                   type="date"
@@ -626,7 +744,11 @@ export function SettingsPage() {
                   type="text"
                   value={examTopicsRaw}
                   onChange={(e) => setExamTopicsRaw(e.target.value)}
-                  placeholder="Topik ujian (pisahkan koma, opsional): Integral, Deret, Persamaan Diferensial"
+                  placeholder={
+                    isEn
+                      ? 'Exam topics (comma-separated, optional): Integrals, Series, Diff Eq'
+                      : 'Topik ujian (pisahkan koma, opsional): Integral, Deret, Persamaan Diferensial'
+                  }
                   className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[13.5px] text-[var(--ink)]"
                 />
               </div>
@@ -638,7 +760,7 @@ export function SettingsPage() {
                   type="submit"
                   leftIcon={<Plus className="w-4 h-4" />}
                 >
-                  Tambah
+                  {isEn ? 'Add' : 'Tambah'}
                 </Button>
               </div>
             </form>
@@ -646,12 +768,14 @@ export function SettingsPage() {
 
           {sortedExams.length === 0 ? (
             <Card padding="md" className="text-center text-[13.5px] text-[var(--muted)]">
-              Belum ada jadwal ujian. Tambahkan mata kuliah di atas untuk menyusun rencana belajar harian.
+              {isEn
+                ? 'No exams scheduled yet. Add a course above to generate your daily study plan.'
+                : 'Belum ada jadwal ujian. Tambahkan mata kuliah di atas untuk menyusun rencana belajar harian.'}
             </Card>
           ) : (
             <div className="space-y-4">
               {sortedExams.map((ex) => {
-                const plan = buildExamCountdownPlan(ex);
+                const plan = buildExamCountdownPlan(ex, language);
                 return (
                   <Card key={ex.id} padding="md" className="space-y-3">
                     <div className="flex items-start justify-between gap-3">
@@ -666,7 +790,7 @@ export function SettingsPage() {
                       <button
                         type="button"
                         onClick={() => handleRemoveExam(ex.id)}
-                        aria-label="Hapus jadwal ujian"
+                        aria-label={isEn ? 'Remove exam schedule' : 'Hapus jadwal ujian'}
                         className="p-2 rounded-full text-[var(--muted)] hover:text-[var(--urgent)] hover:bg-[var(--urgent-50)] cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -691,7 +815,7 @@ export function SettingsPage() {
         </div>
       )}
 
-      {/* Delete Account Modal (type HAPUS) */}
+      {/* Delete Account Modal */}
       <AnimatePresence>
         {deleteModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -712,38 +836,58 @@ export function SettingsPage() {
             >
               <div className="flex items-start justify-between gap-3">
                 <h2 className="font-display text-[19px] font-bold text-[var(--urgent)]">
-                  Hapus akun & semua data?
+                  {isEn ? 'Delete account & all data?' : 'Hapus akun & semua data?'}
                 </h2>
                 <button
                   type="button"
                   onClick={() => setDeleteModalOpen(false)}
-                  aria-label="Tutup"
+                  aria-label={isEn ? 'Close' : 'Tutup'}
                   className="p-1.5 rounded-full text-[var(--muted)] hover:bg-[var(--soft)] cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
               <p className="text-[13.5px] text-[var(--muted)] leading-relaxed">
-                Tindakan ini tidak bisa dibatalkan. Semua file materi, catatan, tugas manual, dan token LMS akan dihapus permanen. Ketik <strong className="font-mono text-[var(--ink)]">HAPUS</strong> untuk mengonfirmasi.
+                {isEn ? (
+                  <>
+                    This action cannot be undone. All materials, notes, manual tasks, and LMS tokens
+                    will be permanently deleted. Type{' '}
+                    <strong className="font-mono text-[var(--ink)]">{confirmKeyword}</strong> to
+                    confirm.
+                  </>
+                ) : (
+                  <>
+                    Tindakan ini tidak bisa dibatalkan. Semua file materi, catatan, tugas manual,
+                    dan token LMS akan dihapus permanen. Ketik{' '}
+                    <strong className="font-mono text-[var(--ink)]">{confirmKeyword}</strong> untuk
+                    mengonfirmasi.
+                  </>
+                )}
               </p>
               <form onSubmit={handleConfirmDelete} className="space-y-4">
                 <input
                   type="text"
                   value={deleteWord}
                   onChange={(e) => setDeleteWord(e.target.value)}
-                  placeholder="Ketik HAPUS"
+                  placeholder={isEn ? `Type ${confirmKeyword}` : `Ketik ${confirmKeyword}`}
                   className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--urgent)]/40 bg-[var(--bg)] font-mono text-[14px] text-[var(--ink)]"
                 />
                 <div className="flex justify-end gap-2">
                   <Button variant="ghost" onClick={() => setDeleteModalOpen(false)}>
-                    Batal
+                    {isEn ? 'Cancel' : 'Batal'}
                   </Button>
                   <Button
                     variant="danger"
                     type="submit"
-                    disabled={deleteWord.trim().toUpperCase() !== 'HAPUS' || deleting}
+                    disabled={!isDeleteWordValid || deleting}
                   >
-                    {deleting ? 'Menghapus...' : 'Hapus permanen'}
+                    {deleting
+                      ? isEn
+                        ? 'Deleting...'
+                        : 'Menghapus...'
+                      : isEn
+                        ? 'Delete permanently'
+                        : 'Hapus permanen'}
                   </Button>
                 </div>
               </form>
