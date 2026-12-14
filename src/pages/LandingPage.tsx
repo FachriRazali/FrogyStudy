@@ -576,7 +576,7 @@ export function LandingPage() {
           <div className="space-y-1.5">
             <LitLogo size="sm" showTagline />
             <p className="text-[13px] text-[var(--muted)]">
-              Semua kuliahmu, satu tempat. · Kontak: halo@lit.app
+              Semua kuliahmu, satu tempat. · Hubungi kami: halo@lit.app
             </p>
           </div>
 
