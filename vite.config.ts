@@ -15,16 +15,22 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: '/',
-          name: 'Animal Study — Ruang Belajar Simpel',
-          short_name: 'Animal Study',
+          name: 'LIT — Learn It',
+          short_name: 'LIT',
           description:
-            'Aplikasi belajar simpel untuk membaca materi, mencatat, timer fokus, kuis, dan kalender tugas bersama maskot hewan lucu.',
-          theme_color: '#0a192f',
-          background_color: '#0a192f',
+            'Semua kuliahmu, satu tempat. Pantau tenggat LMS, baca materi, catat, dan fokus belajar bersama Sala atau Lumi.',
+          theme_color: '#2E2A88',
+          background_color: '#FAF8F5',
           display: 'standalone',
           start_url: '/dashboard',
           scope: '/',
           icons: [
+            {
+              src: '/icon.svg',
+              sizes: 'any',
+              type: 'image/svg+xml',
+              purpose: 'any maskable',
+            },
             {
               src: '/pwa-192x192.png',
               sizes: '192x192',
@@ -36,12 +42,6 @@ export default defineConfig(() => {
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
             },
           ],
         },

@@ -17,7 +17,7 @@ import { WeeklyWrappedModal } from '../components/WeeklyWrappedModal';
 import { FeatureHelpButton, FeatureOnboarding } from '../components/FeatureOnboarding';
 import { Badge, Button, Card, PageHeader } from '../components/ui';
 
-const COURSE_COLORS = ['#2F9E6B', '#3B6FD6', '#EC5F8C', '#B7791F', '#7C5CBF', '#23815A'];
+const COURSE_COLORS = ['#2E2A88', '#FF6F61', '#9B1B30', '#4A46B8', '#C2453A', '#2F8F6B'];
 
 export function StatsPage() {
   const {
@@ -367,10 +367,10 @@ export function StatsPage() {
           <div className="flex items-center gap-1.5 text-[12px] text-[var(--muted)]">
             <span>{t.heatmapLess}</span>
             <span className="w-3.5 h-3.5 rounded-sm bg-[var(--soft)] border border-[var(--line)]" />
-            <span className="w-3.5 h-3.5 rounded-sm bg-[#CBEAD8] dark:bg-[#193829]" />
-            <span className="w-3.5 h-3.5 rounded-sm bg-[#84D1A7] dark:bg-[#1E563B]" />
-            <span className="w-3.5 h-3.5 rounded-sm bg-[#46B47E]" />
-            <span className="w-3.5 h-3.5 rounded-sm bg-[var(--green)]" />
+            <span className="w-3.5 h-3.5 rounded-sm bg-[#DFDDFA] dark:bg-[#232152]" />
+            <span className="w-3.5 h-3.5 rounded-sm bg-[#A6A2EE] dark:bg-[#3A378A]" />
+            <span className="w-3.5 h-3.5 rounded-sm bg-[#5B56C9]" />
+            <span className="w-3.5 h-3.5 rounded-sm bg-[var(--brand)]" />
             <span>{t.heatmapMore}</span>
           </div>
         </div>
@@ -384,12 +384,12 @@ export function StatsPage() {
                     cell.level === 0
                       ? 'bg-[var(--soft)] border border-[var(--line)]'
                       : cell.level === 1
-                        ? 'bg-[#CBEAD8] dark:bg-[#193829]'
+                        ? 'bg-[#DFDDFA] dark:bg-[#232152]'
                         : cell.level === 2
-                          ? 'bg-[#84D1A7] dark:bg-[#1E563B]'
+                          ? 'bg-[#A6A2EE] dark:bg-[#3A378A]'
                           : cell.level === 3
-                            ? 'bg-[#46B47E]'
-                            : 'bg-[var(--green)]';
+                            ? 'bg-[#5B56C9]'
+                            : 'bg-[var(--brand)]';
                   return (
                     <button
                       key={cell.date}
@@ -463,7 +463,7 @@ export function StatsPage() {
             <div>
               <p className="text-[12px] font-semibold text-[var(--muted)]">{t.yourCodeLabel}</p>
               <p className="text-[20px] font-bold tracking-wide text-[var(--ink)] tabular-nums">
-                {myReferralCode || 'ANI-...'}
+                {myReferralCode || 'LIT-...'}
               </p>
             </div>
 

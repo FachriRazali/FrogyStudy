@@ -1,43 +1,66 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  BellRing,
-  CalendarClock,
+  Bell,
+  Calendar,
+  Check,
   CheckCircle2,
-  Cloud,
-  Compass,
   Download,
   GraduationCap,
-  Languages,
   Moon,
-  Settings,
+  Plus,
   ShieldCheck,
-  Smartphone,
   Sun,
   Trash2,
   Unlink,
+  X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { apiRequest } from '../lib/api';
 import { useApp } from '../context/AppContext';
-import { useLofiAudio } from '../context/AudioContext';
-import { useMotionPreferences } from '../context/MotionPreferencesContext';
-import { APP_COPY } from '../lib/i18n';
-import { LmsIntegrationPage } from './LmsIntegrationPage';
-import { openOnboardingTour } from '../components/OnboardingTour';
-import { FrogyMascot } from '../components/FrogyMascot';
-import { PWAInstallButton } from '../components/PWAInstallButton';
+import { useLitWorkspace } from '../hooks/useLitWorkspace';
+import { LitMascot, LitMascotKind } from '../components/mascot/LitMascot';
+import { MASCOT_PROFILES } from '../lib/mascotCopy';
+import { ExamPlanItem } from '../lib/litStore';
 import {
   getNotificationPermission,
-  getNotificationPrefs,
   requestStudyNotificationPermission,
-  saveNotificationPrefs,
   showPwaNotification,
 } from '../lib/notifications';
-import { Badge, Button, Card, PageHeader, SegmentedControl } from '../components/ui';
+import { Button, Card, SegmentedControl } from '../components/ui';
 
-type SettingsTab = 'general' | 'lms';
+type ProfileTab = 'profil' | 'pengingat' | 'exam';
 
+function buildExamCountdownPlan(exam: ExamPlanItem): Array<{ dayLabel: string; task: string }> {
+  const todayMs = new Date().setHours(0, 0, 0, 0);
+  const examMs = new Date(exam.examDate).getTime();
+  const daysLeft = Math.max(0, Math.ceil((examMs - todayMs) / (24 * 60 * 60 * 1000)));
+  if (daysLeft === 0) {
+    return [{ dayLabel: 'Hari H', task: `Review ringkasan & istirahat sebelum ${exam.examType} ${exam.courseName}.` }];
+  }
+  const steps: Array<{ dayLabel: string; task: string }> = [];
+  const totalDays = Math.min(daysLeft, 5);
+  for (let i = totalDays; i >= 1; i--) {
+    const topic =
+      exam.topics.length > 0
+        ? exam.topics[(totalDays - i) % exam.topics.length]
+        : i === 1
+          ? 'Latihan soal & review bagian sulit'
+          : `Ringkas & baca ulang materi bagian ${totalDays - i + 1}`;
+    steps.push({
+      dayLabel: `H-${i}`,
+      task: topic,
+    });
+  }
+  return steps;
+}
+
+/**
+ * Profil, Pengingat, Mode UTS/UAS & Privasi (/settings) — PRD LIT v0.2 §5.8
+ */
 export function SettingsPage() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const {
     user,
     isFirebaseMode,
@@ -50,42 +73,49 @@ export function SettingsPage() {
     exportAccountData,
     deleteAccountData,
   } = useApp();
-  const { sfxMuted, toggleSfxMuted } = useLofiAudio();
-  const {
-    animationsEnabled,
-    toggleAnimations,
-    sfxEnabled,
-    setSfxEnabled,
-    showFrogy,
-    toggleShowFrogy,
-    osReducedMotion,
-  } = useMotionPreferences();
+  const { prefs, updatePrefs, exams, updateExams, lmsConnected, lmsSnapshot, refreshLitState } =
+    useLitWorkspace();
 
-  const isEn = language === 'en';
-  const t = APP_COPY[language].settings;
-  const navT = APP_COPY[language].nav;
-  const pwaT = APP_COPY[language].pwa;
-  const [activeTab, setActiveTab] = useState<SettingsTab>('general');
-  const [notifPrefs, setNotifPrefs] = useState(() => getNotificationPrefs());
+  const initialTab = (searchParams.get('tab') as ProfileTab) || 'profil';
+  const [activeTab, setActiveTab] = useState<ProfileTab>(
+    initialTab === 'pengingat' || initialTab === 'exam' ? initialTab : 'profil'
+  );
+  const [nickname, setNickname] = useState(prefs.mascotNickname);
   const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
-  const [exportingData, setExportingData] = useState(false);
   const [disconnectingLms, setDisconnectingLms] = useState(false);
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  const [deleteConfirmText, setDeleteConfirmText] = useState('');
-  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [exportingData, setExportingData] = useState(false);
 
-  const handleExportMyData = async () => {
-    setExportingData(true);
-    try {
-      await exportAccountData();
-    } catch (err: any) {
-      showToast(isEn ? 'Export failed' : 'Gagal mengekspor data', err?.message, 'error');
-    } finally {
-      setExportingData(false);
-    }
+  // Mode UTS/UAS form
+  const [examCourse, setExamCourse] = useState('');
+  const [examType, setExamType] = useState<'UTS' | 'UAS'>('UTS');
+  const [examDate, setExamDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 10);
+    return d.toISOString().slice(0, 10);
+  });
+  const [examTopicsRaw, setExamTopicsRaw] = useState('');
+
+  // Delete account modal (requires typing "HAPUS")
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteWord, setDeleteWord] = useState('');
+  const [deleting, setDeleting] = useState(false);
+
+  const handleSelectMascot = (kind: LitMascotKind) => {
+    updatePrefs({ mascotKind: kind });
+    showToast(
+      `Teman belajar diganti ke ${MASCOT_PROFILES[kind].defaultName}`,
+      'Streak dan koinmu tetap aman.',
+      'sage'
+    );
   };
 
-  const handleQuickDisconnectLms = async () => {
+  const handleSaveNickname = (e: React.FormEvent) => {
+    e.preventDefault();
+    updatePrefs({ mascotNickname: nickname.trim() });
+    showToast('Nama panggilan disimpan', nickname.trim() || 'Kembali ke nama bawaan.', 'sage');
+  };
+
+  const handleDisconnectLms = async () => {
     if (!isFirebaseMode) {
       setAuthModalOpen(true);
       return;
@@ -93,544 +123,670 @@ export function SettingsPage() {
     setDisconnectingLms(true);
     try {
       await apiRequest('/api/lms/connection', { method: 'DELETE' });
-      showToast(
-        isEn ? 'LMS disconnected' : 'Koneksi LMS diputus',
-        isEn ? 'Stored Moodle tokens were permanently deleted.' : 'Token LMS tersimpan telah dihapus permanen.',
-        'sage'
-      );
+      refreshLitState();
+      showToast('Koneksi LMS diputus', 'Token sesi LMS telah dihapus permanen.', 'sage');
     } catch (err: any) {
-      showToast(isEn ? 'Failed to disconnect LMS' : 'Gagal memutus LMS', err?.message, 'error');
+      showToast('Gagal memutus LMS', err?.message, 'error');
     } finally {
       setDisconnectingLms(false);
     }
   };
 
-  const expectedDeleteWord = isEn ? 'DELETE' : 'HAPUS';
-  const handleConfirmDeleteAccount = async (e: React.FormEvent) => {
+  const handleToggleWebNotif = async () => {
+    if (!prefs.reminderPrefs.webNotifEnabled) {
+      const res = await requestStudyNotificationPermission();
+      setNotifPerm(res);
+      if (res === 'granted') {
+        updatePrefs({
+          reminderPrefs: { ...prefs.reminderPrefs, webNotifEnabled: true },
+        });
+        await showPwaNotification(
+          'Pengingat LIT aktif',
+          'Kamu akan menerima notifikasi H-3 dan H-1 sebelum tenggat.',
+          'lit-enable-notif'
+        );
+        showToast('Notifikasi Web diaktifkan', undefined, 'sage');
+      } else {
+        showToast(
+          'Izin notifikasi ditolak browser',
+          'Aktifkan izin notifikasi di pengaturan browsermu.',
+          'error'
+        );
+      }
+    } else {
+      updatePrefs({
+        reminderPrefs: { ...prefs.reminderPrefs, webNotifEnabled: false },
+      });
+    }
+  };
+
+  const handleAddExam = (e: React.FormEvent) => {
     e.preventDefault();
-    if (deleteConfirmText.trim().toUpperCase() !== expectedDeleteWord) return;
-    setDeletingAccount(true);
+    if (!examCourse.trim() || !examDate) return;
+    const topics = examTopicsRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const nextItem: ExamPlanItem = {
+      id: `exam_${Date.now()}`,
+      courseName: examCourse.trim(),
+      examType,
+      examDate,
+      topics,
+      createdAt: new Date().toISOString(),
+    };
+    updateExams([...exams, nextItem]);
+    setExamCourse('');
+    setExamTopicsRaw('');
+    showToast('Jadwal ujian ditambahkan', 'Rencana belajar harian muncul di Hari Ini.', 'sage');
+  };
+
+  const handleRemoveExam = (id: string) => {
+    updateExams(exams.filter((e) => e.id !== id));
+  };
+
+  const handleExport = async () => {
+    setExportingData(true);
+    try {
+      await exportAccountData();
+    } finally {
+      setExportingData(false);
+    }
+  };
+
+  const handleConfirmDelete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (deleteWord.trim().toUpperCase() !== 'HAPUS') return;
+    setDeleting(true);
     try {
       await deleteAccountData();
-      setDeleteConfirmOpen(false);
-      setDeleteConfirmText('');
+      setDeleteModalOpen(false);
+      setDeleteWord('');
+      navigate('/');
     } catch (err: any) {
-      showToast(isEn ? 'Account deletion failed' : 'Gagal menghapus akun', err?.message, 'error');
+      showToast('Gagal menghapus akun', err?.message, 'error');
     } finally {
-      setDeletingAccount(false);
+      setDeleting(false);
     }
   };
 
-  const handleEnableNotifications = async () => {
-    const res = await requestStudyNotificationPermission();
-    setNotifPerm(res);
-    if (res === 'granted') {
-      const next = { ...notifPrefs, enabled: true };
-      setNotifPrefs(next);
-      saveNotificationPrefs(next);
-      await showPwaNotification(pwaT.notifTestSentTitle, pwaT.notifTestSentBody, 'animalstudy-enable');
-    }
-  };
-
-  const handleTogglePref = (key: 'remind24h' | 'remind6h') => {
-    const next = { ...notifPrefs, [key]: !notifPrefs[key] };
-    setNotifPrefs(next);
-    saveNotificationPrefs(next);
-  };
-
-  const handleTestNotification = async () => {
-    const ok = await showPwaNotification(
-      pwaT.notifTestSentTitle,
-      pwaT.notifTestSentBody,
-      'animalstudy-test'
-    );
-    if (ok) {
-      showToast(pwaT.notifTestSentTitle, pwaT.notifTestSentBody, 'sage');
-    }
-  };
-
-  const handleReplayTour = () => {
-    openOnboardingTour();
-  };
+  const sortedExams = useMemo(
+    () => [...exams].sort((a, b) => a.examDate.localeCompare(b.examDate)),
+    [exams]
+  );
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={t.title}
-        subtitle={t.subtitle}
-        action={
-          <SegmentedControl
-            size="sm"
-            value={activeTab}
-            onChange={(val) => setActiveTab(val)}
-            ariaLabel={t.title}
-            options={[
-              {
-                value: 'general',
-                label: t.tabGeneral,
-                icon: <Settings className="w-3.5 h-3.5" />,
-              },
-              {
-                value: 'lms',
-                label: t.tabLms,
-                icon: <GraduationCap className="w-3.5 h-3.5" />,
-              },
-            ]}
-          />
-        }
-      />
+      {/* Header + Tabs */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-[26px] font-bold text-[var(--ink)]">Profil</h1>
+          <p className="text-[13.5px] text-[var(--muted)] mt-0.5">
+            Atur teman belajar, koneksi LMS, pengingat tenggat, Mode UTS/UAS, dan privasi datamu.
+          </p>
+        </div>
 
-      {activeTab === 'general' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Account Sync Card */}
-          <Card padding="lg" className="lg:col-span-6 flex flex-col justify-between gap-4">
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--blue)]">
-                <Cloud className="w-4 h-4" />
-                <span>{t.accountCardTitle}</span>
-              </div>
+        <SegmentedControl<ProfileTab>
+          size="sm"
+          value={activeTab}
+          onChange={setActiveTab}
+          ariaLabel="Bagian Profil"
+          options={[
+            { value: 'profil', label: 'Umum' },
+            { value: 'pengingat', label: 'Pengingat' },
+            { value: 'exam', label: 'Mode Ujian' },
+          ]}
+        />
+      </div>
 
-              <div className="flex items-center gap-4 pt-1">
-                <FrogyMascot
-                  mood={isFirebaseMode ? 'celebrating' : 'happy'}
-                  equippedMascot={user?.equippedMascot}
-                  equippedHat={user?.equippedHat}
-                  equippedGlasses={user?.equippedGlasses}
-                  equippedBackground={user?.equippedBackground}
-                  size="sm"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[16px] font-semibold text-[var(--ink)] truncate">
-                    {user?.name || (language === 'id' ? 'Pelajar AnimalStudy' : 'AnimalStudy Scholar')}
-                  </p>
-                  <p className="text-[13px] text-[var(--muted)] mt-0.5 leading-relaxed">
-                    {isFirebaseMode && user ? t.accountConnected(user.name) : t.accountGuest}
-                  </p>
-                  {isFirebaseMode && (
-                    <Badge variant="green" className="mt-2">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>{APP_COPY[language].auth.realtimeActive}</span>
-                    </Badge>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-[var(--line)]">
-              <Button
-                variant="primary"
-                size="md"
-                onClick={() => setAuthModalOpen(true)}
-                leftIcon={<Cloud className="w-4 h-4" />}
-              >
-                {isFirebaseMode ? t.manageAccountBtn : t.signInBtn}
-              </Button>
-            </div>
-          </Card>
-
-          {/* Appearance & Language Card */}
-          <Card padding="lg" className="lg:col-span-6 space-y-3">
-            <div>
-              <h2 className="font-display text-[18px] font-semibold text-[var(--ink)]">
-                {t.appearanceTitle}
+      {/* TAB 1: UMUM (Teman belajar, LMS, Tampilan, Privasi & Hapus Akun) */}
+      {activeTab === 'profil' && (
+        <div className="space-y-5">
+          {/* Mascot Switcher + Nickname + Minimal Mode */}
+          <Card padding="lg" className="space-y-5">
+            <div className="space-y-1">
+              <h2 className="font-display text-[18px] font-bold text-[var(--ink)]">
+                Teman belajarmu
               </h2>
-              <p className="text-[13px] text-[var(--muted)] mt-0.5">{t.appearanceDesc}</p>
+              <p className="text-[13.5px] text-[var(--muted)]">
+                Ganti kapan saja antara Sala dan Lumi tanpa kehilangan streak maupun koinmu.
+              </p>
             </div>
 
-            <div className="divide-y divide-[var(--line)]">
-              <div className="flex items-center justify-between gap-3 py-3.5">
-                <span className="text-[14px] font-semibold text-[var(--ink)]">{t.themeLabel}</span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={toggleTheme}
-                  leftIcon={
-                    theme === 'light' ? (
-                      <Sun className="w-4 h-4 text-[var(--yellow)]" />
-                    ) : (
-                      <Moon className="w-4 h-4 text-[var(--blue)]" />
-                    )
-                  }
-                >
-                  {theme === 'light' ? navT.themeLightLabel : navT.themeDarkLabel}
-                </Button>
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {(['sala', 'lumi'] as LitMascotKind[]).map((kind) => {
+                const meta = MASCOT_PROFILES[kind];
+                const active = prefs.mascotKind === kind;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => handleSelectMascot(kind)}
+                    className={`text-left rounded-[12px] p-4 border-2 transition-all flex items-center gap-3.5 cursor-pointer ${
+                      kind === 'sala' ? 'bg-[var(--action-50)]' : 'bg-[var(--brand-50)]'
+                    } ${
+                      active
+                        ? kind === 'sala'
+                          ? 'border-[var(--action)]'
+                          : 'border-[var(--brand)]'
+                        : 'border-transparent hover:border-[var(--line)]'
+                    }`}
+                  >
+                    <LitMascot kind={kind} mood={active ? 'proud' : 'happy'} size={54} />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-display text-[16px] font-bold text-[var(--ink)]">
+                        {meta.defaultName} {meta.species}
+                      </p>
+                      <p className="text-[12.5px] text-[var(--muted)] mt-0.5">{meta.tagline}</p>
+                    </div>
+                    {active && <Check className="w-5 h-5 text-[var(--brand)] shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
 
-              <div className="flex items-center justify-between gap-3 pt-3.5">
-                <span className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--ink)]">
-                  <Languages className="w-4 h-4 text-[var(--green)]" />
-                  <span>{t.langLabel}</span>
-                </span>
-                <SegmentedControl
-                  size="sm"
-                  value={language}
-                  onChange={(lang) => setLanguage(lang)}
-                  ariaLabel={t.langLabel}
-                  options={[
-                    { value: 'id', label: 'Indonesia' },
-                    { value: 'en', label: 'English' },
-                  ]}
+            <form onSubmit={handleSaveNickname} className="flex flex-wrap items-end gap-2.5">
+              <div className="flex-1 min-w-[200px]">
+                <label className="block text-[12.5px] font-semibold text-[var(--ink)] mb-1">
+                  Nama panggilan (opsional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={nickname}
+                  onChange={(e) => setNickname(e.target.value)}
+                  placeholder={MASCOT_PROFILES[prefs.mascotKind].defaultName}
+                  className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
                 />
               </div>
+              <Button variant="secondary" type="submit">
+                Simpan nama
+              </Button>
+            </form>
+
+            {/* Minimal Mode Toggle */}
+            <div className="pt-4 border-t border-[var(--line)] flex items-center justify-between gap-4">
+              <div>
+                <p className="text-[14px] font-semibold text-[var(--ink)]">Tampilan minimal</p>
+                <p className="text-[13px] text-[var(--muted)]">
+                  Perkecil ukuran maskot agar tampilan lebih ringkas dan tenang.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={prefs.minimalMode}
+                onClick={() => updatePrefs({ minimalMode: !prefs.minimalMode })}
+                className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
+                  prefs.minimalMode ? 'bg-[var(--brand)]' : 'bg-[var(--line)]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+                    prefs.minimalMode ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
             </div>
           </Card>
 
-          {/* Audio, Motion & Companion Card */}
-          <Card padding="lg" className="lg:col-span-6 divide-y divide-[var(--line)]">
-            <div className="pb-4 space-y-3">
-              <div>
-                <h2 className="font-display text-[17px] font-semibold text-[var(--ink)]">
-                  {t.audioTitle}
-                </h2>
-                <p className="text-[13px] text-[var(--muted)] mt-0.5">
-                  {isEn
-                    ? 'Control sound effects, UI animations, and Frogy companion.'
-                    : 'Atur efek suara, animasi antarmuka, dan pendamping Frogy.'}
-                </p>
-              </div>
-
-              <div className="divide-y divide-[var(--line)]">
-                {/* Toggle: Animasi */}
-                <div className="flex items-center justify-between gap-4 py-3">
-                  <div className="min-w-0">
-                    <p className="text-[14px] font-semibold text-[var(--ink)]">
-                      {isEn ? 'Animations' : 'Animasi'}
-                    </p>
-                    <p className="text-[12px] text-[var(--muted)] mt-0.5">
-                      {osReducedMotion
-                        ? isEn
-                          ? 'Reduced motion active in system settings.'
-                          : 'Gerakan dikurangi mengikuti pengaturan perangkat.'
-                        : animationsEnabled
-                          ? isEn
-                            ? 'Smooth transitions and celebrations active.'
-                            : 'Transisi halus dan perayaan aktif.'
-                          : isEn
-                            ? 'Simple fade transitions only.'
-                            : 'Hanya efek pudar sederhana.'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={animationsEnabled}
-                    aria-label={isEn ? 'Animations' : 'Animasi'}
-                    onClick={toggleAnimations}
-                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                      animationsEnabled
-                        ? 'bg-[var(--green)] border-[var(--green)]'
-                        : 'bg-[var(--soft)] border-[var(--line)]'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
-                        animationsEnabled ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Toggle: Efek suara */}
-                <div className="flex items-center justify-between gap-4 py-3">
-                  <div className="min-w-0">
-                    <p className="text-[14px] font-semibold text-[var(--ink)]">
-                      {isEn ? 'Sound Effects' : 'Efek suara'}
-                    </p>
-                    <p className="text-[12px] text-[var(--muted)] mt-0.5">
-                      {sfxEnabled && !sfxMuted ? t.sfxActive : t.sfxMuted}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={sfxEnabled && !sfxMuted}
-                    aria-label={isEn ? 'Sound Effects' : 'Efek suara'}
-                    onClick={() => {
-                      const next = !(sfxEnabled && !sfxMuted);
-                      setSfxEnabled(next);
-                      if (sfxMuted !== !next) toggleSfxMuted();
-                    }}
-                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                      sfxEnabled && !sfxMuted
-                        ? 'bg-[var(--green)] border-[var(--green)]'
-                        : 'bg-[var(--soft)] border-[var(--line)]'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
-                        sfxEnabled && !sfxMuted ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Toggle: Tampilkan Frogy */}
-                <div className="flex items-center justify-between gap-4 pt-3">
-                  <div className="min-w-0">
-                    <p className="text-[14px] font-semibold text-[var(--ink)]">
-                      {isEn ? 'Show Frogy' : 'Tampilkan Frogy'}
-                    </p>
-                    <p className="text-[12px] text-[var(--muted)] mt-0.5">
-                      {showFrogy
-                        ? isEn
-                          ? 'Frogy accompanies you across pages.'
-                          : 'Frogy menemanimu di setiap halaman.'
-                        : isEn
-                          ? 'Frogy companion is hidden.'
-                          : 'Maskot pendamping disembunyikan.'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={showFrogy}
-                    aria-label={isEn ? 'Show Frogy' : 'Tampilkan Frogy'}
-                    onClick={toggleShowFrogy}
-                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                      showFrogy
-                        ? 'bg-[var(--green)] border-[var(--green)]'
-                        : 'bg-[var(--soft)] border-[var(--line)]'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
-                        showFrogy ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-4 space-y-3">
-              <div>
-                <h2 className="font-display text-[17px] font-semibold text-[var(--ink)]">
-                  {t.tourTitle}
-                </h2>
-                <p className="text-[13px] text-[var(--muted)] mt-0.5 leading-relaxed">
-                  {t.tourDesc}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={handleReplayTour}
-                  leftIcon={<Compass className="w-4 h-4 text-[var(--green)]" />}
-                >
-                  {t.replayTourBtn}
-                </Button>
-
-                <div className="inline-flex items-center gap-1.5">
-                  <Smartphone className="w-4 h-4 text-[var(--green)]" />
-                  <PWAInstallButton />
-                </div>
-              </div>
-            </div>
-          </Card>
-
-          {/* Notification Card */}
-          <Card padding="lg" className="lg:col-span-6 space-y-4">
+          {/* LMS Connection Status */}
+          <Card padding="lg" className="space-y-4">
             <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="font-display text-[17px] font-semibold text-[var(--ink)] flex items-center gap-2">
-                  <BellRing className="w-4 h-4 text-[var(--green)]" />
-                  <span>{pwaT.notifTitle}</span>
+              <div className="space-y-1">
+                <h2 className="font-display text-[18px] font-bold text-[var(--ink)] flex items-center gap-2">
+                  <GraduationCap className="w-5 h-5 text-[var(--brand)]" />
+                  <span>Kampus & LMS</span>
                 </h2>
-                <p className="text-[13px] text-[var(--muted)] mt-0.5 leading-relaxed">
-                  {pwaT.notifDesc}
+                <p className="text-[13.5px] text-[var(--muted)]">
+                  {lmsConnected
+                    ? `Terhubung ke ${lmsSnapshot?.universityName || 'SPeCTRUM'}${
+                        lmsSnapshot?.lastSyncedAt
+                          ? ` · Terakhir sinkron ${new Date(
+                              lmsSnapshot.lastSyncedAt
+                            ).toLocaleString('id-ID', {
+                              day: 'numeric',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}`
+                          : ''
+                      }`
+                    : 'Belum terhubung ke portal LMS kampus.'}
                 </p>
               </div>
-              <Link
-                to="/calendar"
-                className="inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--green)] hover:underline shrink-0"
-              >
-                <CalendarClock className="w-4 h-4" />
-                <span>{navT.calendar}</span>
-              </Link>
-            </div>
-
-            {notifPerm === 'unsupported' ? (
-              <p className="text-[13px] text-[var(--muted)] pt-3 border-t border-[var(--line)]">
-                {pwaT.notifUnsupported}
-              </p>
-            ) : notifPerm === 'denied' ? (
-              <p className="text-[13px] text-[#DC2626] pt-3 border-t border-[var(--line)]">
-                {pwaT.notifBlockedHint}
-              </p>
-            ) : (
-              <div className="space-y-3 pt-3 border-t border-[var(--line)]">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {notifPerm === 'granted' ? (
-                    <Badge variant="green">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>{pwaT.notifEnabledBadge}</span>
-                    </Badge>
-                  ) : (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={handleEnableNotifications}
-                      leftIcon={<BellRing className="w-4 h-4" />}
-                    >
-                      {pwaT.notifEnableBtn}
-                    </Button>
-                  )}
-
-                  {notifPerm === 'granted' && (
-                    <Button variant="secondary" size="sm" onClick={handleTestNotification}>
-                      {pwaT.notifTestBtn}
-                    </Button>
-                  )}
-                </div>
-
-                <div className="divide-y divide-[var(--line)]">
-                  <label className="flex items-center gap-2.5 py-2.5 text-[13px] font-medium text-[var(--ink)] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={notifPrefs.remind24h}
-                      onChange={() => handleTogglePref('remind24h')}
-                      className="rounded accent-[var(--green)] w-4 h-4"
-                    />
-                    <span>{pwaT.remind24h}</span>
-                  </label>
-                  <label className="flex items-center gap-2.5 pt-2.5 text-[13px] font-medium text-[var(--ink)] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={notifPrefs.remind6h}
-                      onChange={() => handleTogglePref('remind6h')}
-                      className="rounded accent-[var(--green)] w-4 h-4"
-                    />
-                    <span>{pwaT.remind6h}</span>
-                  </label>
-                </div>
-              </div>
-            )}
-          </Card>
-
-          {/* Data Sovereignty & Privacy Card */}
-          <Card padding="lg" className="lg:col-span-12 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="font-display text-[17px] font-semibold text-[var(--ink)] flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[var(--green)]" />
-                  <span>{isEn ? 'Privacy & Account Data Control' : 'Privasi & Kontrol Data Akun'}</span>
-                </h2>
-                <p className="text-[13px] text-[var(--muted)] mt-0.5 leading-relaxed">
-                  {isEn
-                    ? 'Export your personal data anytime, disconnect Campus LMS tokens, or permanently delete your account.'
-                    : 'Ekspor arsip data pribadimu kapan saja, putuskan token LMS Kampus, atau hapus akun secara permanen.'}
-                </p>
-              </div>
-              <Link
-                to="/privasi"
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-[11px] border border-[var(--line)] bg-[var(--soft)] text-[13px] font-semibold text-[var(--green-dark)] dark:text-[#7CE0B0] hover:bg-[var(--line)]/50 transition-colors"
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>{isEn ? 'Privacy Policy' : 'Kebijakan Privasi'}</span>
-              </Link>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-[var(--line)]">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handleExportMyData}
-                disabled={exportingData}
-                leftIcon={<Download className="w-4 h-4 text-[var(--green)]" />}
-              >
-                {exportingData
-                  ? isEn
-                    ? 'Exporting...'
-                    : 'Mengekspor...'
-                  : isEn
-                    ? 'Export Data (JSON)'
-                    : 'Ekspor Data Saya (JSON)'}
-              </Button>
-
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handleQuickDisconnectLms}
-                disabled={disconnectingLms}
-                leftIcon={<Unlink className="w-4 h-4 text-[var(--blue)]" />}
-              >
-                {disconnectingLms
-                  ? isEn
-                    ? 'Disconnecting...'
-                    : 'Memutus...'
-                  : isEn
-                    ? 'Disconnect LMS'
-                    : 'Putuskan koneksi LMS'}
-              </Button>
-
-              {isFirebaseMode && (
-                <button
-                  type="button"
-                  onClick={() => setDeleteConfirmOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-[12px] border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-[13px] font-semibold text-rose-700 dark:text-rose-300 transition-colors cursor-pointer sm:ml-auto"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>{isEn ? 'Delete Account' : 'Hapus Akun'}</span>
-                </button>
+              {lmsConnected && (
+                <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--success)]">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Aktif</span>
+                </span>
               )}
             </div>
 
-            {isFirebaseMode && deleteConfirmOpen && (
-              <form
-                onSubmit={handleConfirmDeleteAccount}
-                className="rounded-[16px] border border-rose-500/40 bg-rose-500/10 p-4 space-y-3"
-              >
-                <p className="text-[13px] font-semibold text-rose-700 dark:text-rose-300">
-                  {isEn
-                    ? `Permanent action: type "${expectedDeleteWord}" below to permanently delete your profile, files, notes, and LMS tokens.`
-                    : `Tindakan permanen: ketik "${expectedDeleteWord}" di bawah ini untuk menghapus akun, materi, catatan, dan token LMS secara permanen.`}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button variant="brand" size="sm" onClick={() => navigate('/integrations/lms')}>
+                {lmsConnected ? 'Kelola & Sinkron LMS' : 'Hubungkan LMS'}
+              </Button>
+              {lmsConnected && (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  disabled={disconnectingLms}
+                  onClick={() => void handleDisconnectLms()}
+                  leftIcon={<Unlink className="w-4 h-4" />}
+                >
+                  {disconnectingLms ? 'Memutus...' : 'Putuskan sambungan'}
+                </Button>
+              )}
+            </div>
+          </Card>
+
+          {/* Theme & Language */}
+          <Card padding="lg" className="space-y-4">
+            <h2 className="font-display text-[18px] font-bold text-[var(--ink)]">
+              Tampilan & Bahasa
+            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3 py-1">
+              <div>
+                <p className="text-[14px] font-semibold text-[var(--ink)]">Tema warna</p>
+                <p className="text-[13px] text-[var(--muted)]">
+                  Pilih kertas hangat (Terang) atau mode malam (Gelap).
                 </p>
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                  <input
-                    type="text"
-                    value={deleteConfirmText}
-                    onChange={(e) => setDeleteConfirmText(e.target.value)}
-                    placeholder={expectedDeleteWord}
-                    className="flex-1 min-h-[42px] px-3.5 py-2 rounded-[12px] border border-rose-500/40 bg-[var(--surface)] text-[14px] text-[var(--ink)] focus:outline-none focus:border-rose-500"
-                  />
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="submit"
-                      disabled={
-                        deletingAccount ||
-                        deleteConfirmText.trim().toUpperCase() !== expectedDeleteWord
-                      }
-                      className="min-h-[42px] px-4 py-2 rounded-[12px] bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 text-white text-[13px] font-semibold cursor-pointer transition-colors"
-                    >
-                      {deletingAccount
-                        ? isEn
-                          ? 'Deleting...'
-                          : 'Menghapus...'
-                        : isEn
-                          ? 'Confirm Permanent Delete'
-                          : 'Hapus Permanen'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDeleteConfirmOpen(false);
-                        setDeleteConfirmText('');
-                      }}
-                      className="min-h-[42px] px-3.5 py-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      {isEn ? 'Cancel' : 'Batal'}
-                    </button>
-                  </div>
-                </div>
-              </form>
-            )}
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={toggleTheme}
+                leftIcon={theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+              >
+                {theme === 'light' ? 'Beralih ke Gelap' : 'Beralih ke Terang'}
+              </Button>
+            </div>
+
+            <div className="pt-3 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-[14px] font-semibold text-[var(--ink)]">Bahasa antarmuka</p>
+                <p className="text-[13px] text-[var(--muted)]">
+                  Bahasa Indonesia adalah bahasa utama LIT.
+                </p>
+              </div>
+              <SegmentedControl<'id' | 'en'>
+                size="sm"
+                value={language}
+                onChange={setLanguage}
+                ariaLabel="Pilih bahasa"
+                options={[
+                  { value: 'id', label: 'Indonesia' },
+                  { value: 'en', label: 'English' },
+                ]}
+              />
+            </div>
+          </Card>
+
+          {/* Privacy, Export, & Delete Account */}
+          <Card padding="lg" className="space-y-4">
+            <div className="space-y-1">
+              <h2 className="font-display text-[18px] font-bold text-[var(--ink)] flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-[var(--brand)]" />
+                <span>Data & Privasi</span>
+              </h2>
+              <p className="text-[13.5px] text-[var(--muted)]">
+                Akun: <strong className="text-[var(--ink)]">{user?.name || 'Tamu LIT'}</strong>
+                {user?.email ? ` (${user.email})` : ''}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={exportingData}
+                onClick={() => void handleExport()}
+                leftIcon={<Download className="w-4 h-4" />}
+              >
+                {exportingData ? 'Mengekspor...' : 'Ekspor data (JSON)'}
+              </Button>
+              <Link
+                to="/privasi"
+                className="inline-flex items-center min-h-[44px] px-4 rounded-full border border-[var(--line)] text-[13.5px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)]"
+              >
+                Kebijakan Privasi
+              </Link>
+              <Link
+                to="/syarat"
+                className="inline-flex items-center min-h-[44px] px-4 rounded-full border border-[var(--line)] text-[13.5px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)]"
+              >
+                Syarat Layanan
+              </Link>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-[14px] font-semibold text-[var(--urgent)]">
+                  Hapus akun & semua data
+                </p>
+                <p className="text-[13px] text-[var(--muted)]">
+                  Menghapus permanen profil, materi, catatan, dan token LMS dari LIT.
+                </p>
+              </div>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => setDeleteModalOpen(true)}
+                leftIcon={<Trash2 className="w-4 h-4" />}
+              >
+                Hapus akun & semua data
+              </Button>
+            </div>
           </Card>
         </div>
-      ) : (
-        <LmsIntegrationPage embedded />
       )}
+
+      {/* TAB 2: PENGINGAT (P1, ALWAYS GRATIS) */}
+      {activeTab === 'pengingat' && (
+        <Card padding="lg" className="space-y-5">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Bell className="w-5 h-5 text-[var(--brand)]" />
+              <h2 className="font-display text-[19px] font-bold text-[var(--ink)]">
+                Pengingat tenggat
+              </h2>
+              <span className="text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--success-50)] text-[var(--success)]">
+                Selalu Gratis
+              </span>
+            </div>
+            <p className="text-[13.5px] text-[var(--muted)]">
+              Atur kapan kamu mau diingatkan sebelum tugas dari LMS maupun manual jatuh tempo.
+            </p>
+          </div>
+
+          <div className="divide-y divide-[var(--line)]">
+            <ToggleRow
+              title="Pengingat H-3 (3 hari sebelum tenggat)"
+              desc="Waktu aman untuk mulai mencicil tugas besar."
+              checked={prefs.reminderPrefs.h3Enabled}
+              onChange={() =>
+                updatePrefs({
+                  reminderPrefs: {
+                    ...prefs.reminderPrefs,
+                    h3Enabled: !prefs.reminderPrefs.h3Enabled,
+                  },
+                })
+              }
+            />
+            <ToggleRow
+              title="Pengingat H-1 (1 hari sebelum tenggat)"
+              desc="Pengingat terakhir supaya tidak lupa mengumpulkan."
+              checked={prefs.reminderPrefs.h1Enabled}
+              onChange={() =>
+                updatePrefs({
+                  reminderPrefs: {
+                    ...prefs.reminderPrefs,
+                    h1Enabled: !prefs.reminderPrefs.h1Enabled,
+                  },
+                })
+              }
+            />
+            <ToggleRow
+              title="Notifikasi Web (Browser)"
+              desc={
+                notifPerm === 'granted'
+                  ? 'Izin browser aktif — pengingat muncul langsung di perangkatmu.'
+                  : 'Aktifkan notifikasi browser agar pengingat tampil meski tab tidak dibuka.'
+              }
+              checked={prefs.reminderPrefs.webNotifEnabled}
+              onChange={() => void handleToggleWebNotif()}
+            />
+            <div className="py-4 flex items-center justify-between gap-4 opacity-75">
+              <div>
+                <p className="text-[14px] font-semibold text-[var(--ink)]">
+                  Pengingat via Email{' '}
+                  <span className="ml-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--soft)] text-[var(--muted)]">
+                    Segera
+                  </span>
+                </p>
+                <p className="text-[13px] text-[var(--muted)]">
+                  Ringkasan tenggat harian ke email Google-mu sedang disiapkan.
+                </p>
+              </div>
+              <span className="text-[12px] font-semibold text-[var(--muted)]">Segera</span>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* TAB 3: MODE UTS / UAS (P1, Pro / Pass Ujian) */}
+      {activeTab === 'exam' && (
+        <div className="space-y-5">
+          <Card padding="lg" className="space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-5 h-5 text-[var(--urgent)]" />
+                  <h2 className="font-display text-[19px] font-bold text-[var(--ink)]">
+                    Mode UTS / UAS
+                  </h2>
+                  <span className="text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--action-50)] text-[var(--action-deep)]">
+                    Pro / Pass Ujian
+                  </span>
+                </div>
+                <p className="text-[13.5px] text-[var(--muted)]">
+                  Masukkan tanggal ujian tiap mata kuliah — LIT otomatis membuat rencana belajar mundur harian dan menampilkan kartu ujian di Hari Ini.
+                </p>
+              </div>
+              <Link
+                to="/langganan"
+                className="text-[13px] font-semibold text-[var(--brand)] hover:underline shrink-0"
+              >
+                Lihat Pass Ujian Rp9.000
+              </Link>
+            </div>
+
+            <form onSubmit={handleAddExam} className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-2">
+              <div className="sm:col-span-5">
+                <label className="block text-[12px] font-semibold text-[var(--ink)] mb-1">
+                  Mata kuliah
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={examCourse}
+                  onChange={(e) => setExamCourse(e.target.value)}
+                  placeholder="Contoh: Kalkulus Lanjut"
+                  className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-[12px] font-semibold text-[var(--ink)] mb-1">
+                  Jenis
+                </label>
+                <select
+                  value={examType}
+                  onChange={(e) => setExamType(e.target.value as 'UTS' | 'UAS')}
+                  className="w-full min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
+                >
+                  <option value="UTS">UTS</option>
+                  <option value="UAS">UAS</option>
+                </select>
+              </div>
+              <div className="sm:col-span-4">
+                <label className="block text-[12px] font-semibold text-[var(--ink)] mb-1">
+                  Tanggal ujian
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={examDate}
+                  onChange={(e) => setExamDate(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] font-mono text-[13.5px] text-[var(--ink)]"
+                />
+              </div>
+              <div className="sm:col-span-9">
+                <input
+                  type="text"
+                  value={examTopicsRaw}
+                  onChange={(e) => setExamTopicsRaw(e.target.value)}
+                  placeholder="Topik ujian (pisahkan koma, opsional): Integral, Deret, Persamaan Diferensial"
+                  className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[13.5px] text-[var(--ink)]"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <Button
+                  variant="primary"
+                  size="md"
+                  fullWidth
+                  type="submit"
+                  leftIcon={<Plus className="w-4 h-4" />}
+                >
+                  Tambah
+                </Button>
+              </div>
+            </form>
+          </Card>
+
+          {sortedExams.length === 0 ? (
+            <Card padding="md" className="text-center text-[13.5px] text-[var(--muted)]">
+              Belum ada jadwal ujian. Tambahkan mata kuliah di atas untuk menyusun rencana belajar harian.
+            </Card>
+          ) : (
+            <div className="space-y-4">
+              {sortedExams.map((ex) => {
+                const plan = buildExamCountdownPlan(ex);
+                return (
+                  <Card key={ex.id} padding="md" className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <span className="font-mono text-[11.5px] font-bold px-2 py-0.5 rounded-full bg-[var(--urgent-50)] text-[var(--urgent)]">
+                          {ex.examType} · {ex.examDate}
+                        </span>
+                        <h3 className="font-display text-[17px] font-bold text-[var(--ink)] mt-1.5">
+                          {ex.courseName}
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveExam(ex.id)}
+                        aria-label="Hapus jadwal ujian"
+                        className="p-2 rounded-full text-[var(--muted)] hover:text-[var(--urgent)] hover:bg-[var(--urgent-50)] cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <ol className="space-y-2 border-l-2 border-[var(--brand)]/25 ml-2 pl-4">
+                      {plan.map((step) => (
+                        <li key={step.dayLabel} className="text-[13.5px]">
+                          <span className="font-mono font-semibold text-[var(--brand)] mr-2 tabular-nums">
+                            {step.dayLabel}
+                          </span>
+                          <span className="text-[var(--ink)]">{step.task}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Delete Account Modal (type HAPUS) */}
+      <AnimatePresence>
+        {deleteModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setDeleteModalOpen(false)}
+              className="fixed inset-0 bg-[#1B1A3A]/50"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              role="dialog"
+              aria-modal="true"
+              className="relative z-10 w-full max-w-md rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-soft)] space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <h2 className="font-display text-[19px] font-bold text-[var(--urgent)]">
+                  Hapus akun & semua data?
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOpen(false)}
+                  aria-label="Tutup"
+                  className="p-1.5 rounded-full text-[var(--muted)] hover:bg-[var(--soft)] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-[13.5px] text-[var(--muted)] leading-relaxed">
+                Tindakan ini tidak bisa dibatalkan. Semua file materi, catatan, tugas manual, dan token LMS akan dihapus permanen. Ketik <strong className="font-mono text-[var(--ink)]">HAPUS</strong> untuk mengonfirmasi.
+              </p>
+              <form onSubmit={handleConfirmDelete} className="space-y-4">
+                <input
+                  type="text"
+                  value={deleteWord}
+                  onChange={(e) => setDeleteWord(e.target.value)}
+                  placeholder="Ketik HAPUS"
+                  className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--urgent)]/40 bg-[var(--bg)] font-mono text-[14px] text-[var(--ink)]"
+                />
+                <div className="flex justify-end gap-2">
+                  <Button variant="ghost" onClick={() => setDeleteModalOpen(false)}>
+                    Batal
+                  </Button>
+                  <Button
+                    variant="danger"
+                    type="submit"
+                    disabled={deleteWord.trim().toUpperCase() !== 'HAPUS' || deleting}
+                  >
+                    {deleting ? 'Menghapus...' : 'Hapus permanen'}
+                  </Button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function ToggleRow({
+  title,
+  desc,
+  checked,
+  onChange,
+}: {
+  title: string;
+  desc: string;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <div className="py-4 flex items-center justify-between gap-4">
+      <div>
+        <p className="text-[14px] font-semibold text-[var(--ink)]">{title}</p>
+        <p className="text-[13px] text-[var(--muted)]">{desc}</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={onChange}
+        className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
+          checked ? 'bg-[var(--brand)]' : 'bg-[var(--line)]'
+        }`}
+      >
+        <span
+          className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+            checked ? 'translate-x-6' : 'translate-x-1'
+          }`}
+        />
+      </button>
     </div>
   );
 }

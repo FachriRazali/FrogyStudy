@@ -1,727 +1,597 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   BookOpen,
   Check,
-  Compass,
-  FileText,
-  Flame,
-  Languages,
-  Moon,
+  CheckCircle2,
+  Clock,
+  GraduationCap,
+  Layers,
+  Lock,
+  Play,
   ShieldCheck,
   Sparkles,
-  Sun,
-  Swords,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
-import heroStudyImg from '../assets/images/frogy_hero_study_1795115574220.jpg';
-import hunterPreviewImg from '../assets/images/frogy_boss_preview_1795115573479.jpg';
-import { useApp } from '../context/AppContext';
-import { useReducedMotionPref } from '../context/MotionPreferencesContext';
-import { APP_COPY } from '../lib/i18n';
-import { EASINGS, fadeUp, stagger } from '../lib/motion';
-import { FrogyLogo } from '../components/FrogyLogo';
-import { FrogyMascot } from '../components/FrogyMascot';
-import { AnimatedText } from '../components/landing/AnimatedText';
-import { Badge, Button, Card } from '../components/ui';
+import { LitLogo } from '../components/LitLogo';
+import { LitMascot, LitMascotKind, LitMascotMood } from '../components/mascot/LitMascot';
+import { MASCOT_PROFILES } from '../lib/mascotCopy';
+import { saveCampusWaitlistEntry, SUPPORTED_CAMPUSES } from '../lib/litStore';
+import { LIT_PLANS } from './SubscriptionPage';
+import { Button, Card } from '../components/ui';
 
+const MOOD_OPTIONS: Array<{ id: LitMascotMood; label: string }> = [
+  { id: 'happy', label: 'Santai' },
+  { id: 'focus', label: 'Fokus' },
+  { id: 'proud', label: 'Bangga' },
+  { id: 'remind', label: 'Ingatkan' },
+  { id: 'sleep', label: 'Istirahat' },
+];
+
+/**
+ * LIT Landing Page (/) — 8-section full redesign strictly per PRD LIT v0.2 §6.
+ * No fake user counts, no fake testimonials, no "unlimited AI" claims.
+ */
 export function LandingPage() {
-  const { language, toggleLanguage, theme, toggleTheme, setAuthModalOpen, isFirebaseMode } =
-    useApp();
-  const reducedMotion = useReducedMotionPref();
-  const t = APP_COPY[language].landing;
-  const navT = APP_COPY[language].nav;
+  const navigate = useNavigate();
 
-  const [previewIdx, setPreviewIdx] = useState(0);
-  const [heroSlideIdx, setHeroSlideIdx] = useState(0);
-  const activeTab = t.previewTabs[previewIdx] || t.previewTabs[0];
+  // Interactive mascot preview moods
+  const [salaMood, setSalaMood] = useState<LitMascotMood>('happy');
+  const [lumiMood, setLumiMood] = useState<LitMascotMood>('happy');
 
-  const benefitIcons = [FileText, Compass, Swords];
-  const isEn = language === 'en';
+  // Campus waitlist interest form
+  const [waitlistEmail, setWaitlistEmail] = useState('');
+  const [waitlistCampus, setWaitlistCampus] = useState('');
+  const [waitlistSent, setWaitlistSent] = useState(false);
 
-  const heroSlides = isEn
-    ? [
-        {
-          fullText: t.heroTitle,
-          highlightPhrase: 'PDFs & Lecture Slides',
-          calmPhrase: 'Stress.',
-        },
-        {
-          fullText: 'Read Side-by-Side, Take Crisp Notes, and Stay in Deep Focus.',
-          highlightPhrase: 'Read Side-by-Side,',
-          calmPhrase: 'Deep Focus.',
-        },
-        {
-          fullText: 'Turn Lecture Notes Into Flashcards, Quizzes, and Daily Streaks.',
-          highlightPhrase: 'Flashcards, Quizzes,',
-          calmPhrase: 'Daily Streaks.',
-        },
-      ]
-    : [
-        {
-          fullText: t.heroTitle,
-          highlightPhrase: 'PDF & Slide Kuliah',
-          calmPhrase: 'Lebih Mudah',
-        },
-        {
-          fullText: 'Baca Materi & Catat Berdampingan dalam Ruang Fokus Tenang.',
-          highlightPhrase: 'Baca Materi & Catat',
-          calmPhrase: 'Fokus Tenang.',
-        },
-        {
-          fullText: 'Ubah Catatan Kuliah Jadi Kartu Hafalan & Kuis Seru Setiap Hari.',
-          highlightPhrase: 'Kartu Hafalan & Kuis',
-          calmPhrase: 'Setiap Hari.',
-        },
-      ];
-
-  const activeHeroSlide = heroSlides[heroSlideIdx] || heroSlides[0];
-
-  useEffect(() => {
-    setHeroSlideIdx(0);
-  }, [language]);
-
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      setHeroSlideIdx((prev) => (prev + 1) % heroSlides.length);
-    }, 3200);
-    return () => window.clearInterval(interval);
-  }, [heroSlides.length]);
+  const handleWaitlistSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!waitlistEmail.trim() || !waitlistCampus.trim()) return;
+    saveCampusWaitlistEntry(waitlistEmail, waitlistCampus);
+    setWaitlistSent(true);
+    setWaitlistEmail('');
+    setWaitlistCampus('');
+  };
 
   return (
-    <div className="min-h-screen pond-canvas-bg text-[var(--ink)] flex flex-col">
-      {/* Warm Marketing Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
-          <Link to="/" className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-            <FrogyLogo size="md" />
-            <span className="font-display text-[19px] font-semibold tracking-tight text-[var(--ink)]">
-              Animal<span className="text-[var(--green)]">Study</span>
-            </span>
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)]">
+      {/* Sticky Minimal Header */}
+      <header className="sticky top-0 z-30 border-b border-[var(--line)] bg-[var(--bg)]/90 backdrop-blur-md">
+        <div className="max-w-[1120px] mx-auto px-5 h-16 flex items-center justify-between gap-4">
+          <Link to="/" aria-label="LIT — Learn It">
+            <LitLogo size="md" showTagline />
           </Link>
 
-          <nav className="hidden md:flex items-center gap-6 text-[14px] font-semibold text-[var(--muted)]">
-            <a href="#benefits" className="hover:text-[var(--ink)] transition-colors">
-              {t.navFeatures}
+          <nav className="hidden md:flex items-center gap-6 text-[14px] font-medium text-[var(--muted)]">
+            <a href="#cara-kerja" className="hover:text-[var(--ink)] transition-colors">
+              Cara kerja
             </a>
-            <a href="#preview" className="hover:text-[var(--ink)] transition-colors">
-              {t.navPreview}
+            <a href="#teman-belajar" className="hover:text-[var(--ink)] transition-colors">
+              Sala & Lumi
             </a>
-            <a href="#pricing" className="hover:text-[var(--ink)] transition-colors">
-              {t.navPricing}
+            <a href="#kampus" className="hover:text-[var(--ink)] transition-colors">
+              Kampus
+            </a>
+            <a href="#harga" className="hover:text-[var(--ink)] transition-colors">
+              Harga
             </a>
           </nav>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-[12px] text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
-              aria-label={navT.toggleThemeAria}
+          <div className="flex items-center gap-2.5">
+            <Link
+              to="/dashboard"
+              className="hidden sm:inline-flex items-center min-h-[40px] px-3.5 text-[14px] font-semibold text-[var(--brand)] hover:underline"
             >
-              {theme === 'light' ? (
-                <Moon className="w-4 h-4" />
-              ) : (
-                <Sun className="w-4 h-4 text-[var(--yellow)]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleLanguage}
-              className="inline-flex h-10 items-center gap-1.5 px-3 rounded-[12px] text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
-              aria-label={
-                language === 'id' ? 'Switch language to English' : 'Ganti bahasa ke Indonesia'
-              }
-            >
-              <Languages className="w-4 h-4 text-[var(--green)]" />
-              <span className="uppercase">{language}</span>
-            </button>
-
-            {!isFirebaseMode && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setAuthModalOpen(true)}
-                className="hidden sm:inline-flex"
-              >
-                {t.navSignIn}
-              </Button>
-            )}
-
-            <Link to="/dashboard">
-              <Button variant="primary" size="sm" rightIcon={<ArrowRight className="w-4 h-4" />}>
-                {t.navTryFree}
-              </Button>
+              Buka aplikasi
             </Link>
+            <Button variant="brand" size="sm" onClick={() => navigate('/onboarding')}>
+              Masuk
+            </Button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1">
+      <main>
         {/* 1. HERO SECTION */}
-        <section className="max-w-7xl mx-auto px-5 sm:px-8 pt-10 sm:pt-16 pb-12 sm:pb-16">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-            <div className="lg:col-span-6 space-y-5">
-              <motion.div
-                initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3, ease: EASINGS.easeOut }}
-              >
-                <Badge variant="green">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{t.heroBadge}</span>
-                </Badge>
-              </motion.div>
+        <section className="max-w-[1120px] mx-auto px-5 pt-14 pb-20 lg:pt-20 lg:pb-24">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+            <div className="lg:col-span-6 space-y-6">
+              <p className="inline-flex items-center gap-2 text-[13px] font-semibold text-[var(--brand)]">
+                <GraduationCap className="w-4 h-4" />
+                <span>Sedang diuji bersama mahasiswa Universiti Malaya</span>
+              </p>
 
-              <div className="space-y-3">
-                <div className="relative min-h-[120px] sm:min-h-[168px] flex items-center overflow-hidden py-1">
-                  <AnimatePresence mode="popLayout" initial={false}>
-                    <motion.h1
-                      key={`${language}-${heroSlideIdx}`}
-                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 44 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: -44 }}
-                      transition={{ duration: reducedMotion ? 0.16 : 0.38, ease: EASINGS.easeOut }}
-                      style={{ willChange: 'transform, opacity' }}
-                      className="font-display text-3xl sm:text-5xl font-semibold tracking-tight text-[var(--ink)] leading-[1.18] w-full"
-                    >
-                      <AnimatedText
-                        variant="hero"
-                        fullText={activeHeroSlide.fullText}
-                        highlightPhrase={activeHeroSlide.highlightPhrase}
-                        calmPhrase={activeHeroSlide.calmPhrase}
-                      />
-                    </motion.h1>
-                  </AnimatePresence>
-                </div>
+              <h1 className="font-display text-[36px] sm:text-[48px] font-bold text-[var(--ink)] leading-[1.1] tracking-[-0.025em]">
+                Semua kuliahmu, satu tempat.
+              </h1>
 
-                <div className="flex items-center gap-2" aria-label="Slide headline">
-                  {heroSlides.map((slide, idx) => {
-                    const active = idx === heroSlideIdx;
-                    return (
-                      <button
-                        key={slide.fullText}
-                        type="button"
-                        onClick={() => setHeroSlideIdx(idx)}
-                        aria-label={`Slide ${idx + 1}`}
-                        aria-current={active ? 'true' : undefined}
-                        className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                          active
-                            ? 'w-8 bg-[var(--green)]'
-                            : 'w-2.5 bg-[var(--line)] hover:bg-[var(--muted)]/50'
-                        }`}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
+              <p className="text-[16px] sm:text-[17px] text-[var(--muted)] leading-relaxed max-w-[520px]">
+                Sekali buka LIT, kamu tahu apa yang harus dikerjakan hari ini dan bisa langsung mengerjakannya — tenggat LMS, catatan materi, fokus, dan latihan dalam satu ruang tenang.
+              </p>
 
-              <motion.p
-                initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.36, delay: reducedMotion ? 0 : 0.72, ease: EASINGS.easeOut }}
-                className="text-[16px] sm:text-[17px] text-[var(--muted)] leading-relaxed max-w-xl"
-              >
-                {t.heroSubtitle}
-              </motion.p>
-
-              <motion.div
-                initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.36, delay: reducedMotion ? 0 : 0.85, ease: EASINGS.easeOut }}
-                className="flex flex-wrap items-center gap-3 pt-1"
-              >
-                <Link to="/dashboard">
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    rightIcon={
-                      <motion.span
-                        className="inline-flex"
-                        animate={reducedMotion ? undefined : { x: [0, 4, 0] }}
-                        transition={reducedMotion ? undefined : { duration: 0.65, delay: 1.25 }}
-                      >
-                        <ArrowRight className="w-4 h-4" />
-                      </motion.span>
-                    }
-                  >
-                    {t.heroPrimaryCta}
-                  </Button>
-                </Link>
-
-                <a href="#preview">
-                  <Button
-                    variant="secondary"
-                    size="lg"
-                    leftIcon={<BookOpen className="w-4 h-4 text-[var(--green)]" />}
-                  >
-                    {t.heroSecondaryCta}
-                  </Button>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <Button
+                  variant="primary"
+                  size="xl"
+                  onClick={() => navigate('/onboarding')}
+                  rightIcon={<ArrowRight className="w-4 h-4" />}
+                >
+                  Mulai gratis
+                </Button>
+                <a
+                  href="#cara-kerja"
+                  className="inline-flex items-center justify-center min-h-[54px] px-6 rounded-full border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--brand-50)] text-[15px] font-semibold text-[var(--ink)] transition-colors"
+                >
+                  Lihat cara kerja
                 </a>
-              </motion.div>
-
-              <motion.p
-                initial={reducedMotion ? { opacity: 1 } : { opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ duration: 0.32, delay: reducedMotion ? 0 : 0.95 }}
-                className="text-[13px] font-medium text-[var(--muted)]"
-              >
-                {t.heroTrustNote}
-              </motion.p>
+              </div>
             </div>
 
-            <motion.div
-              initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 18, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: 0.45, delay: reducedMotion ? 0 : 0.35, ease: EASINGS.easeOut }}
-              className="lg:col-span-6"
-            >
-              <Card padding="sm" className="shadow-[var(--shadow-soft)]">
-                <div className="aspect-[4/3] w-full overflow-hidden rounded-[14px] bg-[var(--soft)]">
-                  <img
-                    src={heroStudyImg}
-                    alt="Maskot AnimalStudy sedang belajar dengan nyaman"
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-                <div className="mt-3 flex items-center justify-between gap-3 px-2 py-1 text-[13px]">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <FrogyMascot
-                      mood="celebrating"
-                      equippedHat="ribbon-bow"
-                      equippedGlasses="reading-glasses"
-                      size="xs"
-                    />
-                    <span className="font-semibold text-[var(--ink)] truncate">
-                      {language === 'id'
-                        ? 'Baca & Catat · Ruang Fokus · Latihan Kuis'
-                        : 'Read & Notes · Focus Room · Quiz Practice'}
-                    </span>
+            {/* Interactive Hari Ini Mockup with Sala & Lumi peeking */}
+            <div className="lg:col-span-6 relative">
+              {/* Mascots peeking softly */}
+              <div className="hidden sm:flex items-end justify-between px-6 -mb-5 relative z-10 pointer-events-none">
+                <LitMascot kind="sala" mood="happy" size={62} />
+                <LitMascot kind="lumi" mood="proud" size={62} />
+              </div>
+
+              <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-soft)] p-5 sm:p-6 space-y-4 relative z-20">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--line)]">
+                  <div>
+                    <p className="font-mono text-[11.5px] text-[var(--muted)]">
+                      Senin, 14 Desember
+                    </p>
+                    <p className="font-display text-[17px] font-bold text-[var(--ink)]">
+                      Pagi, Aisyah! Ada 3 tenggat minggu ini.
+                    </p>
                   </div>
-                  <span className="font-semibold text-[var(--green-dark)] shrink-0 tabular-nums">
-                    Lv.4 · 420 XP
+                  <span className="font-mono text-[12px] font-semibold px-2.5 py-1 rounded-full bg-[var(--brand-50)] text-[var(--brand)] shrink-0">
+                    SPeCTRUM ✓
                   </span>
                 </div>
-              </Card>
-            </motion.div>
+
+                {/* Hero task preview */}
+                <div className="rounded-[12px] border border-[var(--brand)]/20 bg-[var(--bg)] p-4 relative overflow-hidden">
+                  <div className="absolute inset-y-0 left-0 w-1 bg-[var(--action)]" />
+                  <div className="pl-2 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className="font-semibold text-[var(--brand)]">
+                        Kerjakan sekarang · WIA2001
+                      </span>
+                      <span className="font-mono font-semibold text-[var(--action-deep)] tabular-nums">
+                        Besok · 23:59
+                      </span>
+                    </div>
+                    <p className="font-display text-[17px] font-bold text-[var(--ink)]">
+                      Laporan Lab 04: Algoritma Dijkstra
+                    </p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--action)] text-[var(--ink-on-action)] text-[12.5px] font-semibold">
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        Kerjakan
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] text-[12.5px] font-semibold text-[var(--ink)]">
+                        Tandai selesai
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Next deadlines mini list */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="rounded-[10px] border border-[var(--line)] p-3 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold text-[var(--muted)]">WIX2002</p>
+                      <p className="text-[13px] font-semibold text-[var(--ink)] truncate">
+                        Kuis Basis Data Bab 5
+                      </p>
+                    </div>
+                    <span className="font-mono text-[11.5px] font-semibold text-[var(--urgent)] shrink-0">
+                      5j 20m
+                    </span>
+                  </div>
+                  <div className="rounded-[10px] border border-[var(--line)] p-3 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold text-[var(--muted)]">WIA2005</p>
+                      <p className="text-[13px] font-semibold text-[var(--ink)] truncate">
+                        Slide Presentasi UI
+                      </p>
+                    </div>
+                    <span className="font-mono text-[11.5px] font-semibold text-[var(--brand)] shrink-0">
+                      H-5
+                    </span>
+                  </div>
+                </div>
+
+                {/* Focus Pill preview */}
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--line)] text-[12px]">
+                  <span className="text-[var(--muted)]">Target fokus hari ini</span>
+                  <span className="font-mono font-semibold text-[var(--brand)] tabular-nums">
+                    32 / 50 menit
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
-        {/* 2. THREE KEY BENEFITS */}
-        <motion.section
-          id="benefits"
-          initial={reducedMotion ? undefined : 'hidden'}
-          whileInView={reducedMotion ? undefined : 'visible'}
-          viewport={{ once: true, amount: 0.25 }}
-          variants={stagger(0.08)}
-          className="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16"
-        >
-          <motion.div variants={fadeUp} className="max-w-2xl mb-8">
-            <p className="text-[13px] font-semibold uppercase tracking-wider text-[var(--green)]">
-              {t.benefitsEyebrow}
-            </p>
-            <h2 className="font-display text-2xl sm:text-4xl font-semibold text-[var(--ink)] mt-1.5">
-              {t.benefitsTitle}
-            </h2>
-          </motion.div>
+        {/* 2. TIGA LANGKAH */}
+        <section id="cara-kerja" className="border-t border-[var(--line)] bg-[var(--surface)]/60 py-18">
+          <div className="max-w-[1120px] mx-auto px-5 space-y-10">
+            <div className="max-w-xl space-y-2">
+              <p className="font-mono text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--brand)]">
+                Cara kerja
+              </p>
+              <h2 className="font-display text-[28px] sm:text-[32px] font-bold text-[var(--ink)]">
+                Tiga langkah, kurang dari tiga menit.
+              </h2>
+            </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {t.benefits.map((item, idx) => {
-              const Icon = benefitIcons[idx] || Sparkles;
-              const accents = [
-                'bg-[var(--pink-light)] text-[var(--pink)]',
-                'bg-[var(--green-light)] text-[var(--green)]',
-                'bg-[var(--blue-light)] text-[var(--blue)]',
-              ];
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              {[
+                {
+                  num: '01',
+                  title: 'Hubungkan LMS',
+                  desc: 'Sambungkan portal kampus (SPeCTRUM) dengan token sesi terenkripsi, atau impor tautan kalender iCal.',
+                },
+                {
+                  num: '02',
+                  title: 'Lihat tenggat',
+                  desc: 'Semua tugas diurutkan otomatis berdasarkan kedekatan waktu — warna Crimson, Coral, atau Indigo langsung terbaca.',
+                },
+                {
+                  num: '03',
+                  title: 'Kerjakan',
+                  desc: 'Klik Kerjakan untuk mulai timer fokus, buka materi dan catatan berdampingan, lalu uji ingatan lewat kuis.',
+                },
+              ].map((step) => (
+                <Card key={step.num} padding="lg" className="space-y-3">
+                  <span className="font-mono text-[13px] font-bold text-[var(--action-deep)]">
+                    {step.num}
+                  </span>
+                  <h3 className="font-display text-[20px] font-bold text-[var(--ink)]">
+                    {step.title}
+                  </h3>
+                  <p className="text-[14px] text-[var(--muted)] leading-relaxed">{step.desc}</p>
+                </Card>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 3. PILIH TEMAN BELAJARMU (Interactive Sala & Lumi) */}
+        <section id="teman-belajar" className="max-w-[1120px] mx-auto px-5 py-20 space-y-10">
+          <div className="max-w-xl space-y-2">
+            <p className="font-mono text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--brand)]">
+              Teman belajarmu
+            </p>
+            <h2 className="font-display text-[28px] sm:text-[32px] font-bold text-[var(--ink)]">
+              Pilih Sala atau Lumi — coba ganti ekspresinya.
+            </h2>
+            <p className="text-[14.5px] text-[var(--muted)]">
+              Mereka menemani tanpa mengganggu fokusmu. Bisa diganti kapan saja di Profil, atau pilih Tampilan Minimal.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {([
+              { kind: 'sala' as LitMascotKind, mood: salaMood, setMood: setSalaMood },
+              { kind: 'lumi' as LitMascotKind, mood: lumiMood, setMood: setLumiMood },
+            ]).map(({ kind, mood, setMood }) => {
+              const meta = MASCOT_PROFILES[kind];
               return (
-                <motion.div key={item.title} variants={fadeUp} className="flex">
-                  <Card padding="lg" hoverable className="flex flex-col justify-between gap-4 w-full">
-                    <div>
-                      <div
-                        className={`w-12 h-12 rounded-[14px] flex items-center justify-center ${
-                          accents[idx % accents.length]
-                        }`}
-                      >
-                        <Icon className="w-6 h-6" />
-                      </div>
-                      <h3 className="font-display text-[20px] font-semibold text-[var(--ink)] mt-4">
-                        {item.title}
+                <div
+                  key={kind}
+                  className={`rounded-[16px] border p-6 space-y-5 ${
+                    kind === 'sala'
+                      ? 'bg-[var(--action-50)] border-[var(--action)]/30'
+                      : 'bg-[var(--brand-50)] border-[var(--brand)]/25'
+                  }`}
+                >
+                  <div className="flex items-center gap-4">
+                    <LitMascot kind={kind} mood={mood} size={84} />
+                    <div className="space-y-1">
+                      <h3 className="font-display text-[22px] font-bold text-[var(--ink)]">
+                        {meta.defaultName}{' '}
+                        <span className="font-sans text-[14px] font-medium text-[var(--muted)]">
+                          {meta.species}
+                        </span>
                       </h3>
-                      <p className="text-[14px] text-[var(--muted)] mt-2 leading-relaxed">
-                        {item.desc}
+                      <p className="text-[14px] text-[var(--ink)] font-medium">{meta.tagline}</p>
+                      <p className="text-[13px] text-[var(--muted)] italic pt-0.5">
+                        “{meta.sampleLines[mood]}”
                       </p>
                     </div>
-                  </Card>
-                </motion.div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {MOOD_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setMood(opt.id)}
+                        className={`min-h-[36px] px-3 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                          mood === opt.id
+                            ? 'bg-[var(--brand)] text-white dark:text-[#13122B]'
+                            : 'bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)] border border-[var(--line)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               );
             })}
           </div>
-        </motion.section>
+        </section>
 
-        {/* 3. INTERACTIVE APP PREVIEW SHOWCASE */}
-        <section id="preview" className="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16 overflow-hidden">
-          <Card padding="lg" className="sm:p-8 lg:p-10">
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6">
-              <div>
-                <p className="text-[13px] font-semibold uppercase tracking-wider text-[var(--green)]">
-                  {t.previewEyebrow}
-                </p>
-                <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--ink)] mt-1 leading-snug">
-                  <AnimatedText
-                    variant="assemble"
-                    fullText={t.previewTitle}
-                    assemblePhrase={isEn ? 'Everything You Need' : 'Semua Alat Belajar'}
-                    restPhrase={
-                      isEn ? 'in One Clean Workspace' : 'dalam Satu Tempat yang Rapi'
-                    }
-                    shineWord={isEn ? 'Clean' : 'Rapi'}
-                  />
-                </h2>
-                <p className="text-[14px] text-[var(--muted)] mt-1 max-w-xl">
-                  {t.previewSubtitle}
-                </p>
-              </div>
+        {/* 4. ALAT BELAJAR (Asymmetric Bento) */}
+        <section className="border-t border-[var(--line)] bg-[var(--surface)]/60 py-20">
+          <div className="max-w-[1120px] mx-auto px-5 space-y-10">
+            <div className="max-w-xl space-y-2">
+              <p className="font-mono text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--brand)]">
+                Alat belajar
+              </p>
+              <h2 className="font-display text-[28px] sm:text-[32px] font-bold text-[var(--ink)]">
+                Semua yang dibutuhkan mahasiswa, tanpa tab yang menumpuk.
+              </h2>
+            </div>
 
-              <div className="flex flex-wrap gap-1.5 p-1 rounded-[14px] bg-[var(--soft)] border border-[var(--line)]">
-                {t.previewTabs.map((tab, idx) => {
-                  const isActive = previewIdx === idx;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setPreviewIdx(idx)}
-                      className={`relative min-h-[38px] px-3.5 py-2 rounded-[10px] text-[13px] font-semibold transition-colors cursor-pointer ${
-                        isActive ? 'text-[var(--ink)]' : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      {isActive && (
-                        <motion.span
-                          layoutId="landing-preview-tab"
-                          transition={reducedMotion ? { duration: 0.01 } : EASINGS.spring}
-                          className="absolute inset-0 rounded-[10px] bg-[var(--surface)] shadow-[var(--shadow-card)]"
-                        />
-                      )}
-                      <span className="relative z-10">{tab.label}</span>
-                    </button>
-                  );
-                })}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
+              <Card padding="lg" className="md:col-span-7 space-y-3">
+                <div className="w-10 h-10 rounded-[10px] bg-[var(--brand-50)] text-[var(--brand)] flex items-center justify-center">
+                  <BookOpen className="w-5 h-5" />
+                </div>
+                <h3 className="font-display text-[20px] font-bold text-[var(--ink)]">
+                  Pembaca & catatan berdampingan
+                </h3>
+                <p className="text-[14px] text-[var(--muted)] leading-relaxed">
+                  Buka PDF, DOCX, PPTX, atau gambar kuliah di kiri, sambil menulis catatan Markdown dan coretan tinta di kanan. Tersimpan otomatis, siap dibuka lagi di halaman terakhir.
+                </p>
+              </Card>
+
+              <Card padding="lg" className="md:col-span-5 space-y-3">
+                <div className="w-10 h-10 rounded-[10px] bg-[var(--action-50)] text-[var(--action-deep)] flex items-center justify-center">
+                  <Clock className="w-5 h-5" />
+                </div>
+                <h3 className="font-display text-[20px] font-bold text-[var(--ink)]">
+                  Fokus + Focus Pill
+                </h3>
+                <p className="text-[14px] text-[var(--muted)] leading-relaxed">
+                  Timer 15, 25, atau 45 menit dengan suara latar Lofi, Hujan, atau Kafe. Tetap terlihat sebagai pill kecil saat kamu berpindah ke materi atau tugas.
+                </p>
+              </Card>
+
+              <Card padding="lg" className="md:col-span-5 space-y-3">
+                <div className="w-10 h-10 rounded-[10px] bg-[var(--brand-50)] text-[var(--brand)] flex items-center justify-center">
+                  <Layers className="w-5 h-5" />
+                </div>
+                <h3 className="font-display text-[20px] font-bold text-[var(--ink)]">
+                  Flashcard & Kuis dari materimu
+                </h3>
+                <p className="text-[14px] text-[var(--muted)] leading-relaxed">
+                  Ubah catatan atau slide kuliah menjadi kartu hafalan dan kuis singkat. Jawaban yang salah langsung mengarahkanmu ke halaman materi yang perlu diulang.
+                </p>
+              </Card>
+
+              <Card padding="lg" className="md:col-span-7 space-y-3">
+                <div className="w-10 h-10 rounded-[10px] bg-[var(--action-50)] text-[var(--action-deep)] flex items-center justify-center">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <h3 className="font-display text-[20px] font-bold text-[var(--ink)]">
+                  Tanya Sala atau Lumi di dalam Pembaca
+                </h3>
+                <p className="text-[14px] text-[var(--muted)] leading-relaxed">
+                  Ringkas materi panjang 1 klik, tanyakan istilah sulit, dan simpan hasil ringkasan agar bisa dibaca ulang tanpa mengurangi kuota harianmu.
+                </p>
+              </Card>
+            </div>
+          </div>
+        </section>
+
+        {/* 5. KAMPUS YANG DIDUKUNG */}
+        <section id="kampus" className="max-w-[1120px] mx-auto px-5 py-20 space-y-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <div className="lg:col-span-7 space-y-4">
+              <p className="font-mono text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--brand)]">
+                Kampus yang didukung
+              </p>
+              <h2 className="font-display text-[28px] sm:text-[32px] font-bold text-[var(--ink)]">
+                Dimulai dari SPeCTRUM Universiti Malaya, segera meluas ke kampus Indonesia.
+              </h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                {SUPPORTED_CAMPUSES.map((campus) => (
+                  <div
+                    key={campus.id}
+                    className={`rounded-[12px] border p-3.5 flex items-start justify-between gap-2 ${
+                      campus.supported
+                        ? 'bg-[var(--brand-50)] border-[var(--brand)]/30'
+                        : 'bg-[var(--surface)] border-[var(--line)]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[13.5px] font-semibold text-[var(--ink)]">{campus.name}</p>
+                      <p className="font-mono text-[12px] text-[var(--muted)]">{campus.lmsName}</p>
+                    </div>
+                    {campus.supported ? (
+                      <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[var(--success)] shrink-0">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Teruji
+                      </span>
+                    ) : (
+                      <span className="text-[11.5px] font-medium text-[var(--muted)] shrink-0">
+                        Segera hadir
+                      </span>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
 
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activeTab.id}
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-                transition={{ duration: 0.2, ease: EASINGS.easeOut }}
-                className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
-              >
-              <div className="lg:col-span-5 space-y-4">
-                <h3 className="font-display text-xl sm:text-2xl font-semibold text-[var(--ink)]">
-                  {activeTab.headline}
+            {/* Request Campus Form */}
+            <Card padding="lg" className="lg:col-span-5 space-y-4">
+              <div className="space-y-1">
+                <h3 className="font-display text-[19px] font-bold text-[var(--ink)]">
+                  Kampusmu belum ada?
                 </h3>
-                <p className="text-[14px] text-[var(--muted)] leading-relaxed">{activeTab.desc}</p>
-                <ul className="space-y-2.5 pt-1">
-                  {activeTab.bullets.map((b) => (
-                    <li
-                      key={b}
-                      className="flex items-start gap-2.5 text-[14px] text-[var(--ink)]"
-                    >
-                      <Check className="w-4 h-4 text-[var(--green)] shrink-0 mt-0.5" />
-                      <span>{b}</span>
-                    </li>
-                  ))}
-                </ul>
+                <p className="text-[13.5px] text-[var(--muted)]">
+                  Kamu tetap bisa pakai LIT sekarang dengan tugas manual & impor iCal. Daftarkan kampusmu supaya jadi prioritas integrasi berikutnya.
+                </p>
+              </div>
 
-                <div className="pt-2">
-                  <Link
-                    to={
-                      activeTab.id === 'arena'
-                        ? '/arena'
-                        : activeTab.id === 'town'
-                          ? '/lobby'
-                          : '/dashboard'
-                    }
-                  >
-                    <Button variant="primary" size="md" rightIcon={<ArrowRight className="w-4 h-4" />}>
-                      {t.heroPrimaryCta}
-                    </Button>
-                  </Link>
+              {waitlistSent ? (
+                <div className="rounded-[12px] bg-[var(--success-50)] border border-[var(--success)]/25 p-4 flex items-start gap-2.5">
+                  <CheckCircle2 className="w-5 h-5 text-[var(--success)] shrink-0 mt-0.5" />
+                  <p className="text-[13.5px] text-[var(--ink)]">
+                    Terima kasih! Permintaan dukungan kampusmu sudah kami catat.
+                  </p>
                 </div>
-              </div>
-
-              <div className="lg:col-span-7">
-                {activeTab.id === 'arena' ? (
-                  <div className="rounded-[18px] border border-[var(--line)] overflow-hidden">
-                    <div className="aspect-video w-full overflow-hidden">
-                      <img
-                        src={hunterPreviewImg}
-                        alt={
-                          language === 'id'
-                            ? 'Latihan kuis, kartu hafalan, dan Mode Hunter di AnimalStudy'
-                            : 'Quizzes, flashcards, and Hunter Mode in AnimalStudy'
-                        }
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  </div>
-                ) : activeTab.id === 'town' ? (
-                  <Card tone="green" padding="lg" className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[13px] font-semibold text-[var(--green-dark)]">
-                        {language === 'id' ? 'Ruang Fokus · Taman' : 'Focus Room · Garden'}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#D97706] tabular-nums">
-                        <Flame className="w-4 h-4" />
-                        Streak 14 hari
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-                      <div className="flex items-center gap-3 p-4 rounded-[16px] bg-[var(--surface)] border border-[var(--line)]">
-                        <FrogyMascot
-                          mood="studying"
-                          equippedHat="headphones"
-                          equippedBackground="sakura-garden"
-                          size="md"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-[14px] font-semibold text-[var(--ink)] tabular-nums">
-                            Nadia · 24:12
-                          </p>
-                          <p className="text-[12px] text-[var(--muted)] mt-0.5">
-                            Lofi Taman · Suara Hujan
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-3 p-4 rounded-[16px] bg-[var(--surface)] border border-[var(--line)]">
-                        <FrogyMascot
-                          mood="happy"
-                          equippedMascot="cat"
-                          equippedHat="graduation-cap"
-                          size="md"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-[14px] font-semibold text-[var(--ink)]">
-                            Raka · Kafe Matcha
-                          </p>
-                          <p className="text-[12px] text-[var(--muted)] mt-0.5">
-                            18 semangat diterima
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  </Card>
-                ) : (
-                  <Card tone="soft" padding="lg" className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <Card padding="md" className="space-y-2">
-                        <Badge variant="pink">PDF · Algoritma Graf</Badge>
-                        <p className="text-[15px] font-semibold text-[var(--ink)]">
-                          G = (V, E) · Dijkstra Shortest Path
-                        </p>
-                        <div className="p-2.5 rounded-[10px] bg-[var(--soft)] font-mono text-[12px] text-[var(--green-dark)]">
-                          dist[source] = 0
-                        </div>
-                      </Card>
-                      <Card padding="md" className="space-y-2">
-                        <p className="text-[12px] font-semibold text-[var(--green-dark)]">
-                          {language === 'id'
-                            ? 'Catatanku · ✓ Tersimpan otomatis'
-                            : 'My Notes · ✓ Auto-saved'}
-                        </p>
-                        <p className="text-[13px] text-[var(--muted)] leading-relaxed">
-                          {language === 'id'
-                            ? 'Ringkasan terstruktur lengkap dengan konsep inti, contoh graf, dan poin ujian.'
-                            : 'Structured summary with core definitions, graph walkthroughs, and exam takeaways.'}
-                        </p>
-                      </Card>
-                    </div>
-                  </Card>
-                )}
-              </div>
-              </motion.div>
-            </AnimatePresence>
-          </Card>
+              ) : (
+                <form onSubmit={handleWaitlistSubmit} className="space-y-3">
+                  <input
+                    type="text"
+                    required
+                    value={waitlistCampus}
+                    onChange={(e) => setWaitlistCampus(e.target.value)}
+                    placeholder="Nama kampus & LMS (mis. UI — EMAS)"
+                    className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
+                  />
+                  <input
+                    type="email"
+                    required
+                    value={waitlistEmail}
+                    onChange={(e) => setWaitlistEmail(e.target.value)}
+                    placeholder="Email kampus / pribadimu"
+                    className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)]"
+                  />
+                  <Button variant="brand" size="md" fullWidth type="submit">
+                    Ajukan kampusku
+                  </Button>
+                </form>
+              )}
+            </Card>
+          </div>
         </section>
 
-        {/* 4. TESTIMONIALS */}
-        <motion.section
-          initial={reducedMotion ? undefined : 'hidden'}
-          whileInView={reducedMotion ? undefined : 'visible'}
-          viewport={{ once: true, amount: 0.25 }}
-          variants={stagger(0.08)}
-          className="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16"
-        >
-          <div className="max-w-2xl mb-8">
-            <p className="text-[13px] font-semibold uppercase tracking-wider text-[var(--green)]">
-              {t.testimonialsEyebrow}
-            </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--ink)] mt-1.5 leading-snug">
-              <AnimatedText
-                variant="stickers"
-                fullText={t.testimonialsTitle}
-                introPhrase={isEn ? 'Trusted for' : 'Dipakai'}
-                stickers={
-                  isEn
-                    ? ['Midterms,', 'Finals,', 'Daily Study']
-                    : ['Pelajar', 'Mahasiswa', 'Setiap Hari']
-                }
-              />
-            </h2>
-          </div>
+        {/* 6. HARGA (Exact 5 PRD Plans) */}
+        <section id="harga" className="border-t border-[var(--line)] bg-[var(--surface)]/60 py-20">
+          <div className="max-w-[1120px] mx-auto px-5 space-y-10">
+            <div className="max-w-2xl space-y-2">
+              <p className="font-mono text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--brand)]">
+                Harga jujur untuk mahasiswa
+              </p>
+              <h2 className="font-display text-[28px] sm:text-[32px] font-bold text-[var(--ink)]">
+                Sinkronisasi LMS dan Pengingat selalu Gratis.
+              </h2>
+              <p className="text-[14.5px] text-[var(--muted)]">
+                Upgrade hanya kalau kamu butuh AI Smart berkuota lebih besar atau Mode UTS/UAS. Bayar lewat QRIS & e-wallet tanpa autodebet.
+              </p>
+            </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {t.testimonials.map((item) => (
-              <motion.div key={item.name} variants={fadeUp} className="flex">
-                <Card padding="lg" hoverable className="flex flex-col justify-between gap-5 w-full">
-                  <p className="text-[15px] text-[var(--ink)] leading-relaxed">“{item.quote}”</p>
-                  <footer className="pt-4 border-t border-[var(--line)]">
-                    <p className="font-display text-[15px] font-semibold text-[var(--ink)]">
-                      {item.name}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {LIT_PLANS.map((plan) => (
+                <Card
+                  key={plan.id}
+                  padding="lg"
+                  className={`flex flex-col justify-between gap-4 ${
+                    plan.highlight ? 'border-[var(--brand)] ring-1 ring-[var(--brand)]/20' : ''
+                  }`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-display text-[18px] font-bold text-[var(--ink)]">
+                        {plan.name}
+                      </h3>
+                      {plan.badge && (
+                        <span className="text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--brand-50)] text-[var(--brand)]">
+                          {plan.badge}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-baseline gap-1">
+                      <span className="font-mono text-[26px] font-bold tabular-nums text-[var(--ink)]">
+                        {plan.price}
+                      </span>
+                      <span className="text-[13px] text-[var(--muted)]">{plan.period}</span>
+                    </div>
+                    <p className="text-[13px] text-[var(--muted)] leading-relaxed">
+                      {plan.description}
                     </p>
-                    <p className="text-[13px] text-[var(--muted)] mt-0.5">{item.role}</p>
-                  </footer>
+                    <ul className="space-y-1.5 pt-2 border-t border-[var(--line)]">
+                      {plan.features.slice(0, 4).map((f) => (
+                        <li key={f} className="flex items-start gap-2 text-[12.5px] text-[var(--ink)]">
+                          <Check className="w-3.5 h-3.5 text-[var(--success)] shrink-0 mt-0.5" />
+                          <span>{f}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <Button
+                    variant={plan.highlight ? 'brand' : 'secondary'}
+                    size="sm"
+                    fullWidth
+                    onClick={() => navigate(plan.id === 'gratis' ? '/onboarding' : '/langganan')}
+                  >
+                    {plan.id === 'gratis' ? 'Mulai gratis' : 'Lihat detail'}
+                  </Button>
                 </Card>
-              </motion.div>
-            ))}
+              ))}
+            </div>
           </div>
-        </motion.section>
+        </section>
 
-        {/* 5. PRICING */}
-        <motion.section
-          id="pricing"
-          initial={reducedMotion ? undefined : 'hidden'}
-          whileInView={reducedMotion ? undefined : 'visible'}
-          viewport={{ once: true, amount: 0.2 }}
-          variants={fadeUp}
-          className="max-w-7xl mx-auto px-5 sm:px-8 py-12 sm:py-16"
-        >
-          <div className="text-center max-w-2xl mx-auto mb-10">
-            <p className="text-[13px] font-semibold uppercase tracking-wider text-[var(--green)]">
-              {t.pricingEyebrow}
-            </p>
-            <h2 className="font-display text-2xl sm:text-4xl font-semibold text-[var(--ink)] mt-1.5">
-              {t.pricingTitle}
-            </h2>
-            <p className="text-[15px] text-[var(--muted)] mt-2">{t.pricingSubtitle}</p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl mx-auto">
-            <Card padding="lg" className="flex flex-col justify-between gap-6">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-display text-[20px] font-semibold text-[var(--ink)]">
-                    {t.plans.free.name}
-                  </h3>
-                  <Badge variant="neutral">{t.plans.free.badge}</Badge>
-                </div>
-
-                <div className="mt-4 flex items-baseline gap-1.5">
-                  <span className="font-display text-3xl sm:text-4xl font-semibold text-[var(--ink)]">
-                    {t.plans.free.price}
-                  </span>
-                  <span className="text-[13px] text-[var(--muted)]">{t.plans.free.period}</span>
-                </div>
-
-                <p className="text-[14px] text-[var(--muted)] mt-3 leading-relaxed">
-                  {t.plans.free.desc}
-                </p>
-
-                <ul className="mt-5 space-y-2.5">
-                  {t.plans.free.features.map((feat) => (
-                    <li
-                      key={feat}
-                      className="flex items-start gap-2.5 text-[14px] text-[var(--ink)]"
-                    >
-                      <Check className="w-4 h-4 text-[var(--green)] shrink-0 mt-0.5" />
-                      <span>{feat}</span>
-                    </li>
-                  ))}
-                </ul>
+        {/* 7. PRIVASI */}
+        <section className="max-w-[1120px] mx-auto px-5 py-20">
+          <Card padding="lg" className="border-[var(--brand)]/20 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+            <div className="flex items-start gap-4 max-w-2xl">
+              <div className="w-12 h-12 rounded-[12px] bg-[var(--brand-50)] text-[var(--brand)] flex items-center justify-center shrink-0">
+                <Lock className="w-6 h-6" />
               </div>
-
-              <Link to="/dashboard">
-                <Button
-                  variant="secondary"
-                  size="lg"
-                  fullWidth
-                  rightIcon={<ArrowRight className="w-4 h-4" />}
-                >
-                  {t.plans.free.cta}
-                </Button>
-              </Link>
-            </Card>
-
-            <Card
-              tone="green"
-              padding="lg"
-              className="flex flex-col justify-between gap-6 border-[var(--green)]"
+              <div className="space-y-1.5">
+                <h2 className="font-display text-[22px] sm:text-[24px] font-bold text-[var(--ink)]">
+                  Kami tidak menyimpan password kampusmu.
+                </h2>
+                <p className="text-[14px] text-[var(--muted)] leading-relaxed">
+                  Koneksi LMS hanya memakai token sesi terenkripsi atas persetujuanmu. Kamu bisa memutus sambungan LMS, mengekspor data JSON, atau menghapus seluruh akunmu kapan saja.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/privasi"
+              className="inline-flex items-center gap-1.5 min-h-[44px] px-5 rounded-full border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--brand-50)] text-[14px] font-semibold text-[var(--brand)] shrink-0 transition-colors"
             >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-display text-[20px] font-semibold text-[var(--ink)]">
-                    {t.plans.premium.name}
-                  </h3>
-                  <Badge variant="green">{t.plans.premium.badge}</Badge>
-                </div>
-
-                <div className="mt-4 flex items-baseline gap-1.5">
-                  <span className="font-display text-3xl sm:text-4xl font-semibold text-[var(--green-dark)]">
-                    {t.plans.premium.price}
-                  </span>
-                  <span className="text-[13px] text-[var(--muted)]">{t.plans.premium.period}</span>
-                </div>
-
-                <p className="text-[14px] text-[var(--muted)] mt-3 leading-relaxed">
-                  {t.plans.premium.desc}
-                </p>
-
-                <ul className="mt-5 space-y-2.5">
-                  {t.plans.premium.features.map((feat) => (
-                    <li
-                      key={feat}
-                      className="flex items-start gap-2.5 text-[14px] text-[var(--ink)]"
-                    >
-                      <ShieldCheck className="w-4 h-4 text-[var(--green)] shrink-0 mt-0.5" />
-                      <span>{feat}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <Link to="/dashboard">
-                <Button
-                  variant="primary"
-                  size="lg"
-                  fullWidth
-                  rightIcon={<ArrowRight className="w-4 h-4" />}
-                >
-                  {t.plans.premium.cta}
-                </Button>
-              </Link>
-            </Card>
-          </div>
-        </motion.section>
+              <ShieldCheck className="w-4 h-4" />
+              <span>Baca Kebijakan Privasi</span>
+            </Link>
+          </Card>
+        </section>
       </main>
 
-      <footer className="border-t border-[var(--line)] bg-[var(--surface)]">
-        <div className="max-w-7xl mx-auto px-5 sm:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-[13px] text-[var(--muted)]">
-          <div className="flex items-center gap-2.5">
-            <FrogyLogo size="sm" />
-            <span className="font-display font-semibold text-[var(--ink)]">AnimalStudy</span>
-            <span>·</span>
-            <span>{t.footerTagline}</span>
+      {/* 8. FOOTER */}
+      <footer className="border-t border-[var(--line)] bg-[var(--surface)] py-10">
+        <div className="max-w-[1120px] mx-auto px-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+          <div className="space-y-1.5">
+            <LitLogo size="sm" showTagline />
+            <p className="text-[13px] text-[var(--muted)]">
+              Semua kuliahmu, satu tempat. · Kontak: halo@lit.app
+            </p>
           </div>
-          <div className="flex items-center gap-4">
-            <Link to="/privasi" className="font-medium hover:text-[var(--ink)] hover:underline">
-              {language === 'id' ? 'Kebijakan Privasi' : 'Privacy Policy'}
+
+          <div className="flex flex-wrap items-center gap-5 text-[13.5px] font-medium text-[var(--muted)]">
+            <Link to="/onboarding" className="hover:text-[var(--ink)]">
+              Mulai gratis
             </Link>
-            <Link to="/dashboard" className="font-semibold text-[var(--green)] hover:underline">
-              {t.footerOpenApp} →
+            <Link to="/langganan" className="hover:text-[var(--ink)]">
+              Langganan
+            </Link>
+            <Link to="/privasi" className="hover:text-[var(--ink)]">
+              Kebijakan Privasi
+            </Link>
+            <Link to="/syarat" className="hover:text-[var(--ink)]">
+              Syarat Layanan
             </Link>
           </div>
         </div>

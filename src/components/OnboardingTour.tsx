@@ -197,9 +197,9 @@ export function OnboardingTour({ forceOpen = false, onCloseForce }: OnboardingTo
                     />
                   </div>
                   <div className="min-w-0 flex-1 text-left space-y-1">
-                    <div className="inline-flex items-center gap-1.5 text-[12px] sm:text-[13px] font-semibold text-[var(--green-dark)] dark:text-[#7CE0B0]">
+                    <div className="inline-flex items-center gap-1.5 text-[12px] sm:text-[13px] font-semibold text-[var(--brand)]">
                       <StepIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                      <span>{language === 'id' ? 'Panduan AnimalStudy' : 'AnimalStudy Guide'}</span>
+                      <span>{language === 'id' ? 'Panduan LIT' : 'LIT Guide'}</span>
                     </div>
                     <p className="text-[13.5px] sm:text-[14px] font-medium text-[var(--ink)] leading-relaxed">
                       “{current.frogyLine}”

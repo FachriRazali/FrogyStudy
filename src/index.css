@@ -1,67 +1,100 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ============================================================================
+   LIT (Learn It) Design System — PRD LIT v0.2
+   Palette: Indigo / Coral / Crimson on warm Paper (light) & Night (dark)
+   WCAG AA >= 4.5:1:
+   - Never use Coral (#FF6F61) text on white; use --action-deep (#C2453A)
+   - Text ON Coral surfaces is always --ink-on-action (#1B1A3A)
+   ============================================================================ */
+
 :root {
-  --bg: #FBF8F2;
+  /* Core LIT semantic tokens */
+  --brand: #2E2A88;
+  --brand-hover: #24206F;
+  --brand-50: #EEEDF9;
+  --brand-100: #D9D7F2;
+
+  --action: #FF6F61;
+  --action-hover: #F25C4E;
+  --action-50: #FFF0EE;
+  --action-deep: #C2453A;
+  --ink-on-action: #1B1A3A;
+
+  --urgent: #9B1B30;
+  --urgent-50: #FBEAEC;
+
+  --ink: #1B1A3A;
+  --muted: #5E5B7A;
+  --bg: #FAF8F5;
   --surface: #FFFFFF;
-  --soft: #F4EFE5;
-  --line: #ECE5D8;
-  --ink: #1F2A24;
-  --muted: #6B746B;
+  --soft: #F3F0EA;
+  --line: #E6E2DA;
 
-  --green: #2F9E6B;
-  --green-dark: #23815A;
-  --green-light: #E3F4EA;
+  /* Strictly for "Selesai" checkmarks */
+  --success: #2F8F6B;
+  --success-50: #E6F4EE;
 
-  --pink: #EC5F8C;
-  --pink-light: #FDE8EF;
+  /* Soft indigo-tinted elevation shadows */
+  --shadow-card: 0 1px 2px rgba(27, 26, 58, 0.04), 0 4px 12px rgba(46, 42, 136, 0.04);
+  --shadow-soft: 0 8px 24px rgba(46, 42, 136, 0.08), 0 2px 6px rgba(27, 26, 58, 0.04);
 
-  --yellow: #B7791F;
-  --yellow-light: #FFF3D6;
-
-  --blue: #3B6FD6;
-  --blue-light: #E6EEFB;
-
-  --shadow-card: 0 1px 3px rgba(31, 42, 36, 0.04);
-  --shadow-soft: 0 4px 14px rgba(31, 42, 36, 0.06);
+  /* Legacy alias tokens mapped cleanly to LIT palette so nested/existing components match */
+  --green: var(--brand);
+  --green-dark: var(--brand-hover);
+  --green-light: var(--brand-50);
+  --pink: var(--action-deep);
+  --pink-light: var(--action-50);
+  --yellow: var(--action-deep);
+  --yellow-light: var(--action-50);
+  --blue: var(--brand);
+  --blue-light: var(--brand-50);
 }
 
 .dark {
-  --bg: #121815;
-  --surface: #1A221E;
-  --soft: #222B26;
-  --line: #2E3A33;
-  --ink: #F2F5F2;
-  --muted: #A3ADA4;
+  --brand: #8E8AF0;
+  --brand-hover: #A4A0F5;
+  --brand-50: rgba(142, 138, 240, 0.12);
+  --brand-100: rgba(142, 138, 240, 0.22);
 
-  --green: #34B379;
-  --green-dark: #299363;
-  --green-light: #193829;
+  --action: #FF8A7E;
+  --action-hover: #FFA096;
+  --action-50: rgba(255, 138, 126, 0.14);
+  --action-deep: #FF8A7E;
+  --ink-on-action: #1B1A3A;
 
-  --pink: #F1759D;
-  --pink-light: #3C1E2B;
+  --urgent: #E0566A;
+  --urgent-50: rgba(224, 86, 106, 0.14);
 
-  --yellow: #E1A948;
-  --yellow-light: #342A15;
+  --ink: #FFFFFF;
+  --muted: #B8B5D9;
+  --bg: #13122B;
+  --surface: #1E1C40;
+  --soft: #26244F;
+  --line: #323062;
 
-  --blue: #6594F0;
-  --blue-light: #1D2D4D;
+  --success: #4FBF94;
+  --success-50: rgba(79, 191, 148, 0.14);
 
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.25);
-  --shadow-soft: 0 6px 18px rgba(0, 0, 0, 0.35);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.28);
+  --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.42);
+
+  --green: var(--brand);
+  --green-dark: var(--brand-hover);
+  --green-light: var(--brand-50);
+  --pink: var(--action-deep);
+  --pink-light: var(--action-50);
+  --yellow: var(--action-deep);
+  --yellow-light: var(--action-50);
+  --blue: var(--brand);
+  --blue-light: var(--brand-50);
 }
 
 @theme {
-  --font-display: "Poppins", system-ui, sans-serif;
-  --font-sans: "Inter", system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
-
-  --color-navy-deep: #121815;
-  --color-slate-surface: #1A221E;
-  --color-slate-border: #2E3A33;
-  --color-soft-white: #FBF8F2;
-  --color-mint-accent: #2F9E6B;
-  --color-pink-frogy: #EC5F8C;
 }
 
 @layer base {
@@ -71,11 +104,12 @@
     background-color: var(--bg);
     color: var(--ink);
     scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
   }
 
   body {
     font-family: var(--font-sans);
-    font-size: 16px;
+    font-size: 15px;
     line-height: 1.55;
     background-color: var(--bg);
     color: var(--ink);
@@ -84,13 +118,13 @@
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
-    font-weight: 600;
+    font-weight: 700;
+    letter-spacing: -0.02em;
     text-wrap: balance;
   }
 
-  /* Visible accessible keyboard focus ring */
   :focus-visible {
-    outline: 2px solid var(--green);
+    outline: 2px solid var(--brand);
     outline-offset: 2px;
   }
 
@@ -108,9 +142,28 @@
   }
 }
 
-/* Warm cream study canvas */
-.pond-canvas-bg {
+/* Warm Paper / Night canvas */
+.pond-canvas-bg,
+.lit-canvas {
   background-color: var(--bg);
+}
+
+/* Subtle mascot breathing animation (disabled under reduced motion) */
+@keyframes lit-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+.lit-mascot-idle {
+  animation: lit-float 3.4s ease-in-out infinite;
+}
+
+[data-reduced-motion="true"] .lit-mascot-idle {
+  animation: none !important;
 }
 
 /* Custom subtle scrollbars */
@@ -124,12 +177,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(107, 116, 107, 0.28);
+  background: rgba(94, 91, 122, 0.28);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(47, 158, 107, 0.55);
+  background: rgba(46, 42, 136, 0.45);
 }
 
 .no-scrollbar {
@@ -172,13 +225,13 @@
   max-width: 100% !important;
   box-shadow: var(--shadow-soft) !important;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 12px;
   margin-bottom: 0 !important;
   overflow: hidden;
 }
 
 /* 60fps GPU transform-only shimmer skeleton */
-@keyframes animalstudy-shimmer {
+@keyframes lit-shimmer {
   0% {
     transform: translate3d(-100%, 0, 0);
   }
@@ -203,7 +256,7 @@
     rgba(255, 255, 255, 0.45) 50%,
     transparent 100%
   );
-  animation: animalstudy-shimmer 1.35s ease-in-out infinite;
+  animation: lit-shimmer 1.35s ease-in-out infinite;
   pointer-events: none;
 }
 
@@ -211,7 +264,7 @@
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.08) 50%,
+    rgba(142, 138, 240, 0.1) 50%,
     transparent 100%
   );
 }
@@ -221,7 +274,7 @@
   display: none;
 }
 
-/* 3D perspective helpers for flashcards & mission flip */
+/* 3D perspective helpers for flashcards */
 .perspective-1000 {
   perspective: 1000px;
 }
@@ -234,4 +287,3 @@
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
-

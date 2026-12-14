@@ -1882,7 +1882,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     const exportPayload = {
       exportedAt: new Date().toISOString(),
-      app: 'AnimalStudy',
+      app: 'LIT',
       firestore: firestoreDump,
       ...(serverDump ? { server: serverDump } : {}),
     };
@@ -1892,7 +1892,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `animalstudy-data-${getTodayStr()}.json`;
+    a.download = `lit-data-${getTodayStr()}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

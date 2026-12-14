@@ -1,98 +1,122 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { motion } from 'motion/react';
+import { MotionConfig } from 'motion/react';
 import { AppProvider } from './context/AppContext';
 import { AudioProvider } from './context/AudioContext';
+import { FocusTimerProvider } from './context/FocusTimerContext';
 import {
   MotionPreferencesProvider,
   useReducedMotionPref,
 } from './context/MotionPreferencesContext';
-import { MascotProvider } from './context/MascotContext';
 import { RewardProvider } from './context/RewardContext';
-import { EASINGS } from './lib/motion';
-import { ErrorBoundary } from './components/ErrorBoundary';
+import { MascotProvider } from './context/MascotContext';
+import { FEATURE_P2 } from './lib/featureFlags';
 import { Layout } from './components/Layout';
-import { MascotCompanion } from './components/mascot/MascotCompanion';
+import { LandingPage } from './pages/LandingPage';
+import { OnboardingPage } from './pages/OnboardingPage';
 import { DashboardPage } from './pages/DashboardPage';
-import { LobbyPage } from './pages/LobbyPage';
+import { TasksPage } from './pages/TasksPage';
 import { DrivePage } from './pages/DrivePage';
 import { ViewerPage } from './pages/ViewerPage';
+import { LobbyPage } from './pages/LobbyPage';
+import { ArenaPage } from './pages/ArenaPage';
+import { LmsIntegrationPage } from './pages/LmsIntegrationPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { StatsPage } from './pages/StatsPage';
+import { SubscriptionPage } from './pages/SubscriptionPage';
+import { PrivacyPage } from './pages/PrivacyPage';
 import { ShopPage } from './pages/ShopPage';
 import { LeaderboardPage } from './pages/LeaderboardPage';
-import { LmsIntegrationPage } from './pages/LmsIntegrationPage';
-import { ArenaPage } from './pages/ArenaPage';
-import { LandingPage } from './pages/LandingPage';
-import { SettingsPage } from './pages/SettingsPage';
 import { StudyRoomPage } from './pages/StudyRoomPage';
-import { StatsPage } from './pages/StatsPage';
-import { CalendarPage } from './pages/CalendarPage';
-import { PrivacyPage } from './pages/PrivacyPage';
 
-function AnimatedRoutes() {
-  const location = useLocation();
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
+
+function AppShell() {
   const reducedMotion = useReducedMotionPref();
 
   return (
-    <motion.div
-      key={location.pathname}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{
-        duration: reducedMotion ? 0.12 : 0.18,
-        ease: EASINGS.easeOut,
-      }}
-    >
-      <Routes location={location}>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/app" element={<Navigate to="/dashboard" replace />} />
-        <Route path="/dashboard" element={<DashboardPage />} />
-        <Route path="/lobby" element={<LobbyPage />} />
-        <Route path="/drive" element={<DrivePage />} />
-        <Route path="/arena" element={<ArenaPage />} />
-        <Route
-          path="/viewer/:fileId"
-          element={
-            <ErrorBoundary>
-              <ViewerPage />
-            </ErrorBoundary>
-          }
-        />
-        <Route path="/shop" element={<ShopPage />} />
-        <Route path="/rooms" element={<StudyRoomPage />} />
-        <Route path="/stats" element={<StatsPage />} />
-        <Route path="/calendar" element={<CalendarPage />} />
-        <Route path="/leaderboard" element={<LeaderboardPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/integrations/lms" element={<LmsIntegrationPage />} />
-        <Route path="/spectrum" element={<LmsIntegrationPage />} />
-        <Route path="/privasi" element={<PrivacyPage />} />
-        <Route path="/privacy" element={<PrivacyPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </motion.div>
+    <MotionConfig reducedMotion={reducedMotion ? 'always' : 'never'}>
+      <AppProvider>
+        <AudioProvider>
+          <FocusTimerProvider>
+            <RewardProvider>
+              <MascotProvider>
+                <BrowserRouter>
+                  <ScrollToTop />
+                  <Layout>
+                    <Routes>
+                      {/* Public & Onboarding */}
+                      <Route path="/" element={<LandingPage />} />
+                      <Route path="/onboarding" element={<OnboardingPage />} />
+
+                      {/* Core 5 LIT Destinations */}
+                      <Route path="/dashboard" element={<DashboardPage />} />
+                      <Route path="/tugas" element={<TasksPage />} />
+                      <Route path="/drive" element={<DrivePage />} />
+                      <Route path="/viewer/:fileId" element={<ViewerPage />} />
+                      <Route path="/lobby" element={<LobbyPage />} />
+                      <Route path="/arena" element={<ArenaPage />} />
+
+                      {/* Secondary Destinations (Avatar Menu) */}
+                      <Route path="/settings" element={<SettingsPage />} />
+                      <Route path="/integrations/lms" element={<LmsIntegrationPage />} />
+                      <Route path="/spectrum" element={<LmsIntegrationPage />} />
+                      <Route path="/stats" element={<StatsPage />} />
+                      <Route path="/langganan" element={<SubscriptionPage />} />
+                      <Route path="/privasi" element={<PrivacyPage />} />
+                      <Route path="/syarat" element={<PrivacyPage />} />
+
+                      {/* Legacy redirects */}
+                      <Route path="/calendar" element={<Navigate to="/tugas" replace />} />
+                      <Route path="/privacy" element={<Navigate to="/privasi" replace />} />
+
+                      {/* P2 Routes gated behind FEATURE_P2 */}
+                      <Route
+                        path="/shop"
+                        element={FEATURE_P2 ? <ShopPage /> : <Navigate to="/dashboard" replace />}
+                      />
+                      <Route
+                        path="/leaderboard"
+                        element={
+                          FEATURE_P2 ? <LeaderboardPage /> : <Navigate to="/dashboard" replace />
+                        }
+                      />
+                      <Route
+                        path="/rooms"
+                        element={
+                          FEATURE_P2 ? <StudyRoomPage /> : <Navigate to="/dashboard" replace />
+                        }
+                      />
+                      <Route
+                        path="/rooms/:roomId"
+                        element={
+                          FEATURE_P2 ? <StudyRoomPage /> : <Navigate to="/dashboard" replace />
+                        }
+                      />
+
+                      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+                    </Routes>
+                  </Layout>
+                </BrowserRouter>
+              </MascotProvider>
+            </RewardProvider>
+          </FocusTimerProvider>
+        </AudioProvider>
+      </AppProvider>
+    </MotionConfig>
   );
 }
 
 export default function App() {
   return (
-    <ErrorBoundary>
-      <MotionPreferencesProvider>
-        <AppProvider>
-          <AudioProvider>
-            <BrowserRouter>
-              <MascotProvider>
-                <RewardProvider>
-                  <Layout>
-                    <AnimatedRoutes />
-                  </Layout>
-                  {/* Mounted outside <Routes> / <AnimatePresence> so Frogy stays alive across pages */}
-                  <MascotCompanion />
-                </RewardProvider>
-              </MascotProvider>
-            </BrowserRouter>
-          </AudioProvider>
-        </AppProvider>
-      </MotionPreferencesProvider>
-    </ErrorBoundary>
+    <MotionPreferencesProvider>
+      <AppShell />
+    </MotionPreferencesProvider>
   );
 }

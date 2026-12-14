@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Sparkles,
@@ -11,22 +12,31 @@ import {
   Copy,
   Check,
   BookText,
+  Lock,
+  BookmarkCheck,
 } from 'lucide-react';
-import { FrogyMascot } from './FrogyMascot';
 import { MarkdownViewer } from './MarkdownViewer';
-import { FrogyMood } from '../types';
+import { LitMascot } from './mascot/LitMascot';
+import { useLitWorkspace } from '../hooks/useLitWorkspace';
+import { getAskMascotLabel, getMascotDisplayName } from '../lib/mascotCopy';
+import {
+  consumeAiFastQuota,
+  getAiQuotaState,
+  getCachedSummary,
+  saveCachedSummary,
+} from '../lib/litStore';
 import { apiRequest } from '../lib/api';
 import { useApp } from '../context/AppContext';
-import { APP_COPY } from '../lib/i18n';
 import { readEncryptedStorage, writeEncryptedStorage } from '../lib/clientCrypto';
 
-type FrogyModelId = 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
+type LitAiMode = 'fast' | 'smart';
+type BackendModelId = 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
 
 interface ChatMessage {
   id: string;
   role: 'user' | 'model';
   text: string;
-  modelUsed?: FrogyModelId;
+  cached?: boolean;
   createdAt: number;
 }
 
@@ -54,18 +64,23 @@ interface ViewerMascotBuddyProps {
   onPendingPromptConsumed?: () => void;
 }
 
-function renderFormattedText(text: string, isUser = false): React.ReactNode {
-  if (isUser) {
-    return (
-      <div className="space-y-1.5 leading-relaxed">
-        {text.split('\n').map((line, i) =>
-          line.trim() ? <p key={i}>{line}</p> : <div key={i} className="h-1" />
-        )}
-      </div>
-    );
-  }
-  return <MarkdownViewer content={text} compact />;
-}
+const QUICK_PROMPTS = [
+  {
+    id: 'summary',
+    label: 'Ringkas materi',
+    prompt: 'Ringkas materi ini menjadi poin-poin penting yang mudah dipelajari dalam Bahasa Indonesia.',
+  },
+  {
+    id: 'concepts',
+    label: 'Konsep kunci',
+    prompt: 'Jelaskan 5 konsep atau istilah paling penting dari materi ini secara singkat dan jelas.',
+  },
+  {
+    id: 'questions',
+    label: 'Contoh soal',
+    prompt: 'Buatkan 3 contoh soal latihan singkat beserta kunci jawaban dan pembahasannya dari materi ini.',
+  },
+];
 
 export function ViewerMascotBuddy({
   fileId,
@@ -77,9 +92,6 @@ export function ViewerMascotBuddy({
   isCompleted,
   userName,
   streakCount,
-  equippedHat,
-  equippedGlasses,
-  equippedMascot,
   activityHint,
   open,
   onOpenChange,
@@ -87,17 +99,18 @@ export function ViewerMascotBuddy({
   pendingPrompt = null,
   onPendingPromptConsumed,
 }: ViewerMascotBuddyProps) {
-  const { language, user, firebaseUser } = useApp();
-  const copy = APP_COPY[language].frogy;
-  const activeUid = firebaseUser?.uid || user?.id || 'default';
+  const { user, firebaseUser } = useApp();
+  const { prefs } = useLitWorkspace();
+  const activeUid = firebaseUser?.uid || user?.id || 'guest';
+
+  const mascotName = getMascotDisplayName(prefs.mascotKind, prefs.mascotNickname);
+  const askLabel = getAskMascotLabel(prefs.mascotKind, prefs.mascotNickname);
 
   const [internalOpen, setInternalOpen] = useState(false);
   const chatOpen = open !== undefined ? open : internalOpen;
   const setChatOpen = useCallback(
     (next: boolean) => {
-      if (open === undefined) {
-        setInternalOpen(next);
-      }
+      if (open === undefined) setInternalOpen(next);
       onOpenChange?.(next);
     },
     [open, onOpenChange]
@@ -105,8 +118,9 @@ export function ViewerMascotBuddy({
 
   const [wideMode, setWideMode] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  const [selectedModel, setSelectedModel] = useState<FrogyModelId>('gemini-4-hydrogen');
+  const [aiMode, setAiMode] = useState<LitAiMode>('fast');
+  const [quota, setQuota] = useState(() => getAiQuotaState(activeUid));
+  const [cachedSummary, setCachedSummaryState] = useState(() => getCachedSummary(activeUid, fileId));
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [historyHydrated, setHistoryHydrated] = useState(false);
   const [inputText, setInputText] = useState('');
@@ -116,17 +130,20 @@ export function ViewerMascotBuddy({
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
+  useEffect(() => {
+    setQuota(getAiQuotaState(activeUid));
+    setCachedSummaryState(getCachedSummary(activeUid, fileId));
+  }, [activeUid, fileId]);
+
   const buildWelcomeMessage = useCallback((): ChatMessage => {
-    const greetingName = userName?.trim() ? `, ${userName.trim().split(' ')[0]}` : '';
+    const firstName = userName?.trim() ? `, ${userName.trim().split(' ')[0]}` : '';
     return {
       id: `welcome-${fileId}`,
       role: 'model',
-      text: isCompleted
-        ? copy.welcomeCompleted(greetingName, fileTitle)
-        : copy.welcomeActive(greetingName, fileTitle, fileType),
+      text: `Halo${firstName}! Aku ${mascotName}. Tanya apa saja tentang **${fileTitle}** atau klik **Ringkas materi** di bawah.`,
       createdAt: Date.now(),
     };
-  }, [fileId, fileTitle, fileType, isCompleted, userName, copy]);
+  }, [fileId, fileTitle, mascotName, userName]);
 
   useEffect(() => {
     let cancelled = false;
@@ -137,8 +154,8 @@ export function ViewerMascotBuddy({
         if (typeof window !== 'undefined' && window.sessionStorage) {
           const parsed = await readEncryptedStorage<ChatMessage[]>(
             window.sessionStorage,
-            `frogy_chat_${fileId}`,
-            'frogy_chat',
+            `lit_chat_${fileId}`,
+            'lit_chat',
             activeUid
           );
           if (!cancelled && Array.isArray(parsed) && parsed.length > 0) {
@@ -161,22 +178,13 @@ export function ViewerMascotBuddy({
   }, [fileId, activeUid, buildWelcomeMessage]);
 
   useEffect(() => {
-    setMessages((prev) => {
-      if (prev.length === 1 && prev[0].id.startsWith('welcome-')) {
-        return [buildWelcomeMessage()];
-      }
-      return prev;
-    });
-  }, [language, buildWelcomeMessage]);
-
-  useEffect(() => {
     if (!historyHydrated || messages.length === 0) return;
     if (typeof window !== 'undefined' && window.sessionStorage) {
       void writeEncryptedStorage(
         window.sessionStorage,
-        `frogy_chat_${fileId}`,
-        messages.slice(-30),
-        'frogy_chat',
+        `lit_chat_${fileId}`,
+        messages.slice(-24),
+        'lit_chat',
         activeUid
       );
     }
@@ -185,25 +193,126 @@ export function ViewerMascotBuddy({
   useEffect(() => {
     if (chatOpen) {
       threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-      const timer = window.setTimeout(() => inputRef.current?.focus(), 160);
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 140);
       return () => window.clearTimeout(timer);
     }
   }, [chatOpen, messages, sending]);
 
-  const buildRequestContext = useCallback(
-    () => ({
-      userName,
-      streakCount,
-      fileTitle,
-      fileType,
-      materialExcerpt: materialExcerpt.slice(0, 24000),
-      notesExcerpt: notesExcerpt.slice(0, 4000),
-      materialImage: materialImage || undefined,
-      isCompleted,
-      activityHint,
-      preferredLanguage: language,
-    }),
+  const handleSendMessage = useCallback(
+    async (overrideText?: string, isSummaryRequest = false) => {
+      const trimmed = (overrideText ?? inputText).trim();
+      if (!trimmed || sending) return;
+
+      // Smart mode requires Pro plan (inform nicely without blocking)
+      if (aiMode === 'smart') {
+        setChatError('Mode Smart (analisis mendalam) tersedia di LIT Pro. Kamu tetap bisa pakai mode Fast (Gratis).');
+        return;
+      }
+
+      // If user asks for summary and we already have a cached summary, serve instantly without consuming quota!
+      const wantsSummary =
+        isSummaryRequest || /ringkas|rangkum|summary/i.test(trimmed);
+      if (wantsSummary && cachedSummary) {
+        if (!overrideText) setInputText('');
+        setMessages((prev) => [
+          ...prev,
+          { id: `u-${Date.now()}`, role: 'user', text: trimmed, createdAt: Date.now() },
+          {
+            id: `c-${Date.now()}`,
+            role: 'model',
+            text: cachedSummary.text,
+            cached: true,
+            createdAt: Date.now(),
+          },
+        ]);
+        return;
+      }
+
+      // Check daily quota before calling API
+      const currentQuota = getAiQuotaState(activeUid);
+      if (currentQuota.fastRemaining <= 0) {
+        setQuota(currentQuota);
+        return;
+      }
+
+      setChatError(null);
+      if (!overrideText) setInputText('');
+
+      const userMsg: ChatMessage = {
+        id: `user-${Date.now()}`,
+        role: 'user',
+        text: trimmed,
+        createdAt: Date.now(),
+      };
+      const historyForApi = messages
+        .filter((m) => !m.id.startsWith('welcome-'))
+        .slice(-14)
+        .map((m) => ({ role: m.role, text: m.text }));
+
+      setMessages((prev) => [...prev, userMsg]);
+      setSending(true);
+
+      try {
+        const backendModel: BackendModelId = 'gemini-3.1-flash-lite';
+        const data = await apiRequest<{ reply: string }>('/api/frogy/chat', {
+          method: 'POST',
+          body: JSON.stringify({
+            message: trimmed,
+            history: historyForApi,
+            model: backendModel,
+            context: {
+              userName,
+              streakCount,
+              fileTitle,
+              fileType,
+              materialExcerpt: materialExcerpt.slice(0, 24000),
+              notesExcerpt: notesExcerpt.slice(0, 4000),
+              materialImage: materialImage || undefined,
+              isCompleted,
+              activityHint,
+              preferredLanguage: 'id',
+            },
+          }),
+        });
+
+        consumeAiFastQuota(activeUid);
+        setQuota(getAiQuotaState(activeUid));
+
+        if (wantsSummary && data.reply) {
+          const toCache = {
+            fileId,
+            text: data.reply,
+            mode: aiMode,
+            cachedAt: new Date().toISOString(),
+          };
+          saveCachedSummary(activeUid, toCache);
+          setCachedSummaryState(toCache);
+        }
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `model-${Date.now()}`,
+            role: 'model',
+            text: data.reply,
+            createdAt: Date.now(),
+          },
+        ]);
+      } catch (err: any) {
+        setChatError(
+          err?.message || `Gagal menghubungi ${mascotName} saat ini. Coba beberapa saat lagi.`
+        );
+      } finally {
+        setSending(false);
+      }
+    },
     [
+      inputText,
+      sending,
+      aiMode,
+      cachedSummary,
+      activeUid,
+      messages,
       userName,
       streakCount,
       fileTitle,
@@ -213,83 +322,23 @@ export function ViewerMascotBuddy({
       materialImage,
       isCompleted,
       activityHint,
-      language,
+      fileId,
+      mascotName,
     ]
-  );
-
-  const openFrogyPanel = () => {
-    setChatOpen(true);
-    window.setTimeout(() => inputRef.current?.focus(), 160);
-  };
-
-  const handleSendMessage = useCallback(
-    async (overrideText?: string) => {
-      const trimmed = (overrideText ?? inputText).trim();
-      if (!trimmed || sending) return;
-
-      setChatError(null);
-      if (!overrideText) setInputText('');
-
-      const userMsg: ChatMessage = {
-        id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        role: 'user',
-        text: trimmed,
-        createdAt: Date.now(),
-      };
-
-      const historyForApi = messages
-        .filter((m) => !m.id.startsWith('welcome-'))
-        .slice(-18)
-        .map((m) => ({ role: m.role, text: m.text }));
-
-      setMessages((prev) => [...prev, userMsg]);
-      setSending(true);
-
-      try {
-        const data = await apiRequest<{ reply: string; model?: FrogyModelId }>('/api/frogy/chat', {
-          method: 'POST',
-          body: JSON.stringify({
-            message: trimmed,
-            history: historyForApi,
-            model: selectedModel,
-            context: buildRequestContext(),
-          }),
-        });
-
-        const modelMsg: ChatMessage = {
-          id: `model-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          role: 'model',
-          text: data.reply,
-          modelUsed: data.model || selectedModel,
-          createdAt: Date.now(),
-        };
-        setMessages((prev) => [...prev, modelMsg]);
-      } catch (err: any) {
-        setChatError(
-          err?.message ||
-            (language === 'en'
-              ? 'Could not reach Frogy right now. Please try again.'
-              : 'Gagal menghubungi Frogy saat ini. Silakan coba lagi.')
-        );
-      } finally {
-        setSending(false);
-      }
-    },
-    [inputText, sending, messages, selectedModel, buildRequestContext, language]
   );
 
   useEffect(() => {
     if (!chatOpen || !pendingPrompt || sending || !historyHydrated) return;
     const promptToRun = pendingPrompt;
     onPendingPromptConsumed?.();
-    void handleSendMessage(promptToRun);
+    void handleSendMessage(promptToRun, true);
   }, [chatOpen, pendingPrompt, sending, historyHydrated, onPendingPromptConsumed, handleSendMessage]);
 
   const handleResetChat = () => {
     setChatError(null);
     setMessages([buildWelcomeMessage()]);
     try {
-      sessionStorage.removeItem(`frogy_chat_${fileId}`);
+      sessionStorage.removeItem(`lit_chat_${fileId}`);
     } catch {
       // ignore
     }
@@ -299,16 +348,13 @@ export function ViewerMascotBuddy({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(msgId);
-      window.setTimeout(() => {
-        setCopiedId((curr) => (curr === msgId ? null : curr));
-      }, 1800);
+      window.setTimeout(() => setCopiedId((curr) => (curr === msgId ? null : curr)), 1600);
     } catch {
       // ignore
     }
   };
 
-  const mascotMood: FrogyMood = isCompleted ? 'celebrating' : sending ? 'happy' : 'studying';
-  const fabLabel = language === 'en' ? 'Ask Frogy / Summary' : 'Tanya Frogy / Rangkum';
+  const quotaExhausted = quota.fastRemaining <= 0;
 
   return (
     <>
@@ -320,7 +366,7 @@ export function ViewerMascotBuddy({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setChatOpen(false)}
-              className="fixed inset-0 bg-black/35 z-40 sm:hidden"
+              className="fixed inset-0 bg-[#1B1A3A]/35 z-40 sm:hidden"
             />
 
             <motion.aside
@@ -328,128 +374,155 @@ export function ViewerMascotBuddy({
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              aria-label={copy.title}
+              aria-label={askLabel}
               className={`fixed inset-y-0 right-0 z-50 h-[100dvh] flex flex-col border-l border-[var(--line)] bg-[var(--bg)] shadow-2xl transition-[width] duration-200 ${
                 wideMode
-                  ? 'w-full sm:w-[540px] lg:w-[600px]'
-                  : 'w-full sm:w-[430px] lg:w-[460px]'
+                  ? 'w-full sm:w-[540px] lg:w-[580px]'
+                  : 'w-full sm:w-[420px] lg:w-[440px]'
               }`}
             >
-              {/* Panel Header */}
-              <div className="px-4 py-3.5 border-b border-[var(--line)] bg-[var(--surface)] flex items-center justify-between gap-2 shrink-0">
-                <div className="flex items-center gap-3 min-w-0">
-                  <FrogyMascot
-                    mood={mascotMood}
-                    equippedMascot={equippedMascot}
-                    equippedHat={equippedHat}
-                    equippedGlasses={equippedGlasses}
-                    size="xs"
-                  />
+              {/* Header */}
+              <div className="px-4 py-3 border-b border-[var(--line)] bg-[var(--surface)] flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                      prefs.mascotKind === 'sala' ? 'bg-[var(--action-50)]' : 'bg-[var(--brand-50)]'
+                    }`}
+                  >
+                    <LitMascot
+                      kind={prefs.mascotKind}
+                      mood={quotaExhausted ? 'remind' : sending ? 'focus' : 'happy'}
+                      size={32}
+                      animate={false}
+                    />
+                  </span>
                   <div className="min-w-0">
-                    <h2 className="font-display text-[16px] font-semibold text-[var(--ink)] truncate">
-                      {copy.title}
+                    <h2 className="font-display text-[15.5px] font-bold text-[var(--ink)] truncate">
+                      {askLabel}
                     </h2>
-                    <p className="text-[13px] text-[var(--muted)] truncate">
-                      {fileTitle}
-                      {materialExcerpt.trim().length > 0
-                        ? ` · ${copy.fileRead}`
-                        : materialImage?.base64
-                          ? ` · ${copy.imageRead}`
-                          : ''}
-                    </p>
+                    <p className="text-[12px] text-[var(--muted)] truncate">{fileTitle}</p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
-                  <div className="inline-flex items-center p-0.5 rounded-[10px] bg-[var(--soft)] border border-[var(--line)]">
+                  {/* Fast (Gratis) / Smart (Pro) switcher */}
+                  <div className="inline-flex items-center p-0.5 rounded-full bg-[var(--soft)] border border-[var(--line)]">
                     <button
                       type="button"
-                      onClick={() => setSelectedModel('gemini-4-hydrogen')}
-                      className={`px-2.5 py-1 rounded-[8px] text-[12px] font-semibold cursor-pointer transition-colors ${
-                        selectedModel === 'gemini-4-hydrogen'
-                          ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                      onClick={() => {
+                        setAiMode('fast');
+                        setChatError(null);
+                      }}
+                      className={`px-2.5 py-1 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                        aiMode === 'fast'
+                          ? 'bg-[var(--surface)] text-[var(--brand)] shadow-xs'
                           : 'text-[var(--muted)]'
                       }`}
                     >
-                      {copy.modeSmart}
+                      Fast
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSelectedModel('gemini-3.1-flash-lite')}
-                      className={`px-2.5 py-1 rounded-[8px] text-[12px] font-semibold cursor-pointer transition-colors ${
-                        selectedModel === 'gemini-3.1-flash-lite'
-                          ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                      onClick={() => setAiMode('smart')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                        aiMode === 'smart'
+                          ? 'bg-[var(--surface)] text-[var(--brand)] shadow-xs'
                           : 'text-[var(--muted)]'
                       }`}
                     >
-                      {copy.modeFast}
+                      <Lock className="w-3 h-3" />
+                      <span>Smart</span>
                     </button>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => setWideMode((w) => !w)}
-                    className="hidden sm:inline-flex p-2 rounded-lg text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
-                    title={wideMode ? copy.normalLabel : copy.wideLabel}
-                    aria-label={wideMode ? copy.normalLabel : copy.wideLabel}
+                    className="hidden sm:inline-flex p-2 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
+                    aria-label={wideMode ? 'Ukuran normal' : 'Perlebar panel'}
                   >
                     {wideMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                   </button>
-
                   <button
                     type="button"
                     onClick={handleResetChat}
-                    className="p-2 rounded-lg text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
-                    title={copy.resetTitle}
-                    aria-label={copy.resetTitle}
+                    className="p-2 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
+                    aria-label="Ulang percakapan"
                   >
                     <RotateCcw className="w-4 h-4" />
                   </button>
-
                   <button
                     type="button"
                     onClick={() => setChatOpen(false)}
-                    className="p-2 rounded-lg text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
-                    title={copy.closeTitle}
-                    aria-label={copy.closeTitle}
+                    className="p-2 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
+                    aria-label="Tutup panel"
                   >
                     <PanelRightClose className="w-4 h-4" />
                   </button>
                 </div>
               </div>
 
-              {/* Conversation Thread */}
+              {/* Daily Quota Bar + Cached Summary indicator */}
+              <div className="px-4 py-2.5 border-b border-[var(--line)] bg-[var(--bg)] flex items-center justify-between gap-2 text-[12px]">
+                <span className="font-mono tabular-nums font-medium text-[var(--muted)]">
+                  Sisa{' '}
+                  <strong className={quotaExhausted ? 'text-[var(--urgent)]' : 'text-[var(--ink)]'}>
+                    {quota.fastRemaining} dari {quota.fastLimit}
+                  </strong>{' '}
+                  ringkasan hari ini
+                </span>
+
+                {cachedSummary && (
+                  <span className="inline-flex items-center gap-1 font-semibold text-[var(--success)] shrink-0">
+                    <BookmarkCheck className="w-3.5 h-3.5" />
+                    <span>Ringkasan tersimpan</span>
+                  </span>
+                )}
+              </div>
+
+              {/* Messages Thread */}
               <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3.5">
                 {messages.map((msg) => {
                   const isUser = msg.role === 'user';
-                  const isLongModelReply = !isUser && msg.text.length > 160;
                   return (
-                    <div key={msg.id} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
+                    <div
+                      key={msg.id}
+                      className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
+                    >
                       <div
-                        className={`rounded-[18px] px-4 py-3 text-[14px] ${
+                        className={`max-w-[88%] rounded-[14px] px-3.5 py-2.5 text-[13.5px] leading-relaxed ${
                           isUser
-                            ? 'max-w-[85%] bg-[var(--green)] text-white rounded-br-sm'
-                            : 'w-full max-w-[96%] bg-[var(--surface)] border border-[var(--line)] text-[var(--ink)] rounded-bl-sm'
+                            ? 'bg-[var(--brand)] text-white dark:text-[#13122B]'
+                            : 'bg-[var(--surface)] border border-[var(--line)] text-[var(--ink)]'
                         }`}
                       >
-                        {renderFormattedText(msg.text, isUser)}
-
-                        {isLongModelReply && (
-                          <div className="mt-2.5 pt-2 border-t border-[var(--line)] flex justify-end">
+                        {msg.cached && (
+                          <p className="text-[11px] font-semibold text-[var(--success)] mb-1 flex items-center gap-1">
+                            <BookmarkCheck className="w-3 h-3" />
+                            <span>Dari ringkasan tersimpan (tidak kurangi kuota)</span>
+                          </p>
+                        )}
+                        {isUser ? (
+                          <p className="whitespace-pre-wrap">{msg.text}</p>
+                        ) : (
+                          <MarkdownViewer content={msg.text} compact />
+                        )}
+                        {!isUser && !msg.id.startsWith('welcome-') && (
+                          <div className="mt-2 pt-1.5 border-t border-[var(--line)]/60 flex justify-end">
                             <button
                               type="button"
-                              onClick={() => handleCopyMessage(msg.id, msg.text)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[13px] font-semibold text-[var(--muted)] hover:text-[var(--green-dark)] hover:bg-[var(--soft)] transition-colors cursor-pointer"
+                              onClick={() => void handleCopyMessage(msg.id, msg.text)}
+                              className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--muted)] hover:text-[var(--brand)] cursor-pointer"
                             >
                               {copiedId === msg.id ? (
                                 <>
-                                  <Check className="w-3.5 h-3.5 text-[var(--green)]" />
-                                  <span>{copy.copiedBtn}</span>
+                                  <Check className="w-3 h-3 text-[var(--success)]" />
+                                  <span>Tersalin</span>
                                 </>
                               ) : (
                                 <>
-                                  <Copy className="w-3.5 h-3.5" />
-                                  <span>{copy.copyBtn}</span>
+                                  <Copy className="w-3 h-3" />
+                                  <span>Salin</span>
                                 </>
                               )}
                             </button>
@@ -461,22 +534,38 @@ export function ViewerMascotBuddy({
                 })}
 
                 {sending && (
-                  <div className="flex justify-start">
-                    <div className="rounded-[18px] rounded-bl-sm bg-[var(--surface)] border border-[var(--line)] px-4 py-3 text-[14px] text-[var(--muted)] flex items-center gap-2.5">
-                      <span className="inline-flex gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--green)] animate-bounce [animation-delay:-0.2s]" />
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--green)] animate-bounce [animation-delay:-0.1s]" />
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--green)] animate-bounce" />
-                      </span>
-                      <span>{copy.thinking}</span>
-                    </div>
+                  <div className="flex items-center gap-2 text-[13px] text-[var(--muted)] px-1">
+                    <Sparkles className="w-4 h-4 text-[var(--brand)] animate-pulse" />
+                    <span>{mascotName} sedang membaca materi...</span>
                   </div>
                 )}
 
                 {chatError && (
-                  <div className="rounded-[14px] border border-[#ef4444]/40 bg-[#fee2e2] px-3.5 py-2.5 text-[13px] text-[#991b1b] flex items-start gap-2">
+                  <div className="rounded-[12px] border border-[var(--urgent)]/25 bg-[var(--urgent-50)] p-3 flex items-start gap-2 text-[13px] text-[var(--urgent)]">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{chatError}</span>
+                  </div>
+                )}
+
+                {/* Friendly Quota Exhausted Card (never blocks reading/notes) */}
+                {quotaExhausted && (
+                  <div className="rounded-[12px] border border-[var(--action)]/30 bg-[var(--action-50)] p-4 flex items-start gap-3">
+                    <LitMascot kind={prefs.mascotKind} mood="remind" size={44} animate={false} />
+                    <div className="space-y-1.5">
+                      <p className="text-[13.5px] font-bold text-[var(--ink)]">
+                        Kuota harian habis, reset besok
+                      </p>
+                      <p className="text-[12.5px] text-[var(--muted)] leading-relaxed">
+                        Kamu tetap bisa membaca dokumen, mencatat, dan membuka ringkasan yang sudah tersimpan. Butuh kuota lebih besar untuk persiapan ujian?
+                      </p>
+                      <Link
+                        to="/langganan"
+                        onClick={() => setChatOpen(false)}
+                        className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-full bg-[var(--brand)] text-white dark:text-[#13122B] text-[12.5px] font-semibold mt-1"
+                      >
+                        Lihat LIT Pro
+                      </Link>
+                    </div>
                   </div>
                 )}
 
@@ -484,56 +573,53 @@ export function ViewerMascotBuddy({
               </div>
 
               {/* Quick Prompts */}
-              <div className="px-3.5 py-2.5 border-t border-[var(--line)] bg-[var(--soft)] flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
-                {copy.quickPrompts.map((qp, idx) => (
+              <div className="px-4 py-2 border-t border-[var(--line)] bg-[var(--surface)] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+                {QUICK_PROMPTS.map((qp) => (
                   <button
-                    key={qp.label}
+                    key={qp.id}
                     type="button"
-                    disabled={sending}
-                    onClick={() => handleSendMessage(qp.prompt)}
-                    className={`shrink-0 inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-[12px] text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
-                      idx === 0
-                        ? 'bg-[var(--green)] hover:bg-[var(--green-dark)] text-white'
-                        : 'bg-[var(--surface)] border border-[var(--line)] hover:border-[var(--green)] text-[var(--ink)]'
-                    }`}
+                    disabled={sending || (quotaExhausted && !(qp.id === 'summary' && cachedSummary))}
+                    onClick={() => void handleSendMessage(qp.prompt, qp.id === 'summary')}
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full bg-[var(--brand-50)] hover:bg-[var(--brand-100)] text-[var(--brand)] text-[12px] font-semibold whitespace-nowrap transition-colors disabled:opacity-50 cursor-pointer"
                   >
-                    {idx === 0 ? (
-                      <BookText className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <Sparkles className="w-3.5 h-3.5 text-[var(--green)] shrink-0" />
-                    )}
+                    <BookText className="w-3.5 h-3.5" />
                     <span>{qp.label}</span>
                   </button>
                 ))}
               </div>
 
-              {/* Input Bar */}
+              {/* Composer */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  handleSendMessage();
+                  void handleSendMessage();
                 }}
                 className="p-3 border-t border-[var(--line)] bg-[var(--surface)] flex items-end gap-2 shrink-0"
               >
                 <textarea
                   ref={inputRef}
-                  rows={2}
+                  rows={1}
+                  disabled={quotaExhausted || sending}
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
-                      handleSendMessage();
+                      void handleSendMessage();
                     }
                   }}
-                  placeholder={copy.placeholder}
-                  className="flex-1 min-h-[44px] max-h-32 px-3.5 py-2.5 rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/60 text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--green)] resize-none"
+                  placeholder={
+                    quotaExhausted
+                      ? 'Kuota habis untuk hari ini — reset besok.'
+                      : `Tanya ${mascotName} tentang materi ini...`
+                  }
+                  className="flex-1 min-h-[44px] max-h-[110px] px-3.5 py-2.5 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] text-[14px] text-[var(--ink)] resize-none disabled:opacity-60"
                 />
                 <button
                   type="submit"
-                  disabled={sending || !inputText.trim()}
-                  className="min-w-[44px] min-h-[44px] px-3.5 rounded-[14px] bg-[var(--green)] hover:bg-[var(--green-dark)] disabled:opacity-45 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                  aria-label={copy.sendLabel}
+                  disabled={!inputText.trim() || sending || quotaExhausted}
+                  aria-label="Kirim pertanyaan"
+                  className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-[var(--action)] hover:bg-[var(--action-hover)] text-[var(--ink-on-action)] disabled:opacity-40 transition-colors cursor-pointer shrink-0"
                 >
                   <Send className="w-4 h-4" />
                 </button>
@@ -543,23 +629,16 @@ export function ViewerMascotBuddy({
         )}
       </AnimatePresence>
 
-      {/* Floating Mascot Button (only shown when caller does not embed trigger in top bar) */}
+      {/* 32px corner mascot trigger (only when hideFloatingButton is false & panel closed) */}
       {!hideFloatingButton && !chatOpen && (
         <button
           type="button"
-          onClick={openFrogyPanel}
-          aria-label={fabLabel}
-          className="fixed bottom-24 lg:bottom-6 right-5 z-30 inline-flex items-center gap-2.5 min-h-[48px] pl-2.5 pr-4 py-1.5 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)] shadow-[var(--shadow-soft)] text-[14px] font-semibold text-[var(--ink)] transition-all duration-150 cursor-pointer"
+          onClick={() => setChatOpen(true)}
+          aria-label={askLabel}
+          className="fixed bottom-[82px] lg:bottom-6 right-5 z-30 inline-flex items-center gap-2 min-h-[44px] pl-2 pr-3.5 rounded-full border border-[var(--brand)]/25 bg-[var(--surface)] shadow-[var(--shadow-soft)] hover:border-[var(--brand)] transition-colors cursor-pointer"
         >
-          <FrogyMascot
-            size="xs"
-            mood={mascotMood}
-            equippedMascot={equippedMascot}
-            equippedHat={equippedHat}
-            equippedGlasses={equippedGlasses}
-            className="!w-8 !h-8"
-          />
-          <span>{fabLabel}</span>
+          <LitMascot kind={prefs.mascotKind} mood="happy" size={32} animate={false} />
+          <span className="text-[13px] font-semibold text-[var(--brand)]">{askLabel}</span>
         </button>
       )}
     </>

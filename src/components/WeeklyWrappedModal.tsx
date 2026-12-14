@@ -249,9 +249,9 @@ function renderWrappedPngDataUrl(opts: {
   ctx.font = '600 32px Inter, sans-serif';
   ctx.fillText(opts.tagline, W / 2, 1665);
 
-  ctx.fillStyle = isDark ? '#3FB982' : '#2F9E6B';
-  ctx.font = '700 38px Poppins, sans-serif';
-  ctx.fillText('animalstudy.app', W / 2, 1745);
+  ctx.fillStyle = isDark ? '#8E8AF0' : '#2E2A88';
+  ctx.font = '700 38px "Bricolage Grotesque", sans-serif';
+  ctx.fillText('LIT · learn it', W / 2, 1745);
 
   return canvas.toDataURL('image/png');
 }
@@ -294,7 +294,7 @@ export function WeeklyWrappedModal({
     if (!dataUrl) return;
     const a = document.createElement('a');
     a.href = dataUrl;
-    a.download = `animalstudy-weekly-wrapped-${new Date().toISOString().slice(0, 10)}.png`;
+    a.download = `lit-weekly-wrapped-${new Date().toISOString().slice(0, 10)}.png`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -304,8 +304,8 @@ export function WeeklyWrappedModal({
   const handleCopyCaption = async () => {
     const caption =
       language === 'en'
-        ? `My AnimalStudy Weekly Wrapped: ${hoursLabel} focused, ${bestStreak}-day streak, Lv.${user?.level ?? 1} on ${topSubject}! #AnimalStudy #StudyWithMe`
-        : `Weekly Wrapped AnimalStudy minggu ini: ${hoursLabel} fokus, streak ${bestStreak} hari, Lv.${user?.level ?? 1} di ${topSubject}! #AnimalStudy #BelajarBareng`;
+        ? `My LIT Weekly Wrapped: ${hoursLabel} focused, ${bestStreak}-day streak on ${topSubject}! #LITLearnIt #StudyWithMe`
+        : `Ringkasan mingguan LIT: ${hoursLabel} fokus, streak ${bestStreak} hari di ${topSubject}! #LITLearnIt #BelajarBareng`;
     try {
       await navigator.clipboard.writeText(caption);
       showToast(t.captionCopiedToast, undefined, 'sage');
@@ -336,10 +336,10 @@ export function WeeklyWrappedModal({
       try {
         const res = await fetch(dataUrl);
         const blob = await res.blob();
-        const file = new File([blob], 'animalstudy-weekly-wrapped.png', { type: 'image/png' });
+        const file = new File([blob], 'lit-weekly-wrapped.png', { type: 'image/png' });
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
           await navigator.share({
-            title: 'AnimalStudy Weekly Wrapped',
+            title: 'LIT Weekly Wrapped',
             text: `${hoursLabel} · Streak ${bestStreak}d`,
             files: [file],
           });

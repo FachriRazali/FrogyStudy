@@ -71,6 +71,7 @@ import {
   normalizeOccToken,
 } from '../lib/attendanceSchedule';
 import { APP_COPY } from '../lib/i18n';
+import { FEATURE_P2 } from '../lib/featureFlags';
 import { clearLmsCalendarSnapshot, saveLmsCalendarSnapshot } from '../lib/lmsSyncHelper';
 import { readEncryptedStorage, writeEncryptedStorage } from '../lib/clientCrypto';
 import {
@@ -4111,7 +4112,7 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
     const icsBody = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
-      'PRODID:-//Animal Study//LMS Schedule//EN',
+      'PRODID:-//LIT//LMS Schedule//EN',
       ...events,
       'END:VCALENDAR',
     ].join('\r\n');
@@ -5326,34 +5327,36 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
       {/* STATE 1: ONBOARDING / RECONNECT WIZARD (OR STANDALONE MANUAL ATTENDANCE) */}
       {showOnboardingWizard ? (
         <div className="space-y-5">
-          <div className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 text-[13px] text-[var(--muted)]">
-              <UserCheck className="w-4 h-4 text-[var(--green)] shrink-0" />
-              <span>
-                {language === 'en'
-                  ? 'Need to log attendance right now without SPeCTRUM? Use Manual Attendance Tracker anytime.'
-                  : 'Butuh mencatat kehadiran sekarang tanpa menghubungkan SPeCTRUM? Buka Mode Manual kapan saja.'}
-              </span>
+          {FEATURE_P2 && (
+            <div className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-[13px] text-[var(--muted)]">
+                <UserCheck className="w-4 h-4 text-[var(--brand)] shrink-0" />
+                <span>
+                  {language === 'en'
+                    ? 'Need to log attendance right now without SPeCTRUM? Use Manual Attendance Tracker anytime.'
+                    : 'Butuh mencatat kehadiran sekarang tanpa menghubungkan SPeCTRUM? Buka Mode Manual kapan saja.'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStandaloneAttendanceMode((v) => !v)}
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] hover:border-[var(--brand)] text-[13px] font-semibold text-[var(--ink)] transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
+              >
+                <ClipboardCheck className="w-4 h-4 text-[var(--brand)]" />
+                <span>
+                  {standaloneAttendanceMode
+                    ? language === 'en'
+                      ? 'Back to SPeCTRUM Setup'
+                      : 'Kembali ke Setup SPeCTRUM'
+                    : language === 'en'
+                      ? 'Open Attendance Tracker (Manual)'
+                      : 'Buka Pelacak Kehadiran (Manual)'}
+                </span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setStandaloneAttendanceMode((v) => !v)}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--soft)] hover:border-[var(--green)] text-[13px] font-semibold text-[var(--ink)] transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
-            >
-              <ClipboardCheck className="w-4 h-4 text-[var(--green)]" />
-              <span>
-                {standaloneAttendanceMode
-                  ? language === 'en'
-                    ? 'Back to SPeCTRUM Setup'
-                    : 'Kembali ke Setup SPeCTRUM'
-                  : language === 'en'
-                    ? 'Open Attendance Tracker (Manual)'
-                    : 'Buka Pelacak Kehadiran (Manual)'}
-              </span>
-            </button>
-          </div>
+          )}
 
-          {standaloneAttendanceMode ? (
+          {FEATURE_P2 && standaloneAttendanceMode ? (
             <ManualAttendanceTracker
               connectedToSpectrum={Boolean(state?.connected)}
               spectrumExpired={state?.connection?.status === 'expired'}
@@ -6026,26 +6029,28 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 </p>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setActiveTab('attendance')}
-                className="text-left px-3 py-2 hover:bg-[var(--soft)]/60 rounded-[12px] lg:rounded-none transition-colors cursor-pointer"
-              >
-                <p className="text-[13px] font-medium text-[var(--muted)]">
-                  {t.kpiAutoAttend}
-                </p>
-                <p
-                  className={`font-display text-[17px] sm:text-[18px] font-semibold tabular-nums mt-1 truncate ${
-                    autoPrefs.autoEnabled
-                      ? 'text-[var(--green-dark)]'
-                      : 'text-[var(--muted)]'
-                  }`}
+              {FEATURE_P2 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('attendance')}
+                  className="text-left px-3 py-2 hover:bg-[var(--soft)]/60 rounded-[12px] lg:rounded-none transition-colors cursor-pointer"
                 >
-                  {autoPrefs.autoEnabled
-                    ? t.kpiAutoOn(autoAttendGlance.enabledCourseCount)
-                    : t.kpiAutoOff}
-                </p>
-              </button>
+                  <p className="text-[13px] font-medium text-[var(--muted)]">
+                    {t.kpiAutoAttend}
+                  </p>
+                  <p
+                    className={`font-display text-[17px] sm:text-[18px] font-semibold tabular-nums mt-1 truncate ${
+                      autoPrefs.autoEnabled
+                        ? 'text-[var(--brand)]'
+                        : 'text-[var(--muted)]'
+                    }`}
+                  >
+                    {autoPrefs.autoEnabled
+                      ? t.kpiAutoOn(autoAttendGlance.enabledCourseCount)
+                      : t.kpiAutoOff}
+                  </p>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -6108,30 +6113,32 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
                 </button>
               </div>
 
-              <div className="flex items-center justify-between gap-3 min-w-0">
-                <div className="min-w-0">
-                  <p className="text-[13px] font-semibold text-[var(--blue)] flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 shrink-0" />
-                    <span>{t.glanceAutoAttendTitle}</span>
-                  </p>
-                  <p className="text-[13px] font-medium text-[var(--ink)] truncate mt-0.5">
-                    {autoAttendGlance.totalRuleCount === 0 && autoAttendGlance.enabledCourseCount === 0
-                      ? t.glanceNoRules
-                      : autoPrefs.autoEnabled && autoAttendGlance.activeRuleCount > 0
-                        ? `${t.glanceActiveNow} (${autoAttendGlance.activeRuleCount})`
-                        : t.glanceScheduledCount(
-                            autoAttendGlance.totalRuleCount || autoAttendGlance.enabledCourseCount
-                          )}
-                  </p>
+              {FEATURE_P2 && (
+                <div className="flex items-center justify-between gap-3 min-w-0">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-semibold text-[var(--brand)] flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t.glanceAutoAttendTitle}</span>
+                    </p>
+                    <p className="text-[13px] font-medium text-[var(--ink)] truncate mt-0.5">
+                      {autoAttendGlance.totalRuleCount === 0 && autoAttendGlance.enabledCourseCount === 0
+                        ? t.glanceNoRules
+                        : autoPrefs.autoEnabled && autoAttendGlance.activeRuleCount > 0
+                          ? `${t.glanceActiveNow} (${autoAttendGlance.activeRuleCount})`
+                          : t.glanceScheduledCount(
+                              autoAttendGlance.totalRuleCount || autoAttendGlance.enabledCourseCount
+                            )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('attendance')}
+                    className="text-[13px] font-semibold text-[var(--brand)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {t.tabAttendance} →
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('attendance')}
-                  className="text-[13px] font-semibold text-[var(--blue)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {t.tabAttendance} →
-                </button>
-              </div>
+              )}
             </div>
           </section>
 
@@ -6141,7 +6148,9 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
               {(
                 [
                   { key: 'deadlines', label: t.tabDeadlines, icon: CalendarClock, count: pendingAssignmentsCount },
-                  { key: 'attendance', label: t.tabAttendance, icon: ClipboardCheck },
+                  ...(FEATURE_P2
+                    ? [{ key: 'attendance' as ActiveTab, label: t.tabAttendance, icon: ClipboardCheck }]
+                    : []),
                   { key: 'grades', label: t.tabGrades, icon: Award },
                   { key: 'announcements', label: t.tabAnnouncements, icon: Megaphone, count: state.announcements.length },
                   { key: 'courses', label: t.tabCourses, icon: BookOpen, count: state.courses.length },
@@ -6491,8 +6500,8 @@ export function LmsIntegrationPage({ embedded = false }: { embedded?: boolean } 
             </section>
           )}
 
-          {/* TAB 2: ATTENDANCE (SIMPLE 4-MODE WORKSPACE) */}
-          {activeTab === 'attendance' && (
+          {/* TAB 2: ATTENDANCE (GATED P2) */}
+          {FEATURE_P2 && activeTab === 'attendance' && (
             <section className="space-y-4">
               {/* Simple 4-Mode Header Bar */}
               <div className="rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-3.5">

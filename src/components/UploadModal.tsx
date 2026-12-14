@@ -24,6 +24,15 @@ export function UploadModal() {
   }, [uploadModalOpen, folders, folderId]);
 
   const pickFile = (file: File) => {
+    if (file.size > 25 * 1024 * 1024) {
+      setSelectedFile(null);
+      setError(
+        language === 'en'
+          ? 'File exceeds the 25 MB maximum size.'
+          : 'Ukuran file melebihi batas maksimal 25 MB.'
+      );
+      return;
+    }
     setSelectedFile(file);
     setError('');
     if (!title.trim()) {

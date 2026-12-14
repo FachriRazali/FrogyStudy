@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -38,8 +38,11 @@ import { useApp } from '../context/AppContext';
 import { useReward } from '../context/RewardContext';
 import { useReducedMotionPref } from '../context/MotionPreferencesContext';
 import { useMascot } from '../context/MascotContext';
+import { useLitWorkspace } from '../hooks/useLitWorkspace';
+import { getAskMascotLabel } from '../lib/mascotCopy';
+import { saveLastOpenedMaterial } from '../lib/litStore';
 import { APP_COPY } from '../lib/i18n';
-import { FrogyMascot } from '../components/FrogyMascot';
+import { LitMascot } from '../components/mascot/LitMascot';
 import { ViewerMascotBuddy } from '../components/ViewerMascotBuddy';
 import { InkCanvas } from '../components/InkCanvas';
 import { MaterialRenderer, renderMarkdownBlocks } from '../components/MaterialRenderer';
@@ -93,7 +96,7 @@ type PageOrientation = 'portrait' | 'landscape';
 type NoteZoomScale = 'standard' | 'large' | 'xlarge';
 type SplitRatioMode = 'even' | 'notes-wide' | 'notes-full' | 'material-wide';
 type ViewerFocusMode = 'read-only' | 'split' | 'notes-only';
-type MobileTabMode = 'material' | 'notes';
+type MobileTabMode = 'material' | 'notes' | 'summary';
 
 interface NoteLayoutPrefs {
   defaultOrientation: PageOrientation;
@@ -106,7 +109,7 @@ const DEFAULT_NOTE_LAYOUT: NoteLayoutPrefs = {
   defaultOrientation: 'portrait',
   pageOrientations: {},
   noteScale: 'standard',
-  splitRatio: 'even',
+  splitRatio: 'material-wide',
 };
 
 function loadNoteLayoutPrefs(fileId?: string): NoteLayoutPrefs {
@@ -154,6 +157,8 @@ function detectIsIpad(): boolean {
 
 export function ViewerPage() {
   const { fileId } = useParams<{ fileId: string }>();
+  const [searchParams] = useSearchParams();
+  const requestedPage = Number(searchParams.get('page') || 0) || 1;
   const {
     user,
     files,
@@ -166,6 +171,8 @@ export function ViewerPage() {
     toggleFileComplete,
     showToast,
   } = useApp();
+  const { prefs: litPrefs } = useLitWorkspace();
+  const askMascotLabel = getAskMascotLabel(litPrefs.mascotKind, litPrefs.mascotNickname);
 
   const t = APP_COPY[language].viewer;
   const uid = firebaseUser?.uid || null;
@@ -177,6 +184,22 @@ export function ViewerPage() {
     [files, fileId]
   );
   const file = listFile || (directFile && directFile.id === fileId ? directFile : null);
+
+  // Track last opened material for Hari Ini ("Lanjutkan belajar")
+  useEffect(() => {
+    if (!file) return;
+    const estTotal = file.contentText
+      ? Math.max(1, Math.ceil(file.contentText.length / 1800))
+      : 12;
+    saveLastOpenedMaterial(uid || user?.id || 'guest', {
+      fileId: file.id,
+      title: file.title,
+      courseName: file.folderName || 'Materi',
+      currentPage: Math.min(estTotal, Math.max(1, requestedPage)),
+      totalPages: estTotal,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [file, uid, user?.id, requestedPage]);
 
   // Notes & Mode
   const [notes, setNotes] = useState('');
@@ -1106,85 +1129,72 @@ export function ViewerPage() {
 
   const notesSavedLabel =
     saveState === 'saving' || inkSaveState === 'saving' || editSaveState === 'saving'
-      ? language === 'en'
-        ? 'Saving...'
-        : 'Menyimpan...'
-      : language === 'en'
-        ? '✓ Auto-saved'
-        : '✓ Tersimpan otomatis';
+      ? 'Menyimpan...'
+      : 'Tersimpan ✓';
 
   return (
     <div className="space-y-4 min-w-0 pb-16">
-      {/* Clean Top Bar: Back, Title + Subject, [Baca saja | Baca + Catat | Catat saja], Lainnya (⋯), Tandai Selesai */}
+      {/* Clean Top Bar: Back, Title + Subject, Tanya Sala/Lumi, Ringkas, Mode Switcher, Lainnya, Selesai */}
       <header className="flex flex-col gap-3 pb-4 border-b border-[var(--line)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Left: Back + Title & Subject */}
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <Link
               to="/drive"
-              aria-label={t.backToDrive}
-              className="w-11 h-11 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] flex items-center justify-center text-[var(--ink)] shrink-0 transition-colors"
+              aria-label="Kembali ke Materi"
+              className="w-11 h-11 rounded-full border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--soft)] flex items-center justify-center text-[var(--ink)] shrink-0 transition-colors"
             >
               <ArrowLeft className="w-5 h-5" />
             </Link>
 
             <div className="min-w-0">
-              <h1 className="font-display text-[20px] sm:text-[24px] font-semibold text-[var(--ink)] truncate leading-tight">
+              <h1 className="font-display text-[20px] sm:text-[23px] font-bold text-[var(--ink)] truncate leading-tight">
                 {file.title}
               </h1>
-              <p className="text-[13px] text-[var(--muted)] truncate mt-0.5 tabular-nums">
-                {file.folderName || (language === 'en' ? 'General' : 'Umum')} · {file.fileType} ·{' '}
-                {formatFileSize(file.fileSize)}
-                {pdfPageCount > 0 ? ` · ${t.pdfPages(pdfPageCount)}` : ''}
+              <p className="text-[12.5px] text-[var(--muted)] truncate mt-0.5 font-mono tabular-nums">
+                {file.folderName || 'Materi'} · {file.fileType} · {formatFileSize(file.fileSize)}
+                {pdfPageCount > 0 ? ` · ${pdfPageCount} hal.` : ''}
               </p>
             </div>
           </div>
 
-          {/* Right: Ask Frogy + 1-Click Summary + Desktop Mode Switcher + Lainnya (⋯) + Tandai Selesai */}
+          {/* Right: Tanya Sala/Lumi (32px corner icon) + Ringkas + Mode Switcher */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <div className="inline-flex items-stretch gap-1.5">
               <button
                 type="button"
                 onClick={() => setFrogyOpen((v) => !v)}
                 aria-expanded={frogyOpen}
-                aria-label={APP_COPY[language].frogy.askFrogyTopBtn}
-                className={`group inline-flex items-center gap-2 min-h-[44px] px-3 sm:px-3.5 rounded-[14px] border text-[14px] font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
+                aria-label={askMascotLabel}
+                className={`inline-flex items-center gap-2 min-h-[44px] pl-2 pr-3.5 rounded-full border text-[13.5px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   frogyOpen
-                    ? 'bg-[var(--green)] text-white border-[var(--green)] shadow-[0_6px_16px_rgba(47,158,107,0.28)]'
-                    : 'bg-gradient-to-br from-[#E6F7EE] to-[#D4F0E1] dark:from-[#1B3A2C] dark:to-[#162F24] hover:border-[var(--green)] text-[var(--green-dark)] dark:text-[#86E6B8] border-[var(--green)]/40 shadow-[0_3px_10px_rgba(47,158,107,0.14)]'
+                    ? 'bg-[var(--brand)] text-white dark:text-[#13122B] border-[var(--brand)]'
+                    : 'bg-[var(--brand-50)] hover:bg-[var(--brand-100)] text-[var(--brand)] border-[var(--brand)]/25'
                 }`}
               >
-                <span className="transition-transform duration-200 group-hover:rotate-[-6deg] group-hover:scale-110">
-                  <FrogyMascot
-                    size="xs"
-                    mood={isCompleted ? 'celebrating' : frogyOpen ? 'happy' : 'studying'}
-                    equippedMascot={user?.equippedMascot}
-                    equippedHat={user?.equippedHat}
-                    equippedGlasses={user?.equippedGlasses}
-                    className="!w-7 !h-7 shrink-0"
-                  />
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Sparkles className="w-3.5 h-3.5 shrink-0 opacity-85" />
-                  <span>{APP_COPY[language].frogy.askFrogyTopBtn}</span>
-                </span>
+                <LitMascot
+                  kind={litPrefs.mascotKind}
+                  mood={isCompleted ? 'proud' : 'happy'}
+                  size={32}
+                  animate={false}
+                />
+                <span>{askMascotLabel}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => {
-                  const summaryPrompt = APP_COPY[language].frogy.quickPrompts[0]?.prompt;
-                  if (summaryPrompt) {
-                    setFrogyPendingPrompt(summaryPrompt);
-                  }
+                  setFrogyPendingPrompt(
+                    'Ringkas materi ini menjadi poin-poin penting yang mudah dipelajari dalam Bahasa Indonesia.'
+                  );
                   setFrogyOpen(true);
                 }}
-                title={language === 'en' ? '1-click AI summary of this material' : 'Rangkum materi ini 1 klik'}
-                aria-label={language === 'en' ? 'Quick Summary' : 'Ringkas'}
-                className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--green)] hover:bg-[var(--green-light)]/50 text-[var(--ink)] hover:text-[var(--green-dark)] dark:hover:text-[#86E6B8] text-[13px] font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 shadow-[0_2px_6px_rgba(0,0,0,0.04)]"
+                title="Ringkas materi ini 1 klik"
+                aria-label="Ringkas"
+                className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-full border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--brand)] text-[var(--ink)] text-[13px] font-semibold whitespace-nowrap transition-colors cursor-pointer"
               >
-                <BookText className="w-4 h-4 text-[var(--green)] shrink-0" />
-                <span className="hidden sm:inline">{language === 'en' ? 'Summarize' : 'Ringkas'}</span>
+                <BookText className="w-4 h-4 text-[var(--brand)] shrink-0" />
+                <span className="hidden sm:inline">Ringkas</span>
               </button>
             </div>
 
@@ -1415,16 +1425,23 @@ export function ViewerPage() {
           </div>
         </div>
 
-        {/* Mobile Tab Switcher: [Materi | Catatan] */}
+        {/* Mobile Tab Switcher: Baca · Catat · Ringkas */}
         <div className="lg:hidden">
           <SegmentedControl<MobileTabMode>
             value={mobilePane}
-            onChange={setMobilePane}
+            onChange={(val) => {
+              if (val === 'summary') {
+                setFrogyOpen(true);
+              } else {
+                setMobilePane(val);
+              }
+            }}
             fullWidth
-            ariaLabel={language === 'en' ? 'Switch between material and notes' : 'Pilih Materi atau Catatan'}
+            ariaLabel="Pilih mode Baca, Catat, atau Ringkas"
             options={[
-              { value: 'material', label: t.mobileTabs.material },
-              { value: 'notes', label: t.mobileTabs.notes },
+              { value: 'material', label: 'Baca' },
+              { value: 'notes', label: 'Catat' },
+              { value: 'summary', label: 'Ringkas' },
             ]}
           />
         </div>

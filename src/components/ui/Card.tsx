@@ -2,7 +2,7 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { useReducedMotionPref } from '../../context/MotionPreferencesContext';
 
-export type CardTone = 'default' | 'soft' | 'green' | 'yellow' | 'pink';
+export type CardTone = 'default' | 'soft' | 'green' | 'yellow' | 'pink' | 'brand' | 'action' | 'urgent';
 
 export interface CardProps
   extends Omit<
@@ -17,17 +17,19 @@ export interface CardProps
 const TONE_CLASSES: Record<CardTone, string> = {
   default: 'bg-[var(--surface)] border border-[var(--line)] shadow-[var(--shadow-card)]',
   soft: 'bg-[var(--soft)] border border-[var(--line)]',
-  green:
-    'bg-gradient-to-br from-[var(--green-light)] via-[var(--surface)] to-[var(--green-light)]/70 border border-[var(--green)]/25 shadow-[var(--shadow-card)]',
-  yellow: 'bg-[var(--yellow-light)] border border-[var(--yellow)]/25',
-  pink: 'bg-[var(--pink-light)] border border-[var(--pink)]/25',
+  brand: 'bg-[var(--brand-50)] border border-[var(--brand)]/20',
+  action: 'bg-[var(--action-50)] border border-[var(--action)]/25',
+  urgent: 'bg-[var(--urgent-50)] border border-[var(--urgent)]/25',
+  green: 'bg-[var(--brand-50)] border border-[var(--brand)]/20',
+  yellow: 'bg-[var(--action-50)] border border-[var(--action)]/25',
+  pink: 'bg-[var(--action-50)] border border-[var(--action)]/25',
 };
 
 const PADDING_CLASSES: Record<NonNullable<CardProps['padding']>, string> = {
   none: '',
   sm: 'p-4',
-  md: 'p-5 sm:p-6',
-  lg: 'p-6 sm:p-7',
+  md: 'p-5',
+  lg: 'p-6',
 };
 
 export function Card({
@@ -44,10 +46,10 @@ export function Card({
   if (isInteractive) {
     return (
       <motion.div
-        whileHover={reducedMotion ? undefined : { y: -2 }}
+        whileHover={reducedMotion ? undefined : { y: -1 }}
         whileTap={reducedMotion || typeof rest.onClick !== 'function' ? undefined : { scale: 0.99 }}
-        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-        className={`rounded-[20px] transition-[border-color,box-shadow] duration-150 ${TONE_CLASSES[tone]} ${PADDING_CLASSES[padding]} hover:border-[var(--green)]/45 hover:shadow-[var(--shadow-soft)] ${className}`}
+        transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+        className={`rounded-[12px] transition-[border-color,box-shadow] duration-150 ${TONE_CLASSES[tone]} ${PADDING_CLASSES[padding]} hover:border-[var(--brand)]/40 hover:shadow-[var(--shadow-soft)] ${className}`}
         {...rest}
       >
         {children}
@@ -57,7 +59,7 @@ export function Card({
 
   return (
     <div
-      className={`rounded-[20px] transition-colors duration-150 ${TONE_CLASSES[tone]} ${PADDING_CLASSES[padding]} ${className}`}
+      className={`rounded-[12px] transition-colors duration-150 ${TONE_CLASSES[tone]} ${PADDING_CLASSES[padding]} ${className}`}
       {...rest}
     >
       {children}

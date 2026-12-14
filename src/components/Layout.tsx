@@ -1,52 +1,79 @@
-import React, { useState, useEffect } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
-import { X, CheckCircle2, AlertCircle, Menu } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { X, CheckCircle2, AlertCircle, Menu, Flame, Coins } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { useReducedMotionPref } from '../context/MotionPreferencesContext';
-import { APP_COPY } from '../lib/i18n';
+import { useLitWorkspace } from '../hooks/useLitWorkspace';
+import { FEATURE_P2 } from '../lib/featureFlags';
 import { EASINGS } from '../lib/motion';
 import { AuthModal } from './AuthModal';
 import { UploadModal } from './UploadModal';
 import { MissionDrawer } from './MissionDrawer';
-import { LofiPlayerDock } from './LofiPlayerDock';
 import { CelebrationOverlay } from './CelebrationOverlay';
-import { FrogyLogo } from './FrogyLogo';
-import { FrogyMascot } from './FrogyMascot';
 import { OfflineIndicator } from './OfflineIndicator';
-import { OnboardingTour } from './OnboardingTour';
+import { FocusPill } from './FocusPill';
+import { DeadlineRail } from './DeadlineRail';
+import { LitMascot } from './mascot/LitMascot';
 import { Sidebar, BottomTabBar } from './ui';
 
+const ROUTE_TITLES: Record<string, string> = {
+  '/dashboard': 'Hari Ini',
+  '/tugas': 'Tugas',
+  '/drive': 'Materi',
+  '/lobby': 'Fokus',
+  '/arena': 'Latihan',
+  '/settings': 'Profil',
+  '/integrations/lms': 'Kampus / LMS',
+  '/stats': 'Statistik',
+  '/langganan': 'Langganan',
+  '/privasi': 'Kebijakan Privasi',
+  '/syarat': 'Syarat Layanan',
+};
+
 export function Layout({ children }: { children: React.ReactNode }) {
-  const { user, isFirebaseMode, language, toast, dismissToast, setAuthModalOpen } = useApp();
+  const { user, toast, dismissToast } = useApp();
+  const { prefs } = useLitWorkspace();
   const reducedMotion = useReducedMotionPref();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(false);
   const location = useLocation();
-  const isLanding = location.pathname === '/';
-  const isWideViewer = location.pathname.startsWith('/viewer');
-  const copy = APP_COPY[language].nav;
+  const navigate = useNavigate();
+
+  const isStandalone =
+    location.pathname === '/' || location.pathname.startsWith('/onboarding');
+  const isWideWorkspace =
+    location.pathname.startsWith('/viewer') ||
+    location.pathname.startsWith('/integrations/lms');
+  const showDeadlineRail =
+    location.pathname === '/dashboard' ||
+    location.pathname === '/tugas' ||
+    location.pathname === '/drive';
+  const isTodayPage = location.pathname === '/dashboard';
 
   useEffect(() => {
     setMobileSidebarOpen(false);
   }, [location.pathname]);
+
+  const pageTitle = ROUTE_TITLES[location.pathname] || 'LIT';
 
   const sharedOverlays = (
     <>
       <AnimatePresence>
         {toast && (
           <motion.div
-            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 20, scale: 0.96 }}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.96 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.97 }}
             transition={reducedMotion ? { duration: 0.14 } : EASINGS.toastSpring}
-            className="fixed bottom-24 lg:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-[70] sm:max-w-sm sm:w-full rounded-[20px] border border-[var(--line)] bg-[var(--surface)] p-4 shadow-[var(--shadow-soft)] flex items-start gap-3"
+            className="fixed bottom-20 lg:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-[70] sm:max-w-sm sm:w-full rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4 shadow-[var(--shadow-soft)] flex items-start gap-3"
           >
             {toast.tone === 'error' ? (
-              <AlertCircle className="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" />
+              <AlertCircle className="w-5 h-5 text-[var(--urgent)] shrink-0 mt-0.5" />
             ) : (
               <CheckCircle2
                 className={`w-5 h-5 shrink-0 mt-0.5 ${
-                  toast.tone === 'pink' ? 'text-[var(--pink)]' : 'text-[var(--green)]'
+                  toast.tone === 'pink' ? 'text-[var(--action-deep)]' : 'text-[var(--success)]'
                 }`}
               />
             )}
@@ -61,8 +88,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={dismissToast}
-              className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
-              aria-label={copy.closeToastAria}
+              className="p-1.5 rounded-full text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--soft)] cursor-pointer"
+              aria-label="Tutup notifikasi"
             >
               <X className="w-4 h-4" />
             </button>
@@ -71,17 +98,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </AnimatePresence>
 
       <CelebrationOverlay />
-      <MissionDrawer />
+      {FEATURE_P2 && <MissionDrawer />}
       <AuthModal />
       <UploadModal />
       <OfflineIndicator />
-      {!isLanding && <OnboardingTour />}
+      <FocusPill />
     </>
   );
 
-  if (isLanding) {
+  if (isStandalone) {
     return (
-      <div className="min-h-screen flex flex-col pond-canvas-bg text-[var(--ink)] overflow-x-hidden">
+      <div className="min-h-screen flex flex-col lit-canvas text-[var(--ink)] overflow-x-hidden">
         {children}
         {sharedOverlays}
       </div>
@@ -89,76 +116,90 @@ export function Layout({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row pond-canvas-bg text-[var(--ink)] overflow-x-clip">
-      {/* Desktop Fixed Sidebar (>=1024px) & Mobile Slide-over Drawer (<1024px) */}
+    <div className="min-h-screen flex flex-col lg:flex-row lit-canvas text-[var(--ink)] overflow-x-clip">
+      {/* Left 240px Sidebar (Desktop) & Slide-Over Drawer (Mobile) */}
       <Sidebar
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
       />
 
-      {/* Right Column: Compact Mobile Top Bar + Page Content */}
-      <div className="flex-1 min-w-0 flex flex-col min-h-screen lg:pl-[244px]">
-        {/* Compact Mobile/Tablet Header (<1024px): Sidebar Drawer Trigger + Logo + Account Pill */}
-        <header className="lg:hidden sticky top-0 z-30 h-16 px-4 sm:px-5 border-b border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-md flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
+      {/* Center Desk + Right Deadline Rail */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen lg:pl-[240px]">
+        {/* Mobile Top Bar (<1024px): compact 56px height */}
+        <header className="lg:hidden sticky top-0 z-30 h-14 px-4 border-b border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-md flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
-              aria-label={copy.openSidebarAria}
+              aria-label="Buka menu"
               aria-expanded={mobileSidebarOpen}
-              className="inline-flex items-center justify-center w-11 h-11 rounded-[14px] border border-[var(--line)] bg-[var(--soft)]/70 text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center w-11 h-11 -ml-1.5 rounded-full text-[var(--ink)] hover:bg-[var(--soft)] transition-colors cursor-pointer shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
-
-            <NavLink to="/dashboard" className="inline-flex items-center gap-2 shrink-0">
-              <FrogyLogo size="sm" />
-              <span className="font-display text-[18px] font-semibold tracking-tight text-[var(--ink)]">
-                Animal<span className="text-[var(--green)]">Study</span>
-              </span>
-            </NavLink>
+            <span className="font-display text-[17px] font-bold text-[var(--ink)] truncate">
+              {pageTitle}
+            </span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setAuthModalOpen(true)}
-            aria-label={isFirebaseMode ? copy.manageAccount : copy.connectGoogle}
-            className="inline-flex items-center gap-2 min-h-[44px] pl-1.5 pr-3 py-1 rounded-full bg-[var(--soft)] border border-[var(--line)] hover:bg-[var(--line)]/60 transition-colors cursor-pointer shrink-0"
-          >
-            <FrogyMascot
-              size="xs"
-              mood="happy"
-              equippedMascot={user?.equippedMascot}
-              equippedHat={user?.equippedHat}
-              equippedGlasses={user?.equippedGlasses}
-              equippedBackground={user?.equippedBackground}
-              className="!w-8 !h-8"
-            />
-            <span className="text-[13px] font-semibold text-[var(--ink)] max-w-[90px] truncate">
-              {isFirebaseMode && user?.name
-                ? user.name.split(' ')[0]
-                : user?.name?.split(' ')[0] || copy.signIn}
-            </span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Small streak + coin counts live on Hari Ini only */}
+            {isTodayPage && user && (
+              <div className="flex items-center gap-2.5 text-[12px] font-mono font-semibold tabular-nums text-[var(--muted)] mr-1">
+                <span className="inline-flex items-center gap-1 text-[var(--action-deep)]">
+                  <Flame className="w-3.5 h-3.5 text-[var(--action)]" />
+                  {user.streakCount}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[var(--brand)]">
+                  <Coins className="w-3.5 h-3.5" />
+                  {user.coins}
+                </span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => navigate('/settings')}
+              aria-label="Buka Profil"
+              className={`inline-flex items-center justify-center w-10 h-10 rounded-full border border-[var(--line)] cursor-pointer shrink-0 ${
+                prefs.mascotKind === 'sala' ? 'bg-[var(--action-50)]' : 'bg-[var(--brand-50)]'
+              }`}
+            >
+              <LitMascot kind={prefs.mascotKind} mood="happy" size={28} animate={false} />
+            </button>
+          </div>
         </header>
 
-        {/* Main Content Container: 20px mobile padding, 32-40px desktop padding */}
-        <main
-          className={`flex-1 w-full min-w-0 mx-auto px-5 py-6 lg:px-9 lg:py-9 xl:px-10 pb-28 lg:pb-12 ${
-            isWideViewer ? 'max-w-[1640px]' : 'max-w-[1220px]'
-          }`}
-        >
-          {children}
-        </main>
+        <div className="flex-1 flex min-w-0">
+          {/* Center Desk */}
+          <main className="flex-1 min-w-0 px-4 py-5 sm:px-6 lg:px-8 lg:py-8 pb-28 lg:pb-12">
+            <div
+              className={`mx-auto w-full ${
+                isWideWorkspace
+                  ? 'max-w-[1440px]'
+                  : showDeadlineRail
+                    ? 'max-w-[720px]'
+                    : 'max-w-[920px]'
+              }`}
+            >
+              {children}
+            </div>
+          </main>
+
+          {/* Collapsible 320px Right Deadline Rail on Hari Ini, Tugas, Materi */}
+          {showDeadlineRail && (
+            <DeadlineRail
+              collapsed={railCollapsed}
+              onToggleCollapse={() => setRailCollapsed((c) => !c)}
+            />
+          )}
+        </div>
       </div>
 
-      {/* Mobile & Tablet Fixed Bottom Tab Bar (<1024px) */}
+      {/* Mobile Bottom Tab Bar (exact 5 tabs) */}
       <BottomTabBar />
 
       {sharedOverlays}
-
-      {/* Persistent Global Lofi Mini Dock */}
-      <LofiPlayerDock />
     </div>
   );
 }

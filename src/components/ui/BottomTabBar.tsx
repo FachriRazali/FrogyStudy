@@ -1,72 +1,52 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { Home, FolderOpen, Clock, Sparkles } from 'lucide-react';
-import { LayoutGroup, motion } from 'motion/react';
-import { useApp } from '../../context/AppContext';
-import { useReducedMotionPref } from '../../context/MotionPreferencesContext';
-import { APP_COPY } from '../../lib/i18n';
-import { EASINGS } from '../../lib/motion';
+import { Sun, CheckSquare, FolderOpen, Clock, Sparkles } from 'lucide-react';
 
+const TABS = [
+  { to: '/dashboard', label: 'Hari Ini', icon: Sun },
+  { to: '/tugas', label: 'Tugas', icon: CheckSquare },
+  { to: '/drive', label: 'Materi', icon: FolderOpen },
+  { to: '/lobby', label: 'Fokus', icon: Clock },
+  { to: '/arena', label: 'Latihan', icon: Sparkles },
+];
+
+/**
+ * Mobile Bottom Tab Bar (PRD LIT v0.2 §3):
+ * Exactly 5 destinations: Hari Ini, Tugas, Materi, Fokus, Latihan.
+ * Touch targets >= 44px; compact 64px height to preserve >= 85% scroll viewport.
+ */
 export function BottomTabBar() {
-  const { language } = useApp();
-  const reducedMotion = useReducedMotionPref();
-  const t = APP_COPY[language].nav;
-
-  const tabs = [
-    { to: '/dashboard', label: t.dashboard, icon: Home },
-    { to: '/drive', label: t.drive, icon: FolderOpen },
-    { to: '/lobby', label: t.lobby, icon: Clock },
-    { to: '/arena', label: t.arena, icon: Sparkles },
-  ];
-
   return (
-    <LayoutGroup id="bottom-tab-bar-group">
-      <nav
-        aria-label={t.mainNavAria}
-        data-mascot-avoid="true"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-[84px] bg-[var(--surface)]/95 backdrop-blur-md border-t border-[var(--line)] px-2 pb-[env(safe-area-inset-bottom)] flex items-center justify-around"
-      >
-        {tabs.map(({ to, label, icon: Icon }) => (
-          <NavLink
-            key={to}
-            to={to}
-            className={({ isActive }) =>
-              `relative flex flex-col items-center justify-center gap-1 min-w-[68px] py-1.5 px-2.5 rounded-[14px] transition-colors duration-150 ${
-                isActive
-                  ? 'text-[var(--green-dark)] dark:text-[#7CE0B0] font-semibold'
-                  : 'text-[var(--muted)] hover:text-[var(--ink)] font-medium'
-              }`
-            }
-          >
-            {({ isActive }) => (
-              <>
-                {isActive &&
-                  (reducedMotion ? (
-                    <span
-                      className="absolute inset-0 rounded-[14px] bg-[var(--green-light)]"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <motion.span
-                      layoutId="bottom-tab-active-pill"
-                      transition={EASINGS.spring}
-                      className="absolute inset-0 rounded-[14px] bg-[var(--green-light)]"
-                      aria-hidden="true"
-                    />
-                  ))}
-                <Icon
-                  className={`relative z-10 w-6 h-6 shrink-0 ${
-                    isActive ? 'text-[var(--green)]' : 'text-[var(--muted)]'
-                  }`}
-                />
-                <span className="relative z-10 text-[12px] leading-tight whitespace-nowrap">
-                  {label}
-                </span>
-              </>
-            )}
-          </NavLink>
-        ))}
-      </nav>
-    </LayoutGroup>
+    <nav
+      aria-label="Navigasi bawah"
+      className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-[64px] bg-[var(--surface)]/95 backdrop-blur-md border-t border-[var(--line)] px-1 pb-[env(safe-area-inset-bottom)] grid grid-cols-5 items-center"
+    >
+      {TABS.map(({ to, label, icon: Icon }) => (
+        <NavLink
+          key={to}
+          to={to}
+          className={({ isActive }) =>
+            `flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-[12px] transition-colors ${
+              isActive
+                ? 'text-[var(--brand)] font-semibold'
+                : 'text-[var(--muted)] hover:text-[var(--ink)] font-medium'
+            }`
+          }
+        >
+          {({ isActive }) => (
+            <>
+              <span
+                className={`inline-flex items-center justify-center w-9 h-7 rounded-full transition-colors ${
+                  isActive ? 'bg-[var(--brand-50)]' : ''
+                }`}
+              >
+                <Icon className="w-[20px] h-[20px] shrink-0" />
+              </span>
+              <span className="text-[11px] leading-tight whitespace-nowrap">{label}</span>
+            </>
+          )}
+        </NavLink>
+      ))}
+    </nav>
   );
 }
